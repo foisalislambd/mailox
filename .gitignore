@@ -1,0 +1,9 @@
+/target
+Cargo.lock
+*.env
+.env.*
+data/
+certs/
+*.pem
+*.key
+.DS_Store

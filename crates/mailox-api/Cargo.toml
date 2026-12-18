@@ -1,0 +1,32 @@
+[package]
+name = "mailox-api"
+description = "Axum REST API, Admin Dashboard, Webmail starter UI, and Autodiscover HTTP router for Mailox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { workspace = true }
+chrono = { workspace = true }
+http = { workspace = true }
+mailox-autodiscover = { workspace = true }
+mailox-core = { workspace = true }
+mailox-db = { workspace = true }
+mailox-guard = { workspace = true }
+mailox-scheduler = { workspace = true }
+mailox-tls = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tower-http = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tower = { workspace = true }

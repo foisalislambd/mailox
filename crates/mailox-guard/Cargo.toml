@@ -1,0 +1,21 @@
+[package]
+name = "mailox-guard"
+description = "Valkey/Redis-backed brute-force protection, IP banlist, and sliding-window rate limiter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+chrono = { workspace = true }
+mailox-core = { workspace = true }
+redis = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }

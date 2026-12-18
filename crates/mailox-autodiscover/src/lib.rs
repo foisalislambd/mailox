@@ -1,0 +1,252 @@
+//! Email client autodiscovery payload generators for:
+//! - Microsoft Outlook (`/autodiscover/autodiscover.xml`)
+//! - Mozilla Thunderbird (`/.well-known/autoconfig/mail/config-v1.1.xml`)
+//! - Apple iOS / macOS (`.mobileconfig` XML plist)
+
+use serde::{Deserialize, Serialize};
+
+/// Connection settings advertised to email & groupware clients.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutodiscoverConfig {
+    pub hostname: String,
+    pub display_name: String,
+    pub imap_port: u16,
+    pub smtp_port: u16,
+    pub pop3_port: u16,
+    pub dav_url: String,
+}
+
+impl Default for AutodiscoverConfig {
+    fn default() -> Self {
+        Self {
+            hostname: "mail.example.com".to_string(),
+            display_name: "Mailox Mail".to_string(),
+            imap_port: 993,
+            smtp_port: 465,
+            pop3_port: 995,
+            dav_url: "https://mail.example.com/dav".to_string(),
+        }
+    }
+}
+
+/// Escape XML special characters to prevent XML injection.
+pub fn escape_xml(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Extract `<EMailAddress>...</EMailAddress>` from an Outlook Autodiscover POST body.
+pub fn extract_outlook_email(request_xml: &str) -> Option<String> {
+    let lower = request_xml.to_ascii_lowercase();
+    let start_tag = "<emailaddress>";
+    let end_tag = "</emailaddress>";
+    let start = lower.find(start_tag)? + start_tag.len();
+    let end = lower[start..].find(end_tag)? + start;
+    let email = request_xml[start..end].trim();
+    if email.is_empty() {
+        None
+    } else {
+        Some(email.to_string())
+    }
+}
+
+/// Generate Microsoft Outlook Autodiscover XML (`/autodiscover/autodiscover.xml`).
+pub fn outlook_autodiscover_xml(email: &str, cfg: &AutodiscoverConfig) -> String {
+    let email = escape_xml(email);
+    let host = escape_xml(&cfg.hostname);
+    let display = escape_xml(&cfg.display_name);
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/responseschema/2006">
+  <Response xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a">
+    <User>
+      <DisplayName>{display}</DisplayName>
+    </User>
+    <Account>
+      <AccountType>email</AccountType>
+      <Action>settings</Action>
+      <Protocol>
+        <Type>IMAP</Type>
+        <Server>{host}</Server>
+        <Port>{imap_port}</Port>
+        <DomainRequired>off</DomainRequired>
+        <LoginName>{email}</LoginName>
+        <SPA>off</SPA>
+        <SSL>on</SSL>
+        <AuthRequired>on</AuthRequired>
+      </Protocol>
+      <Protocol>
+        <Type>SMTP</Type>
+        <Server>{host}</Server>
+        <Port>{smtp_port}</Port>
+        <DomainRequired>off</DomainRequired>
+        <LoginName>{email}</LoginName>
+        <SPA>off</SPA>
+        <SSL>on</SSL>
+        <AuthRequired>on</AuthRequired>
+      </Protocol>
+    </Account>
+  </Response>
+</Autodiscover>"#,
+        imap_port = cfg.imap_port,
+        smtp_port = cfg.smtp_port,
+    )
+}
+
+/// Generate Mozilla Thunderbird Autoconfig XML (`/.well-known/autoconfig/mail/config-v1.1.xml`).
+pub fn thunderbird_autoconfig_xml(domain: &str, cfg: &AutodiscoverConfig) -> String {
+    let domain = escape_xml(domain);
+    let host = escape_xml(&cfg.hostname);
+    let display = escape_xml(&cfg.display_name);
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<clientConfig version="1.1">
+  <emailProvider id="{domain}">
+    <domain>{domain}</domain>
+    <displayName>{display}</displayName>
+    <displayShortName>{display}</displayShortName>
+    <incomingServer type="imap">
+      <hostname>{host}</hostname>
+      <port>{imap_port}</port>
+      <socketType>SSL</socketType>
+      <authentication>password-cleartext</authentication>
+      <username>%EMAILADDRESS%</username>
+    </incomingServer>
+    <incomingServer type="pop3">
+      <hostname>{host}</hostname>
+      <port>{pop3_port}</port>
+      <socketType>SSL</socketType>
+      <authentication>password-cleartext</authentication>
+      <username>%EMAILADDRESS%</username>
+    </incomingServer>
+    <outgoingServer type="smtp">
+      <hostname>{host}</hostname>
+      <port>{smtp_port}</port>
+      <socketType>SSL</socketType>
+      <authentication>password-cleartext</authentication>
+      <username>%EMAILADDRESS%</username>
+    </outgoingServer>
+  </emailProvider>
+</clientConfig>"#,
+        imap_port = cfg.imap_port,
+        pop3_port = cfg.pop3_port,
+        smtp_port = cfg.smtp_port,
+    )
+}
+
+/// Generate an Apple iOS/macOS `.mobileconfig` profile for Mail + CalDAV/CardDAV.
+pub fn apple_mobileconfig(email: &str, display_name: &str, cfg: &AutodiscoverConfig) -> String {
+    let email_esc = escape_xml(email);
+    let name_esc = escape_xml(display_name);
+    let host_esc = escape_xml(&cfg.hostname);
+    let org_esc = escape_xml(&cfg.display_name);
+    let ident_base = escape_xml(&format!("org.mailox.profile.{}", cfg.hostname));
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>EmailAccountDescription</key>
+      <string>{org_esc}</string>
+      <key>EmailAccountName</key>
+      <string>{name_esc}</string>
+      <key>EmailAccountType</key>
+      <string>EmailTypeIMAP</string>
+      <key>EmailAddress</key>
+      <string>{email_esc}</string>
+      <key>IncomingMailServerAuthentication</key>
+      <string>EmailAuthPassword</string>
+      <key>IncomingMailServerHostName</key>
+      <string>{host_esc}</string>
+      <key>IncomingMailServerPortNumber</key>
+      <integer>{imap_port}</integer>
+      <key>IncomingMailServerUseSSL</key>
+      <true/>
+      <key>IncomingMailServerUsername</key>
+      <string>{email_esc}</string>
+      <key>OutgoingMailServerAuthentication</key>
+      <string>EmailAuthPassword</string>
+      <key>OutgoingMailServerHostName</key>
+      <string>{host_esc}</string>
+      <key>OutgoingMailServerPortNumber</key>
+      <integer>{smtp_port}</integer>
+      <key>OutgoingMailServerUseSSL</key>
+      <true/>
+      <key>OutgoingMailServerUsername</key>
+      <string>{email_esc}</string>
+      <key>PayloadIdentifier</key>
+      <string>{ident_base}.mail</string>
+      <key>PayloadType</key>
+      <string>com.apple.mail.managed</string>
+      <key>PayloadUUID</key>
+      <string>00000000-0000-4000-8000-000000000001</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+    </dict>
+  </array>
+  <key>PayloadDisplayName</key>
+  <string>{org_esc} ({email_esc})</string>
+  <key>PayloadIdentifier</key>
+  <string>{ident_base}</string>
+  <key>PayloadOrganization</key>
+  <string>{org_esc}</string>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadUUID</key>
+  <string>00000000-0000-4000-8000-000000000000</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+</dict>
+</plist>"#,
+        imap_port = cfg.imap_port,
+        smtp_port = cfg.smtp_port,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outlook_xml_and_email_extraction() {
+        let req = "<Autodiscover><Request><EMailAddress>alice@example.com</EMailAddress></Request></Autodiscover>";
+        let email = extract_outlook_email(req).expect("email extracted");
+        assert_eq!(email, "alice@example.com");
+
+        let xml = outlook_autodiscover_xml(&email, &AutodiscoverConfig::default());
+        assert!(xml.contains("<Type>IMAP</Type>"));
+        assert!(xml.contains("<Port>993</Port>"));
+        assert!(xml.contains("<LoginName>alice@example.com</LoginName>"));
+    }
+
+    #[test]
+    fn thunderbird_autoconfig_contains_imap_and_smtp() {
+        let xml = thunderbird_autoconfig_xml("foisal.org", &AutodiscoverConfig::default());
+        assert!(xml.contains(r#"<emailProvider id="foisal.org">"#));
+        assert!(xml.contains("<socketType>SSL</socketType>"));
+    }
+
+    #[test]
+    fn apple_mobileconfig_escapes_special_chars() {
+        let plist = apple_mobileconfig(
+            "alice@example.com",
+            "Alice & <Bob>",
+            &AutodiscoverConfig::default(),
+        );
+        assert!(plist.contains("Alice &amp; &lt;Bob&gt;"));
+        assert!(plist.contains("com.apple.mail.managed"));
+    }
+}

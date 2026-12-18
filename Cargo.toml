@@ -1,0 +1,78 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/mailox-core",
+    "crates/mailox-db",
+    "crates/mailox-guard",
+    "crates/mailox-tls",
+    "crates/mailox-autodiscover",
+    "crates/mailox-api",
+    "crates/mailox-scheduler",
+    "crates/mailox-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT OR Apache-2.0"
+authors = ["Foisal Islam <foisalislambd@users.noreply.github.com>"]
+repository = "https://github.com/foisalislambd/mailox"
+homepage = "https://github.com/foisalislambd/mailox"
+keywords = ["email", "mail-server", "mailcow", "smtp", "imap"]
+categories = ["email", "network-programming", "web-programming"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+too_many_lines = "allow"
+doc_markdown = "allow"
+return_self_not_must_use = "allow"
+missing_const_for_fn = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_precision_loss = "allow"
+cast_possible_wrap = "allow"
+
+[workspace.dependencies]
+mailox-core = { path = "crates/mailox-core" }
+mailox-db = { path = "crates/mailox-db" }
+mailox-guard = { path = "crates/mailox-guard" }
+mailox-tls = { path = "crates/mailox-tls" }
+mailox-autodiscover = { path = "crates/mailox-autodiscover" }
+mailox-api = { path = "crates/mailox-api" }
+mailox-scheduler = { path = "crates/mailox-scheduler" }
+
+anyhow = "1"
+argon2 = "0.5"
+async-trait = "0.1"
+axum = "0.8"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.5", features = ["derive", "env"] }
+ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+hex = "0.4"
+http = "1"
+rand = "0.8"
+redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "chrono", "uuid", "migrate", "macros"] }
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+toml = "0.8"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+uuid = { version = "1", features = ["v4", "serde"] }

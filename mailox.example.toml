@@ -1,0 +1,73 @@
+# Mailox Configuration Example
+# Copy to mailox.toml and customize for your deployment.
+
+[server]
+hostname = "mail.example.com"
+display_name = "Example Mailox Server"
+bind_http = "0.0.0.0:8080"
+bind_https = "0.0.0.0:8443"
+public_url = "https://mail.example.com"
+admin_email = "postmaster@example.com"
+# Set via MAILOX_BOOTSTRAP_API_KEY env var in production
+# bootstrap_api_key = "mx_change_me"
+
+[database]
+url = "postgres://mailox:mailox@127.0.0.1:5432/mailox"
+max_connections = 20
+min_connections = 2
+connect_timeout_secs = 10
+
+[cache]
+url = "redis://127.0.0.1:6379/0"
+key_prefix = "mailox"
+
+[tls]
+enabled = false
+acme_enabled = false
+acme_directory_url = "https://acme-v02.api.letsencrypt.org/directory"
+acme_email = "postmaster@example.com"
+cert_dir = "./certs"
+domains = ["mail.example.com"]
+renew_before_days = 30
+
+[guard]
+enabled = true
+max_failures = 10
+window_secs = 600
+ban_duration_secs = 3600
+whitelist_cidrs = ["127.0.0.1/32", "::1/128"]
+
+[engines.smtp]
+enabled = true
+bind_smtp = "0.0.0.0:25"
+bind_submission = "0.0.0.0:587"
+bind_submissions = "0.0.0.0:465"
+max_message_size_bytes = 52428800
+
+[engines.store]
+enabled = true
+bind_imap = "0.0.0.0:143"
+bind_imaps = "0.0.0.0:993"
+bind_lmtp = "127.0.0.1:24"
+bind_pop3s = "0.0.0.0:995"
+bind_sieve = "0.0.0.0:4190"
+data_dir = "./data/maildir"
+jmap_enabled = true
+
+[engines.spam]
+enabled = true
+reject_threshold = 15.0
+add_header_threshold = 6.0
+greylist_enabled = true
+# Optional external ClamAV daemon (TCP)
+# clamd_address = "clamav:3310"
+
+[engines.dav]
+enabled = true
+bind_addr = "127.0.0.1:8081"
+
+[scheduler]
+health_check_interval_secs = 30
+quarantine_retention_days = 14
+session_cleanup_interval_secs = 300
+audit_retention_days = 90

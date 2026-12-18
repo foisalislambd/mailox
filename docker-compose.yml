@@ -1,0 +1,78 @@
+services:
+  mailox:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mailox:latest
+    container_name: mailox
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    environment:
+      MAILOX_HOSTNAME: ${MAILOX_HOSTNAME:-mail.example.com}
+      MAILOX_PUBLIC_URL: ${MAILOX_PUBLIC_URL:-https://mail.example.com}
+      MAILOX_DATABASE_URL: postgres://${POSTGRES_USER:-mailox}:${POSTGRES_PASSWORD:-mailox_dev_pass}@postgres:5432/${POSTGRES_DB:-mailox}
+      MAILOX_CACHE_URL: redis://valkey:6379/0
+      MAILOX_BOOTSTRAP_API_KEY: ${MAILOX_BOOTSTRAP_API_KEY:-mx_change_me_in_production}
+      RUST_LOG: ${RUST_LOG:-info}
+    ports:
+      - "8080:8080"
+      - "8443:8443"
+      - "25:25"
+      - "465:465"
+      - "587:587"
+      - "143:143"
+      - "993:993"
+      - "995:995"
+      - "4190:4190"
+    volumes:
+      - mailox_data:/var/lib/mailox/data
+      - mailox_certs:/var/lib/mailox/certs
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: mailox-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-mailox}
+      POSTGRES_USER: ${POSTGRES_USER:-mailox}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mailox_dev_pass}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mailox} -d ${POSTGRES_DB:-mailox}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    container_name: mailox-valkey
+    restart: unless-stopped
+    command: ["valkey-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - valkey_data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Optional antivirus scanner — enable with: docker compose --profile clamav up -d
+  clamav:
+    image: clamav/clamav:stable
+    container_name: mailox-clamav
+    profiles: ["clamav"]
+    restart: unless-stopped
+    volumes:
+      - clamav_data:/var/lib/clamav
+
+volumes:
+  mailox_data:
+  mailox_certs:
+  postgres_data:
+  valkey_data:
+  clamav_data:

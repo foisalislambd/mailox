@@ -1,0 +1,19 @@
+[package]
+name = "mailox-tls"
+description = "Automatic SSL/TLS certificate store, SNI resolution, and ACME HTTP-01 manager for Mailox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = { workspace = true }
+mailox-core = { workspace = true }
+rustls = { workspace = true }
+rustls-pemfile = { workspace = true }
+serde = { workspace = true }
