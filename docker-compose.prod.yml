@@ -1,0 +1,85 @@
+# Production override — use with:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# Optional ClamAV:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile clamav up -d
+
+x-logging: &prod-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  mailox:
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    environment:
+      MAILOX_TLS_ENABLED: ${MAILOX_TLS_ENABLED:-true}
+      MAILOX_ACME_ENABLED: ${MAILOX_ACME_ENABLED:-true}
+      RUST_LOG: ${RUST_LOG:-info}
+    ports:
+      - "80:8080"
+      - "443:8443"
+    logging: *prod-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+
+  mxwire:
+    logging: *prod-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+
+  dovecrate:
+    logging: *prod-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+
+  mxshield:
+    logging: *prod-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+
+  davbay:
+    logging: *prod-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  postgres:
+    logging: *prod-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+
+  valkey:
+    logging: *prod-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
+
+  clamav:
+    logging: *prod-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 3G

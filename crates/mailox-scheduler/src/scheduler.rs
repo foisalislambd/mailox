@@ -236,10 +236,13 @@ impl JobScheduler {
                 Ok(bk) => {
                     let p = bk.archive_path.display().to_string();
                     report.backup_archive = Some(p.clone());
+                    self.metrics
+                        .record_backup_status(true, now.timestamp().max(0) as u64);
                     self.record_status("scheduled_backup", format!("created {p}"));
                 }
                 Err(e) => {
                     warn!(error = %e, "scheduled backup failed");
+                    self.metrics.record_backup_status(false, 0);
                     self.record_status("scheduled_backup", format!("error: {e}"));
                 }
             }

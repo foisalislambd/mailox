@@ -4,10 +4,13 @@
 
 pub mod auth;
 pub mod error;
+pub mod middleware;
 pub mod routes;
 pub mod state;
 
 use axum::{
+    extract::DefaultBodyLimit,
+    middleware as axum_mw,
     routing::{delete, get, post},
     Router,
 };
@@ -19,6 +22,7 @@ pub use state::AppState;
 pub fn build_router(state: AppState) -> Router {
     let api_v1 = Router::new()
         .route("/health", get(routes::health::api_health))
+        .route("/csrf-token", get(middleware::csrf_token_handler))
         .route(
             "/domains",
             get(routes::domains::list_domains).post(routes::domains::create_domain),
@@ -191,7 +195,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/mailq/{id}", delete(routes::mailq::delete_queue_item))
         .route("/tls/reload", post(routes::mailq::reload_tls_certs))
         .route("/webmail/jmap", post(routes::ui::webmail_jmap_proxy))
-        .route("/webmail/dav/summary", get(routes::ui::webmail_dav_summary));
+        .route("/webmail/dav/summary", get(routes::ui::webmail_dav_summary))
+        .layer(DefaultBodyLimit::max(middleware::API_BODY_LIMIT_BYTES));
 
     Router::new()
         .route("/", get(routes::ui::landing))
@@ -230,6 +235,13 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::autodiscover::acme_http01_challenge),
         )
         .nest("/api/v1", api_v1)
+        .layer(DefaultBodyLimit::max(middleware::API_BODY_LIMIT_BYTES))
+        .layer(axum_mw::from_fn(middleware::csrf_middleware))
+        .layer(axum_mw::from_fn_with_state(
+            state.clone(),
+            middleware::metrics_middleware,
+        ))
+        .layer(axum_mw::from_fn(middleware::security_headers_middleware))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state)

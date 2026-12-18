@@ -1,67 +1,234 @@
+name: mailox
+
 services:
+  # 1. Mailox Control Plane, Admin API/UI, Webmail UI, OAuth2/OIDC, ACME & Watchdog
   mailox:
     build:
       context: .
       dockerfile: Dockerfile
-    image: mailox:latest
+    image: ${MAILOX_IMAGE:-mailox:latest}
     container_name: mailox
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      mxwire:
+        condition: service_healthy
+      dovecrate:
+        condition: service_healthy
+      mxshield:
+        condition: service_healthy
+      davbay:
+        condition: service_healthy
+    environment:
+      MAILOX_HOSTNAME: ${MAILOX_HOSTNAME:-mail.example.com}
+      MAILOX_PUBLIC_URL: ${MAILOX_PUBLIC_URL:-https://mail.example.com}
+      MAILOX_DATABASE_URL: postgres://${POSTGRES_USER:-mailox}:${POSTGRES_PASSWORD:-mailox_dev_pass}@postgres:5432/${POSTGRES_DB:-mailox}
+      MAILOX_CACHE_URL: redis://:${VALKEY_PASSWORD:-mailox_valkey_dev}@valkey:6379/0
+      MAILOX_BOOTSTRAP_API_KEY: ${MAILOX_BOOTSTRAP_API_KEY:-mx_change_me_in_production}
+      MAILOX_ENGINES_LIVE_MODE: "true"
+      MAILOX_MXWIRE_SMTP_ADDR: mxwire:2525
+      MAILOX_DOVECRATE_LMTP_ADDR: dovecrate:2424
+      MAILOX_DOVECRATE_JMAP_URL: http://dovecrate:8081
+      MAILOX_MXSHIELD_HTTP_URL: http://mxshield:11333
+      MAILOX_DAVBAY_HTTP_URL: http://davbay:8082
+      RUST_LOG: ${RUST_LOG:-info}
+    ports:
+      - "8080:8080"
+      - "8443:8443"
+    volumes:
+      - mailox_data:/var/lib/mailox/data
+      - mailox_certs:/var/lib/mailox/certs
+      - mailox_backups:/var/lib/mailox/backups
+      - mxwire_shared:/var/lib/mailox/mxwire
+    networks:
+      - mailox_edge
+      - mailox_internal
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+  # 2. mxwire — SMTP / Submission / SMTPS / DANE / Milter MTA engine
+  mxwire:
+    image: ${MXWIRE_IMAGE:-ghcr.io/foisalislambd/mxwire:latest}
+    container_name: mailox-mxwire
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mxshield:
+        condition: service_healthy
+      dovecrate:
+        condition: service_healthy
+    environment:
+      MXWIRE_HOSTNAME: ${MAILOX_HOSTNAME:-mail.example.com}
+      MXWIRE_DATABASE_URL: postgres://${POSTGRES_USER:-mailox}:${POSTGRES_PASSWORD:-mailox_dev_pass}@postgres:5432/${POSTGRES_DB:-mailox}
+      MXWIRE_LMTP_ADDR: dovecrate:2424
+      MXWIRE_MILTER_ADDR: mxshield:11332
+      RUST_LOG: ${RUST_LOG:-info}
+    ports:
+      - "25:25"
+      - "465:465"
+      - "587:587"
+    volumes:
+      - mxwire_shared:/var/lib/mxwire
+      - mailox_certs:/etc/mailox/certs:ro
+    networks:
+      - mailox_edge
+      - mailox_internal
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 2525 || nc -z 127.0.0.1 25"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  # 3. dovecrate — IMAP4rev2 / IMAPS / POP3S / LMTP / ManageSieve / JMAP mail store
+  dovecrate:
+    image: ${DOVECRATE_IMAGE:-ghcr.io/foisalislambd/dovecrate:latest}
+    container_name: mailox-dovecrate
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       postgres:
         condition: service_healthy
       valkey:
         condition: service_healthy
     environment:
-      MAILOX_HOSTNAME: ${MAILOX_HOSTNAME:-mail.example.com}
-      MAILOX_PUBLIC_URL: ${MAILOX_PUBLIC_URL:-https://mail.example.com}
-      MAILOX_DATABASE_URL: postgres://${POSTGRES_USER:-mailox}:${POSTGRES_PASSWORD:-mailox_dev_pass}@postgres:5432/${POSTGRES_DB:-mailox}
-      MAILOX_CACHE_URL: redis://valkey:6379/0
-      MAILOX_BOOTSTRAP_API_KEY: ${MAILOX_BOOTSTRAP_API_KEY:-mx_change_me_in_production}
+      DOVECRATE_HOSTNAME: ${MAILOX_HOSTNAME:-mail.example.com}
+      DOVECRATE_DATABASE_URL: postgres://${POSTGRES_USER:-mailox}:${POSTGRES_PASSWORD:-mailox_dev_pass}@postgres:5432/${POSTGRES_DB:-mailox}
+      DOVECRATE_CACHE_URL: redis://:${VALKEY_PASSWORD:-mailox_valkey_dev}@valkey:6379/1
       RUST_LOG: ${RUST_LOG:-info}
     ports:
-      - "8080:8080"
-      - "8443:8443"
-      - "25:25"
-      - "465:465"
-      - "587:587"
       - "143:143"
       - "993:993"
       - "995:995"
       - "4190:4190"
     volumes:
-      - mailox_data:/var/lib/mailox/data
-      - mailox_certs:/var/lib/mailox/certs
+      - dovecrate_maildir:/var/lib/dovecrate/maildir
+      - dovecrate_fts:/var/lib/dovecrate/fts
+      - mailox_certs:/etc/mailox/certs:ro
+    networks:
+      - mailox_edge
+      - mailox_internal
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8081/.well-known/jmap || nc -z 127.0.0.1 2424"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
 
+  # 4. mxshield — Anti-Spam, SPF/DKIM/DMARC/ARC/BIMI, Bayes & Milter v6 engine
+  mxshield:
+    image: ${MXSHIELD_IMAGE:-ghcr.io/foisalislambd/mxshield:latest}
+    container_name: mailox-mxshield
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      MXSHIELD_BIND_HTTP: 0.0.0.0:11333
+      MXSHIELD_BIND_MILTER: 0.0.0.0:11332
+      MXSHIELD_CACHE_URL: redis://:${VALKEY_PASSWORD:-mailox_valkey_dev}@valkey:6379/2
+      RUST_LOG: ${RUST_LOG:-info}
+    volumes:
+      - mxshield_data:/var/lib/mxshield
+    networks:
+      - mailox_internal
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:11333/v1/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  # 5. davbay — CalDAV (RFC 4791) & CardDAV (RFC 6352) groupware engine
+  davbay:
+    image: ${DAVBAY_IMAGE:-ghcr.io/foisalislambd/davbay:latest}
+    container_name: mailox-davbay
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DAVBAY_BIND_ADDR: 0.0.0.0:8082
+      DAVBAY_DATABASE_URL: postgres://${POSTGRES_USER:-mailox}:${POSTGRES_PASSWORD:-mailox_dev_pass}@postgres:5432/${POSTGRES_DB:-mailox}
+      RUST_LOG: ${RUST_LOG:-info}
+    volumes:
+      - davbay_data:/var/lib/davbay
+    networks:
+      - mailox_internal
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8082/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  # 6. PostgreSQL 17 — primary relational store for all Mailox services
   postgres:
     image: postgres:17-alpine
     container_name: mailox-postgres
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-mailox}
       POSTGRES_USER: ${POSTGRES_USER:-mailox}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mailox_dev_pass}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    networks:
+      - mailox_internal
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mailox} -d ${POSTGRES_DB:-mailox}"]
       interval: 10s
       timeout: 5s
       retries: 5
 
+  # 7. Valkey 8 — brute-force guard, sliding-window rate limits, Bayes & session cache
   valkey:
     image: valkey/valkey:8-alpine
     container_name: mailox-valkey
     restart: unless-stopped
-    command: ["valkey-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - valkey-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - ${VALKEY_PASSWORD:-mailox_valkey_dev}
+      - --maxmemory
+      - 512mb
+      - --maxmemory-policy
+      - allkeys-lru
     volumes:
       - valkey_data:/data
+    networks:
+      - mailox_internal
     healthcheck:
-      test: ["CMD", "valkey-cli", "ping"]
+      test: ["CMD-SHELL", "valkey-cli -a ${VALKEY_PASSWORD:-mailox_valkey_dev} ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  # Optional antivirus scanner — enable with: docker compose --profile clamav up -d
+  # 8. Optional ClamAV antivirus scanner — enable with: docker compose --profile clamav up -d
   clamav:
     image: clamav/clamav:stable
     container_name: mailox-clamav
@@ -69,10 +236,31 @@ services:
     restart: unless-stopped
     volumes:
       - clamav_data:/var/lib/clamav
+    networks:
+      - mailox_internal
+    healthcheck:
+      test: ["CMD-SHELL", "clamdcheck.sh || nc -z 127.0.0.1 3310"]
+      interval: 60s
+      timeout: 10s
+      start_period: 120s
+      retries: 3
+
+networks:
+  mailox_edge:
+    driver: bridge
+  mailox_internal:
+    driver: bridge
+    internal: true
 
 volumes:
   mailox_data:
   mailox_certs:
+  mailox_backups:
+  mxwire_shared:
+  dovecrate_maildir:
+  dovecrate_fts:
+  mxshield_data:
+  davbay_data:
   postgres_data:
   valkey_data:
   clamav_data:

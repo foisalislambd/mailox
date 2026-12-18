@@ -1,0 +1,14 @@
+.git
+.github
+target
+deploy
+docs
+tools
+.env
+.env.*
+*.tar.gz
+*.log
+PROGRESS.md
+FEATURES.tsv
+AGENTS.md
+CONTRIBUTING.md

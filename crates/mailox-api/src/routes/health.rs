@@ -26,6 +26,17 @@ pub async fn api_health(State(state): State<AppState>) -> impl IntoResponse {
 }
 
 pub async fn metrics(State(state): State<AppState>) -> impl IntoResponse {
+    if let Ok(bans) = state.guard.list_bans().await {
+        state.metrics.set_active_bans(bans.len() as u64);
+    }
+    if let Ok(q) = state.repo.list_quarantine().await {
+        state.metrics.set_quarantine_items(q.len() as u64);
+    }
+    if let Some(report) = state.watchdog.cached_report() {
+        for svc in &report.services {
+            state.metrics.set_service_health(&svc.name, svc.status);
+        }
+    }
     let body = state.metrics.render_prometheus();
     (
         StatusCode::OK,

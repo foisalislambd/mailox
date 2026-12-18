@@ -86,6 +86,10 @@ impl HealthWatchdog {
         services.push(self.engines.spam.health().await);
         services.push(self.engines.dav.health().await);
 
+        for svc in &services {
+            self.metrics.set_service_health(&svc.name, svc.status);
+        }
+
         if let Ok(bans) = self.guard.list_bans().await {
             self.metrics.set_active_bans(bans.len() as u64);
         }

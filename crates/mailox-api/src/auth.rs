@@ -5,7 +5,11 @@ use chrono::Utc;
 use http::request::Parts;
 use mailox_core::{models::AdminRole, password::hash_token, MailoxError};
 
-use crate::{error::ApiError, state::AppState};
+use crate::{
+    error::ApiError,
+    middleware::{extract_cookie, SESSION_COOKIE_NAME},
+    state::AppState,
+};
 
 /// Authenticated administrator extracted from `X-API-Key` or `Authorization: Bearer <token>`.
 #[derive(Debug, Clone)]
@@ -65,8 +69,6 @@ impl FromRequestParts<AppState> for AuthenticatedAdmin {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        state.metrics.inc_http_requests();
-
         let token = extract_token(parts).ok_or_else(|| {
             state.metrics.inc_auth_failures();
             ApiError(MailoxError::Unauthorized(
@@ -153,5 +155,5 @@ pub(crate) fn extract_token(parts: &Parts) -> Option<String> {
             }
         }
     }
-    None
+    extract_cookie(&parts.headers, SESSION_COOKIE_NAME)
 }

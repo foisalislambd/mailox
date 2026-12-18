@@ -1,10 +1,20 @@
 //! Interactive Admin Console UI (`/admin`), Full JMAP + CalDAV/CardDAV Webmail Client UI
 //! (`/webmail`), and authenticated Webmail JMAP/DAV backend proxy endpoints.
 
-use axum::{extract::State, response::Html, Json};
+use axum::{
+    extract::State,
+    http::{header, HeaderValue},
+    response::{Html, IntoResponse, Response},
+    Json,
+};
 use serde_json::Value;
 
-use crate::{auth::AuthenticatedAdmin, error::ApiResult, state::AppState};
+use crate::{
+    auth::AuthenticatedAdmin,
+    error::ApiResult,
+    middleware::{csrf_cookie_header_value, generate_csrf_token},
+    state::AppState,
+};
 
 pub async fn landing(State(state): State<AppState>) -> Html<String> {
     let host = &state.config.server.hostname;
@@ -44,9 +54,18 @@ pub async fn landing(State(state): State<AppState>) -> Html<String> {
 }
 
 /// Interactive Single-Page Admin Console wired directly to `/api/v1/*`.
-pub async fn admin_dashboard(State(state): State<AppState>) -> Html<String> {
+fn with_csrf_cookie(html: Html<String>) -> Response {
+    let mut resp = html.into_response();
+    let token = generate_csrf_token();
+    if let Ok(val) = HeaderValue::from_str(&csrf_cookie_header_value(&token)) {
+        resp.headers_mut().append(header::SET_COOKIE, val);
+    }
+    resp
+}
+
+pub async fn admin_dashboard(State(state): State<AppState>) -> Response {
     let host = &state.config.server.hostname;
-    Html(format!(
+    with_csrf_cookie(Html(format!(
         r##"<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -136,15 +155,15 @@ pub async fn admin_dashboard(State(state): State<AppState>) -> Html<String> {
   </script>
 </body>
 </html>"##
-    ))
+    )))
 }
 
 /// Full JMAP-backed Webmail + CalDAV Calendar + CardDAV Contacts Client UI.
-pub async fn webmail_ui(State(state): State<AppState>) -> Html<String> {
+pub async fn webmail_ui(State(state): State<AppState>) -> Response {
     let host = &state.config.server.hostname;
     let jmap_url = &state.config.engines.dovecrate_jmap_url;
     let dav_url = &state.config.engines.davbay_http_url;
-    Html(format!(
+    with_csrf_cookie(Html(format!(
         r#"<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -209,7 +228,7 @@ pub async fn webmail_ui(State(state): State<AppState>) -> Html<String> {
   </script>
 </body>
 </html>"#
-    ))
+    )))
 }
 
 /// Authenticated JMAP proxy endpoint forwarding RFC 8620/8621 requests to `dovecrate`

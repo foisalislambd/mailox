@@ -1,28 +1,41 @@
 # syntax=docker/dockerfile:1.7
-FROM rust:1.85-slim-bookworm AS builder
+FROM rust:1-slim-bookworm AS builder
 
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends pkg-config ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    pkg-config ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY Cargo.toml rustfmt.toml ./
 COPY crates ./crates
 
-RUN cargo build --release --bin mailox
+RUN cargo build --release --bin mailox \
+    && strip /app/target/release/mailox
 
 FROM debian:bookworm-slim AS runtime
 
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --uid 10001 --create-home mailox
+LABEL org.opencontainers.image.title="mailox" \
+      org.opencontainers.image.description="Mailox unified Rust mail control plane, Admin API/UI, JMAP/DAV Webmail, ACME TLS, and Watchdog" \
+      org.opencontainers.image.source="https://github.com/foisalislambd/mailox" \
+      org.opencontainers.image.licenses="MIT OR Apache-2.0"
 
-WORKDIR /etc/mailox
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl tini \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 mailox \
+    && useradd --system --uid 10001 --gid 10001 --home-dir /var/lib/mailox --shell /usr/sbin/nologin mailox \
+    && mkdir -p /etc/mailox /var/lib/mailox/data /var/lib/mailox/certs /var/lib/mailox/backups \
+    && chown -R mailox:mailox /etc/mailox /var/lib/mailox
+
+WORKDIR /var/lib/mailox
 COPY --from=builder /app/target/release/mailox /usr/local/bin/mailox
-COPY mailox.example.toml /etc/mailox/mailox.toml
+COPY --chown=mailox:mailox mailox.example.toml /etc/mailox/mailox.toml
 
-USER mailox
-EXPOSE 8080 8443 25 465 587 143 993 995 4190
+USER mailox:mailox
+EXPOSE 8080 8443
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1
 
-ENTRYPOINT ["/usr/local/bin/mailox"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/mailox"]
 CMD ["serve", "--config", "/etc/mailox/mailox.toml"]

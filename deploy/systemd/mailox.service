@@ -1,0 +1,21 @@
+[Unit]
+Description=Mailox Unified Rust Mail Suite (Compose Stack)
+Documentation=https://github.com/foisalislambd/mailox/blob/main/docs/PRODUCTION-DEPLOY.md
+Requires=docker.service
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/mailox
+EnvironmentFile=/opt/mailox/.env
+ExecStart=/usr/bin/docker compose --env-file /opt/mailox/.env -f docker-compose.yml -f docker-compose.prod.yml up -d --remove-orphans
+ExecStop=/usr/bin/docker compose --env-file /opt/mailox/.env -f docker-compose.yml -f docker-compose.prod.yml down
+ExecReload=/usr/bin/docker compose --env-file /opt/mailox/.env -f docker-compose.yml -f docker-compose.prod.yml up -d --remove-orphans
+TimeoutStartSec=180
+TimeoutStopSec=60
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
