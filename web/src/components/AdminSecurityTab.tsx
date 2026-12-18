@@ -1,335 +1,553 @@
-import { useState } from "react";
-import { KeyRound, Plus, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
-import type { AdminUser, AppPassword, AuditLogEntry, BanEntry, OAuth2Client } from "../types/api";
-import { Badge, Button, Card, CopyButton, formatShortDate } from "./ui";
+import React, { useState } from "react";
+import {
+  Ban,
+  Copy,
+  FileText,
+  KeyRound,
+  Plus,
+  QrCode,
+  ShieldCheck,
+  Trash2,
+  UserCog,
+} from "lucide-react";
+import type {
+  AdminUser,
+  AppPassword,
+  AuditLogEntry,
+  BanEntry,
+  OAuth2Client,
+} from "../types/api";
+import {
+  ZenBadge,
+  ZenDialog,
+  ZenPageHeader,
+  adminInputClass,
+  cn,
+  formatRelativeTime,
+} from "../zenpanel/components";
 
-type SecuritySubTab = "bans" | "admins" | "2fa" | "app-passwords" | "oauth2" | "audit";
-
-export function AdminSecurityTab({
-  bans,
-  admins,
-  appPasswords,
-  oauthClients,
-  auditLogs,
-  onCreateBan,
-  onDeleteBan,
-  onUpsertAdmin,
-  onDeleteAdmin,
-  onEnrollTotp,
-  onCreateAppPassword,
-  onDeleteAppPassword,
-  onCreateOAuthClient,
-  onDeleteOAuthClient,
-}: {
+interface AdminSecurityTabProps {
   bans: BanEntry[];
-  admins: AdminUser[];
+  domainAdmins: AdminUser[];
   appPasswords: AppPassword[];
   oauthClients: OAuth2Client[];
   auditLogs: AuditLogEntry[];
-  onCreateBan: (d: { ip: string; service: string; reason: string; duration_secs: number }) => void;
-  onDeleteBan: (ip: string) => void;
-  onUpsertAdmin: (d: { username: string; password: string; role: "super_admin" | "domain_admin"; allowed_domains: string[] }) => void;
-  onDeleteAdmin: (username: string) => void;
-  onEnrollTotp: (username: string) => Promise<{ secret_base32: string; otpauth_uri: string; recovery_codes: string[] } | null>;
-  onCreateAppPassword: (d: { mailbox_username: string; label: string; protocols: string[] }) => Promise<string | null>;
-  onDeleteAppPassword: (id: string) => void;
-  onCreateOAuthClient: (d: { name: string; redirect_uris: string[]; allowed_scopes: string[] }) => Promise<{ client_id: string; client_secret: string } | null>;
-  onDeleteOAuthClient: (id: string) => void;
-}) {
-  const [sub, setSub] = useState<SecuritySubTab>("bans");
+  onHome: () => void;
+  onAddBan: (b: { ip: string; service: string; reason: string; duration_secs: number }) => Promise<void>;
+  onDeleteBan: (ip: string) => Promise<void>;
+  onAddAdmin: (b: { username: string; password: string; role: "super_admin" | "domain_admin"; allowed_domains: string[]; active: boolean }) => Promise<void>;
+  onDeleteAdmin: (username: string) => Promise<void>;
+  onCreateAppPassword: (b: { mailbox_username: string; label: string; protocols: string[] }) => Promise<string>;
+  onDeleteAppPassword: (id: string) => Promise<void>;
+  onEnrollTotp: (username: string) => Promise<{ secret_base32: string; otpauth_uri: string; recovery_codes: string[] }>;
+  onCreateOAuthClient: (b: { name: string; redirect_uris: string[]; allowed_scopes: string[] }) => Promise<{ client_id: string; client_secret: string }>;
+  onDeleteOAuthClient: (clientId: string) => Promise<void>;
+  onCopy: (text: string, label: string) => void;
+}
+
+type SecTab = "bans" | "admins" | "app_passwords" | "oauth2" | "totp" | "audit";
+
+export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({
+  bans,
+  domainAdmins,
+  appPasswords,
+  oauthClients,
+  auditLogs,
+  onHome,
+  onAddBan,
+  onDeleteBan,
+  onAddAdmin,
+  onDeleteAdmin,
+  onCreateAppPassword,
+  onDeleteAppPassword,
+  onEnrollTotp,
+  onCreateOAuthClient,
+  onDeleteOAuthClient,
+  onCopy,
+}) => {
+  const [sub, setSub] = useState<SecTab>("bans");
+  const [modalOpen, setModalOpen] = useState(false);
+
+  // Ban form
   const [banIp, setBanIp] = useState("");
-  const [banReason, setBanReason] = useState("Manual admin block");
-  const [adminUser, setAdminUser] = useState("");
-  const [adminPw, setAdminPw] = useState("");
-  const [adminRole, setAdminRole] = useState<"super_admin" | "domain_admin">("domain_admin");
-  const [adminDomains, setAdminDomains] = useState("foisal.org");
-  const [totpUser, setTotpUser] = useState("bootstrap-admin");
-  const [totpResult, setTotpResult] = useState<{ secret_base32: string; otpauth_uri: string; recovery_codes: string[] } | null>(null);
+  const [banSvc, setBanSvc] = useState("mxwire-smtp");
+  const [banReason, setBanReason] = useState("Repeated AUTH failures");
+  const [banDur, setBanDur] = useState("3600");
+
+  // Admin form
+  const [admUser, setAdmUser] = useState("");
+  const [admPass, setAdmPass] = useState("");
+  const [admRole, setAdmRole] = useState<"super_admin" | "domain_admin">("domain_admin");
+  const [admDomains, setAdmDomains] = useState("foisal.org");
+
+  // App password
   const [apMailbox, setApMailbox] = useState("foisal@foisal.org");
   const [apLabel, setApLabel] = useState("");
-  const [apSecret, setApSecret] = useState<string | null>(null);
-  const [oauthName, setOauthName] = useState("");
-  const [oauthRedirect, setOauthRedirect] = useState("https://app.foisal.org/callback");
-  const [oauthSecret, setOauthSecret] = useState<{ client_id: string; client_secret: string } | null>(null);
+  const [createdSecret, setCreatedSecret] = useState<string | null>(null);
 
-  const tabs: { id: SecuritySubTab; label: string; count?: number }[] = [
-    { id: "bans", label: "Valkey / Fail2Ban", count: bans.length },
-    { id: "admins", label: "Domain Admins (RBAC)", count: admins.length },
-    { id: "2fa", label: "2FA (TOTP & WebAuthn)" },
-    { id: "app-passwords", label: "App Passwords", count: appPasswords.length },
-    { id: "oauth2", label: "OAuth2 / OIDC", count: oauthClients.length },
-    { id: "audit", label: "Audit Logs", count: auditLogs.length },
+  // OAuth2
+  const [oaName, setOaName] = useState("");
+  const [oaRedirect, setOaRedirect] = useState("https://mail.foisal.org/oauth/callback");
+  const [createdOAuth, setCreatedOAuth] = useState<{ client_id: string; client_secret: string } | null>(null);
+
+  // TOTP
+  const [totpUser, setTotpUser] = useState("admin");
+  const [totpResult, setTotpResult] = useState<{ secret_base32: string; otpauth_uri: string; recovery_codes: string[] } | null>(null);
+
+  const tabs: { id: SecTab; label: string; count?: number; icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: "bans", label: "Guard / Bans", count: bans.length, icon: Ban },
+    { id: "admins", label: "Domain Admins", count: domainAdmins.length, icon: UserCog },
+    { id: "app_passwords", label: "App Passwords", count: appPasswords.length, icon: KeyRound },
+    { id: "oauth2", label: "OAuth2 / OIDC", count: oauthClients.length, icon: ShieldCheck },
+    { id: "totp", label: "2FA / TOTP", icon: QrCode },
+    { id: "audit", label: "Audit Logs", count: auditLogs.length, icon: FileText },
   ];
 
-  const inputCls =
-    "rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none";
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (sub === "bans" && banIp) {
+      await onAddBan({ ip: banIp, service: banSvc, reason: banReason, duration_secs: Number(banDur) || 3600 });
+      setBanIp("");
+      setModalOpen(false);
+    } else if (sub === "admins" && admUser && admPass) {
+      await onAddAdmin({
+        username: admUser,
+        password: admPass,
+        role: admRole,
+        allowed_domains: admDomains.split(",").map((s) => s.trim()).filter(Boolean),
+        active: true,
+      });
+      setAdmUser("");
+      setAdmPass("");
+      setModalOpen(false);
+    } else if (sub === "app_passwords" && apMailbox && apLabel) {
+      const secret = await onCreateAppPassword({
+        mailbox_username: apMailbox,
+        label: apLabel,
+        protocols: ["imap", "smtp", "dav"],
+      });
+      setCreatedSecret(secret);
+      setApLabel("");
+      setModalOpen(false);
+    } else if (sub === "oauth2" && oaName) {
+      const res = await onCreateOAuthClient({
+        name: oaName,
+        redirect_uris: [oaRedirect],
+        allowed_scopes: ["openid", "profile", "email", "mail"],
+      });
+      setCreatedOAuth(res);
+      setOaName("");
+      setModalOpen(false);
+    }
+  };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
+      <ZenPageHeader
+        section="Security"
+        title="Security & Access Control"
+        subtitle="Valkey Fail2Ban netfilter bans, RBAC domain admins, protocol-scoped App Passwords, OAuth2/PKCE, 2FA, and audit trail."
+        onHome={onHome}
+        actions={
+          sub !== "totp" && sub !== "audit" ? (
+            <button type="button" onClick={() => setModalOpen(true)} className="admin-btn admin-btn-primary">
+              <Plus className="h-4 w-4" />
+              {sub === "bans"
+                ? "Ban IP"
+                : sub === "admins"
+                  ? "Add Admin"
+                  : sub === "app_passwords"
+                    ? "New App Password"
+                    : "New OAuth2 Client"}
+            </button>
+          ) : undefined
+        }
+      />
+
+      {/* Sub-navigation pills */}
       <div className="flex flex-wrap gap-2">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setSub(t.id)}
-            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
-              sub === t.id
-                ? "border-blue-500/40 bg-blue-500/15 text-blue-300"
-                : "border-slate-800 bg-slate-900/70 text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            {t.label}
-            {t.count !== undefined && (
-              <span className="rounded-full bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">{t.count}</span>
-            )}
-          </button>
-        ))}
+        {tabs.map((t) => {
+          const Icon = t.icon;
+          const active = sub === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSub(t.id)}
+              className={cn(
+                "inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition",
+                active
+                  ? "border-brand-500 bg-brand-500 text-white"
+                  : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300 dark:hover:bg-white/5"
+              )}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{t.label}</span>
+              {t.count !== undefined && (
+                <span
+                  className={cn(
+                    "rounded-full px-1.5 py-0.5 text-[10px]",
+                    active
+                      ? "bg-white/20 text-white"
+                      : "bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"
+                  )}
+                >
+                  {t.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
-      {sub === "bans" && (
-        <Card className="p-5 space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <input className={inputCls} placeholder="IP address (e.g. 203.0.113.55)" value={banIp} onChange={(e) => setBanIp(e.target.value)} />
-            <input className={inputCls + " flex-1"} placeholder="Reason" value={banReason} onChange={(e) => setBanReason(e.target.value)} />
-            <Button
-              variant="danger"
-              size="sm"
-              onClick={() => {
-                if (!banIp.trim()) return;
-                onCreateBan({ ip: banIp.trim(), service: "mailox-guard", reason: banReason.trim(), duration_secs: 3600 });
-                setBanIp("");
-              }}
-            >
-              <ShieldAlert className="h-3.5 w-3.5" /> Ban IP (1h)
-            </Button>
-          </div>
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
-              <tr><th className="py-2.5">IP Address</th><th className="py-2.5">Service</th><th className="py-2.5">Reason</th><th className="py-2.5">Expires</th><th className="py-2.5 text-right">Action</th></tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {bans.map((b) => (
-                <tr key={b.ip}>
-                  <td className="py-3 font-mono text-xs text-rose-300">{b.ip}</td>
-                  <td className="py-3"><Badge variant="slate">{b.service}</Badge></td>
-                  <td className="py-3 text-slate-300 text-xs">{b.reason}</td>
-                  <td className="py-3 text-slate-400 text-xs">{formatShortDate(b.expires_at)}</td>
-                  <td className="py-3 text-right">
-                    <Button variant="emerald" size="sm" onClick={() => onDeleteBan(b.ip)}>Unban</Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
-      )}
-
-      {sub === "admins" && (
-        <Card className="p-5 space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <input className={inputCls} placeholder="Username" value={adminUser} onChange={(e) => setAdminUser(e.target.value)} />
-            <input className={inputCls} type="password" placeholder="Password" value={adminPw} onChange={(e) => setAdminPw(e.target.value)} />
-            <select className={inputCls} value={adminRole} onChange={(e) => setAdminRole(e.target.value as "super_admin" | "domain_admin")}>
-              <option value="domain_admin">Domain Admin</option>
-              <option value="super_admin">Super Admin</option>
-            </select>
-            <input className={inputCls + " flex-1"} placeholder="Allowed domains (comma-sep)" value={adminDomains} onChange={(e) => setAdminDomains(e.target.value)} />
-            <Button
-              size="sm"
-              onClick={() => {
-                if (!adminUser.trim() || !adminPw.trim()) return;
-                onUpsertAdmin({
-                  username: adminUser.trim(),
-                  password: adminPw,
-                  role: adminRole,
-                  allowed_domains: adminDomains.split(",").map((d) => d.trim()).filter(Boolean),
-                });
-                setAdminUser("");
-                setAdminPw("");
-              }}
-            >
-              <Plus className="h-3.5 w-3.5" /> Add Admin
-            </Button>
-          </div>
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
-              <tr><th className="py-2.5">Username</th><th className="py-2.5">Role</th><th className="py-2.5">Scoped Domains</th><th className="py-2.5 text-right">Action</th></tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {admins.map((a) => (
-                <tr key={a.username}>
-                  <td className="py-3 font-medium text-white">{a.username}</td>
-                  <td className="py-3"><Badge variant={a.role === "super_admin" ? "violet" : "blue"}>{a.role}</Badge></td>
-                  <td className="py-3 text-xs text-slate-300">{a.allowed_domains.length ? a.allowed_domains.join(", ") : "All domains (*)"}</td>
-                  <td className="py-3 text-right">
-                    {a.username !== "bootstrap-admin" && (
-                      <Button variant="danger" size="sm" onClick={() => onDeleteAdmin(a.username)}><Trash2 className="h-3.5 w-3.5" /></Button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
-      )}
-
-      {sub === "2fa" && (
-        <div className="grid gap-4 md:grid-cols-2">
-          <Card className="p-5 space-y-4">
-            <div className="flex items-center gap-2 text-white font-semibold">
-              <ShieldCheck className="h-5 w-5 text-emerald-400" /> TOTP Authenticator Enrollment
+      {createdSecret && (
+        <div className="admin-card border-emerald-300 bg-emerald-50/70 p-4 dark:border-emerald-500/30 dark:bg-emerald-500/10">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                App Password Generated (copy now — shown once)
+              </p>
+              <code className="mt-1 block font-mono text-sm font-bold text-gray-900 dark:text-white">
+                {createdSecret}
+              </code>
             </div>
-            <p className="text-xs text-slate-400">
-              Enroll an admin or mailbox user in RFC 6238 TOTP two-factor authentication with one-time recovery codes.
-            </p>
             <div className="flex gap-2">
-              <input className={inputCls + " flex-1"} value={totpUser} onChange={(e) => setTotpUser(e.target.value)} placeholder="Username" />
-              <Button
-                size="sm"
-                onClick={async () => {
-                  const res = await onEnrollTotp(totpUser.trim());
-                  if (res) setTotpResult(res);
-                }}
-              >
-                Enroll TOTP
-              </Button>
+              <button type="button" onClick={() => onCopy(createdSecret, "App password")} className="admin-btn admin-btn-secondary h-8 text-xs">
+                <Copy className="h-3.5 w-3.5" /> Copy
+              </button>
+              <button type="button" onClick={() => setCreatedSecret(null)} className="admin-btn admin-btn-secondary h-8 text-xs">
+                Dismiss
+              </button>
             </div>
-            {totpResult && (
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-4 space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-emerald-300 font-medium">Base32 Secret</span>
-                  <CopyButton text={totpResult.secret_base32} />
-                </div>
-                <p className="font-mono text-white break-all">{totpResult.secret_base32}</p>
-                <p className="text-slate-400 pt-1">Recovery Codes: <span className="font-mono text-slate-200">{totpResult.recovery_codes.join(" · ")}</span></p>
-              </div>
-            )}
-          </Card>
-
-          <Card className="p-5 space-y-3">
-            <div className="flex items-center gap-2 text-white font-semibold">
-              <KeyRound className="h-5 w-5 text-blue-400" /> WebAuthn / FIDO2 Passkeys
-            </div>
-            <p className="text-xs text-slate-400">
-              Hardware security keys (YubiKey, Touch ID, Passkeys) are backed by <code className="text-blue-300">/api/v1/auth/2fa/webauthn/*</code> with challenge verification and replay-safe sign counters.
-            </p>
-            <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 text-xs text-slate-300 space-y-1">
-              <p>RP ID: <span className="font-mono text-white">mail.foisal.org</span></p>
-              <p>Attestation: <span className="font-mono text-emerald-300">Ed25519 / ES256</span></p>
-            </div>
-          </Card>
+          </div>
         </div>
       )}
 
-      {sub === "app-passwords" && (
-        <Card className="p-5 space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <input className={inputCls} placeholder="Mailbox" value={apMailbox} onChange={(e) => setApMailbox(e.target.value)} />
-            <input className={inputCls + " flex-1"} placeholder="Label (e.g. Thunderbird Linux)" value={apLabel} onChange={(e) => setApLabel(e.target.value)} />
-            <Button
-              size="sm"
-              onClick={async () => {
-                if (!apMailbox.trim() || !apLabel.trim()) return;
-                const secret = await onCreateAppPassword({ mailbox_username: apMailbox.trim(), label: apLabel.trim(), protocols: ["imap", "smtp", "dav"] });
-                if (secret) setApSecret(secret);
-                setApLabel("");
-              }}
-            >
-              <Plus className="h-3.5 w-3.5" /> Generate App Password
-            </Button>
+      {createdOAuth && (
+        <div className="admin-card border-brand-300 bg-brand-50/70 p-4 dark:border-brand-500/30 dark:bg-brand-500/10">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs">
+              <p className="font-semibold text-brand-800 dark:text-brand-300">OAuth2 Client Created</p>
+              <p className="mt-1 font-mono text-gray-900 dark:text-white">Client ID: {createdOAuth.client_id}</p>
+              <p className="font-mono text-gray-900 dark:text-white">Secret: {createdOAuth.client_secret}</p>
+            </div>
+            <button type="button" onClick={() => setCreatedOAuth(null)} className="admin-btn admin-btn-secondary h-8 text-xs">
+              Dismiss
+            </button>
           </div>
-          {apSecret && (
-            <div className="flex items-center justify-between rounded-xl border border-amber-500/30 bg-amber-950/20 px-4 py-3 text-xs">
+        </div>
+      )}
+
+      {sub === "totp" ? (
+        <div className="admin-card admin-card-body max-w-xl space-y-4">
+          <div>
+            <h2 className="text-base font-semibold text-gray-900 dark:text-white">Enroll 2FA (RFC 6238 TOTP & WebAuthn)</h2>
+            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Generate a TOTP secret and single-use recovery codes for any admin or mailbox user.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <input
+              value={totpUser}
+              onChange={(e) => setTotpUser(e.target.value)}
+              placeholder="Username (e.g. admin)"
+              className={adminInputClass}
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await onEnrollTotp(totpUser);
+                setTotpResult(res);
+              }}
+              className="admin-btn admin-btn-primary shrink-0"
+            >
+              <QrCode className="h-4 w-4" />
+              Enroll TOTP
+            </button>
+          </div>
+          {totpResult && (
+            <div className="space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-800 dark:bg-white/3">
               <div>
-                <span className="text-amber-300 font-semibold">One-time secret: </span>
-                <span className="font-mono text-white">{apSecret}</span>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Base32 Secret</p>
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <code className="font-mono text-sm font-semibold text-gray-900 dark:text-white">{totpResult.secret_base32}</code>
+                  <button type="button" onClick={() => onCopy(totpResult.secret_base32, "TOTP secret")} className="admin-btn admin-btn-secondary h-8 text-xs">
+                    <Copy className="h-3.5 w-3.5" /> Copy
+                  </button>
+                </div>
               </div>
-              <CopyButton text={apSecret} />
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Recovery Codes</p>
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                  {totpResult.recovery_codes.map((c) => (
+                    <code key={c} className="rounded border border-gray-200 bg-white px-2 py-1 font-mono text-xs text-gray-800 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200">
+                      {c}
+                    </code>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
-              <tr><th className="py-2.5">Mailbox</th><th className="py-2.5">Label</th><th className="py-2.5">Protocols</th><th className="py-2.5 text-right">Action</th></tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {appPasswords.map((p) => (
-                <tr key={p.id}>
-                  <td className="py-3 font-mono text-xs text-white">{p.mailbox_username}</td>
-                  <td className="py-3 text-slate-200">{p.label}</td>
-                  <td className="py-3 flex gap-1.5">{p.protocols.map((pr) => <Badge key={pr} variant="blue">{pr.toUpperCase()}</Badge>)}</td>
-                  <td className="py-3 text-right"><Button variant="danger" size="sm" onClick={() => onDeleteAppPassword(p.id)}><Trash2 className="h-3.5 w-3.5" /></Button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
-      )}
+        </div>
+      ) : (
+        <div className="admin-card overflow-hidden">
+          <div className="overflow-x-auto">
+            {sub === "bans" && (
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-gray-200 bg-gray-50 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:border-gray-800 dark:bg-white/3 dark:text-gray-400">
+                  <tr>
+                    <th className="px-4 py-3">IP Address</th>
+                    <th className="px-4 py-3">Service</th>
+                    <th className="px-4 py-3">Reason</th>
+                    <th className="px-4 py-3">Banned</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200 dark:divide-gray-800">
+                  {bans.map((b) => (
+                    <tr key={b.ip} className="hover:bg-gray-50/70 dark:hover:bg-white/2">
+                      <td className="px-4 py-3 font-mono text-xs font-semibold text-gray-900 dark:text-white">{b.ip}</td>
+                      <td className="px-4 py-3"><ZenBadge tone="danger">{b.service}</ZenBadge></td>
+                      <td className="px-4 py-3 text-xs text-gray-600 dark:text-gray-300">{b.reason}</td>
+                      <td className="px-4 py-3 text-xs text-gray-500 dark:text-gray-400">{formatRelativeTime(b.banned_at)}</td>
+                      <td className="px-4 py-3 text-right">
+                        <button type="button" onClick={() => onDeleteBan(b.ip)} className="admin-btn admin-btn-secondary h-8 px-2.5 text-xs">
+                          Unban
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
 
-      {sub === "oauth2" && (
-        <Card className="p-5 space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <input className={inputCls} placeholder="Client name" value={oauthName} onChange={(e) => setOauthName(e.target.value)} />
-            <input className={inputCls + " flex-1"} placeholder="Redirect URI" value={oauthRedirect} onChange={(e) => setOauthRedirect(e.target.value)} />
-            <Button
-              size="sm"
-              onClick={async () => {
-                if (!oauthName.trim() || !oauthRedirect.trim()) return;
-                const created = await onCreateOAuthClient({
-                  name: oauthName.trim(),
-                  redirect_uris: [oauthRedirect.trim()],
-                  allowed_scopes: ["openid", "profile", "email"],
-                });
-                if (created) setOauthSecret(created);
-                setOauthName("");
-              }}
-            >
-              <Plus className="h-3.5 w-3.5" /> Register OIDC Client
-            </Button>
+            {sub === "admins" && (
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-gray-200 bg-gray-50 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:border-gray-800 dark:bg-white/3 dark:text-gray-400">
+                  <tr>
+                    <th className="px-4 py-3">Username</th>
+                    <th className="px-4 py-3">Role</th>
+                    <th className="px-4 py-3">Allowed Domains</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200 dark:divide-gray-800">
+                  {domainAdmins.map((a) => (
+                    <tr key={a.username} className="hover:bg-gray-50/70 dark:hover:bg-white/2">
+                      <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">{a.username}</td>
+                      <td className="px-4 py-3">
+                        <ZenBadge tone={a.role === "super_admin" ? "brand" : "neutral"}>
+                          {a.role === "super_admin" ? "Super Admin" : "Domain Admin"}
+                        </ZenBadge>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-gray-600 dark:text-gray-300">
+                        {a.allowed_domains.length ? a.allowed_domains.join(", ") : "All domains"}
+                      </td>
+                      <td className="px-4 py-3"><ZenBadge tone={a.active ? "success" : "neutral"}>{a.active ? "Active" : "Disabled"}</ZenBadge></td>
+                      <td className="px-4 py-3 text-right">
+                        <button type="button" onClick={() => onDeleteAdmin(a.username)} className="admin-btn admin-btn-danger-ghost h-8 px-2" aria-label="Delete">
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+
+            {sub === "app_passwords" && (
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-gray-200 bg-gray-50 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:border-gray-800 dark:bg-white/3 dark:text-gray-400">
+                  <tr>
+                    <th className="px-4 py-3">Mailbox</th>
+                    <th className="px-4 py-3">Label</th>
+                    <th className="px-4 py-3">Protocols</th>
+                    <th className="px-4 py-3">Created</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200 dark:divide-gray-800">
+                  {appPasswords.map((p) => (
+                    <tr key={p.id} className="hover:bg-gray-50/70 dark:hover:bg-white/2">
+                      <td className="px-4 py-3 font-mono text-xs font-medium text-gray-900 dark:text-white">{p.mailbox_username}</td>
+                      <td className="px-4 py-3 text-xs text-gray-700 dark:text-gray-200">{p.label}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1">
+                          {p.protocols.map((proto) => (
+                            <ZenBadge key={proto} tone="neutral">{proto.toUpperCase()}</ZenBadge>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-gray-500 dark:text-gray-400">{formatRelativeTime(p.created_at)}</td>
+                      <td className="px-4 py-3 text-right">
+                        <button type="button" onClick={() => onDeleteAppPassword(p.id)} className="admin-btn admin-btn-danger-ghost h-8 px-2" aria-label="Revoke">
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+
+            {sub === "oauth2" && (
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-gray-200 bg-gray-50 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:border-gray-800 dark:bg-white/3 dark:text-gray-400">
+                  <tr>
+                    <th className="px-4 py-3">Client Name</th>
+                    <th className="px-4 py-3">Client ID</th>
+                    <th className="px-4 py-3">Scopes</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200 dark:divide-gray-800">
+                  {oauthClients.map((c) => (
+                    <tr key={c.client_id} className="hover:bg-gray-50/70 dark:hover:bg-white/2">
+                      <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">{c.name}</td>
+                      <td className="px-4 py-3 font-mono text-xs text-gray-600 dark:text-gray-300">{c.client_id}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1">
+                          {c.allowed_scopes.map((s) => (
+                            <ZenBadge key={s} tone="brand">{s}</ZenBadge>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button type="button" onClick={() => onDeleteOAuthClient(c.client_id)} className="admin-btn admin-btn-danger-ghost h-8 px-2" aria-label="Delete">
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+
+            {sub === "audit" && (
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-gray-200 bg-gray-50 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:border-gray-800 dark:bg-white/3 dark:text-gray-400">
+                  <tr>
+                    <th className="px-4 py-3">Actor</th>
+                    <th className="px-4 py-3">Action</th>
+                    <th className="px-4 py-3">Target</th>
+                    <th className="px-4 py-3">Details</th>
+                    <th className="px-4 py-3">Time</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200 dark:divide-gray-800">
+                  {auditLogs.map((l) => (
+                    <tr key={l.id} className="hover:bg-gray-50/70 dark:hover:bg-white/2">
+                      <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">{l.actor}</td>
+                      <td className="px-4 py-3"><ZenBadge tone="brand">{l.action}</ZenBadge></td>
+                      <td className="px-4 py-3 font-mono text-xs text-gray-600 dark:text-gray-300">{l.target}</td>
+                      <td className="px-4 py-3 text-xs text-gray-600 dark:text-gray-300">{l.details}</td>
+                      <td className="px-4 py-3 text-xs text-gray-500 dark:text-gray-400">{formatRelativeTime(l.created_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
-          {oauthSecret && (
-            <div className="rounded-xl border border-blue-500/30 bg-blue-950/20 p-3 text-xs space-y-1">
-              <p>Client ID: <span className="font-mono text-white">{oauthSecret.client_id}</span></p>
-              <p>Client Secret: <span className="font-mono text-emerald-300">{oauthSecret.client_secret}</span></p>
-            </div>
-          )}
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
-              <tr><th className="py-2.5">Client Name</th><th className="py-2.5">Client ID</th><th className="py-2.5">Scopes</th><th className="py-2.5 text-right">Action</th></tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {oauthClients.map((c) => (
-                <tr key={c.client_id}>
-                  <td className="py-3 font-medium text-white">{c.name}</td>
-                  <td className="py-3 font-mono text-xs text-blue-300">{c.client_id}</td>
-                  <td className="py-3 text-xs text-slate-300">{c.allowed_scopes.join(", ")}</td>
-                  <td className="py-3 text-right"><Button variant="danger" size="sm" onClick={() => onDeleteOAuthClient(c.client_id)}><Trash2 className="h-3.5 w-3.5" /></Button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
+        </div>
       )}
 
-      {sub === "audit" && (
-        <Card className="p-5">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
-              <tr><th className="py-2.5">Time</th><th className="py-2.5">Actor</th><th className="py-2.5">Action</th><th className="py-2.5">Target</th><th className="py-2.5">Details</th></tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {auditLogs.map((l) => (
-                <tr key={l.id}>
-                  <td className="py-2.5 text-xs text-slate-400">{formatShortDate(l.created_at)}</td>
-                  <td className="py-2.5 text-xs font-medium text-white">{l.actor}</td>
-                  <td className="py-2.5"><Badge variant="blue">{l.action}</Badge></td>
-                  <td className="py-2.5 font-mono text-xs text-slate-200">{l.target}</td>
-                  <td className="py-2.5 text-xs text-slate-400">{l.details}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
-      )}
+      <ZenDialog
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={
+          sub === "bans"
+            ? "Ban IP Address"
+            : sub === "admins"
+              ? "Add Domain Admin"
+              : sub === "app_passwords"
+                ? "Generate App Password"
+                : "Register OAuth2 / OIDC Client"
+        }
+        footer={
+          <>
+            <button type="button" onClick={() => setModalOpen(false)} className="admin-btn admin-btn-secondary">Cancel</button>
+            <button type="submit" form="sec-form" className="admin-btn admin-btn-primary">Save</button>
+          </>
+        }
+      >
+        <form id="sec-form" onSubmit={handleSubmit} className="space-y-4">
+          {sub === "bans" && (
+            <>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">IP / CIDR</label>
+                <input required value={banIp} onChange={(e) => setBanIp(e.target.value)} placeholder="203.0.113.42" className={adminInputClass} />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Service</label>
+                  <select value={banSvc} onChange={(e) => setBanSvc(e.target.value)} className={adminInputClass}>
+                    <option value="mxwire-smtp">mxwire-smtp</option>
+                    <option value="dovecrate-imap">dovecrate-imap</option>
+                    <option value="davbay-dav">davbay-dav</option>
+                    <option value="mailox-api">mailox-api</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Duration (secs)</label>
+                  <input type="number" value={banDur} onChange={(e) => setBanDur(e.target.value)} className={adminInputClass} />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Reason</label>
+                <input required value={banReason} onChange={(e) => setBanReason(e.target.value)} className={adminInputClass} />
+              </div>
+            </>
+          )}
+          {sub === "admins" && (
+            <>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Username</label>
+                <input required value={admUser} onChange={(e) => setAdmUser(e.target.value)} placeholder="ops-admin" className={adminInputClass} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Password</label>
+                <input type="password" required value={admPass} onChange={(e) => setAdmPass(e.target.value)} className={adminInputClass} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Role</label>
+                <select value={admRole} onChange={(e) => setAdmRole(e.target.value as "super_admin" | "domain_admin")} className={adminInputClass}>
+                  <option value="domain_admin">Domain Admin</option>
+                  <option value="super_admin">Super Admin</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Allowed Domains (comma-separated)</label>
+                <input value={admDomains} onChange={(e) => setAdmDomains(e.target.value)} className={adminInputClass} />
+              </div>
+            </>
+          )}
+          {sub === "app_passwords" && (
+            <>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Mailbox</label>
+                <input required value={apMailbox} onChange={(e) => setApMailbox(e.target.value)} className={adminInputClass} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Device / App Label</label>
+                <input required value={apLabel} onChange={(e) => setApLabel(e.target.value)} placeholder="Apple Mail (MacBook Pro)" className={adminInputClass} />
+              </div>
+            </>
+          )}
+          {sub === "oauth2" && (
+            <>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Application Name</label>
+                <input required value={oaName} onChange={(e) => setOaName(e.target.value)} placeholder="Roundcube / Thunderbird SSO" className={adminInputClass} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Redirect URI</label>
+                <input required value={oaRedirect} onChange={(e) => setOaRedirect(e.target.value)} className={adminInputClass} />
+              </div>
+            </>
+          )}
+        </form>
+      </ZenDialog>
     </div>
   );
-}
+};

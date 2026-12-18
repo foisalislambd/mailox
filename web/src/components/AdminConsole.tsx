@@ -1,27 +1,37 @@
-import { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
-  AlertTriangle,
-  ArrowRightLeft,
+  Ban,
+  CalendarDays,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
   Database,
+  ExternalLink,
+  Forward,
   Globe,
-  Inbox,
+  Key,
   KeyRound,
-  Lock,
+  LayoutDashboard,
+  ListChecks,
+  LogOut,
   Mail,
+  Menu,
   Plus,
   RefreshCw,
   RotateCw,
   Search,
   Send,
-  Server,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   Users,
+  Waypoints,
+  X,
 } from "lucide-react";
-import { mailoxApi } from "../lib/api";
+import { getStoredApiKey, mailoxApi, setStoredApiKey } from "../lib/api";
 import {
   SEED_ADMINS,
   SEED_ALIASES,
@@ -33,9 +43,9 @@ import {
   SEED_DOMAINS,
   SEED_FWDHOSTS,
   SEED_MAILBOXES,
-  SEED_MAILQ,
   SEED_OAUTH_CLIENTS,
   SEED_QUARANTINE,
+  SEED_MAILQ,
   SEED_RATELIMITS,
   SEED_RECIPIENT_MAPS,
   SEED_RELAYHOSTS,
@@ -66,34 +76,92 @@ import type {
   TlsPolicy,
   TransportMap,
 } from "../types/api";
+import {
+  ZenBadge,
+  ZenCommandPalette,
+  ZenDialog,
+  ZenPageHeader,
+  ZenQuotaBar,
+  ZenStatCard,
+  adminInputClass,
+  cn,
+  formatBytes,
+  formatRelativeTime,
+  useZenToast,
+  type CommandItem,
+} from "../zenpanel/components";
+import { ZenThemeToggle } from "../zenpanel/theme";
 import { AdminRoutingTab } from "./AdminRoutingTab";
 import { AdminSecurityTab } from "./AdminSecurityTab";
-import { Badge, Button, Card, CopyButton, formatBytes, formatShortDate, Modal, StatCard, StatusDot } from "./ui";
 
-export type AdminSection =
+export type AdminTab =
   | "overview"
   | "domains"
   | "mailboxes"
   | "aliases"
   | "dkim"
   | "quarantine"
-  | "mailq"
+  | "queue"
   | "routing"
   | "security";
 
-export function AdminConsole({
-  section,
-  onSelectSection,
-  liveConnected,
-  apiKey,
-  onToast,
-}: {
-  section: AdminSection;
-  onSelectSection: (s: AdminSection) => void;
-  liveConnected: boolean;
-  apiKey: string;
-  onToast: (msg: string, tone?: "ok" | "err") => void;
-}) {
+interface AdminConsoleProps {
+  initialTab?: AdminTab;
+  onOpenWebmail: () => void;
+}
+
+const SERVICE_META: Record<string, { label: string; role: string }> = {
+  "mailox-api": { label: "Mailox Control Plane", role: "Admin API · ACME TLS · Webmail" },
+  "mxwire-smtp": { label: "MxWire SMTP", role: "Port 25 / 587 / 465 · DANE · BDAT" },
+  "dovecrate-store": { label: "Dovecrate Mail Store", role: "IMAP · POP3 · LMTP · JMAP · Sieve" },
+  "mxshield-spam": { label: "MxShield Antispam", role: "Milter v6 · 60+ Rules · BIMI · ClamAV" },
+  "davbay-dav": { label: "DavBay CalDAV/CardDAV", role: "Calendar · Contacts · Auto-Schedule" },
+  "postgresql-17": { label: "PostgreSQL 17", role: "Primary Relational Store" },
+  "valkey-8": { label: "Valkey 8", role: "Fail2Ban Guard · Ratelimits · Cache" },
+};
+
+function getGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+function formatToday(): string {
+  return new Date().toLocaleDateString(undefined, {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+export const AdminConsole: React.FC<AdminConsoleProps> = ({
+  initialTab = "overview",
+  onOpenWebmail,
+}) => {
+  const { toast } = useZenToast();
+  const [tab, setTab] = useState<AdminTab>(initialTab);
+  const [sidebarExpanded, setSidebarExpanded] = useState(true);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+
+  // Connection & auth
+  const [apiKey, setApiKey] = useState<string>(() => getStoredApiKey());
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [loginInput, setLoginInput] = useState("");
+  const [liveMode, setLiveMode] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  // Search / filters (easy to use!)
+  const [domainSearch, setDomainSearch] = useState("");
+  const [mailboxSearch, setMailboxSearch] = useState("");
+  const [mailboxDomainFilter, setMailboxDomainFilter] = useState("all");
+  const [aliasSearch, setAliasSearch] = useState("");
+  const [quarantineSearch, setQuarantineSearch] = useState("");
+
+  // Data state
   const [services, setServices] = useState<ServiceHealth[]>(SEED_SERVICES);
   const [metrics, setMetrics] = useState<PrometheusSummary>({
     httpRequestsTotal: 14820,
@@ -102,16 +170,13 @@ export function AdminConsole({
     quarantineItems: SEED_QUARANTINE.length,
     rawText: "",
   });
-
   const [domains, setDomains] = useState<Domain[]>(SEED_DOMAINS);
   const [mailboxes, setMailboxes] = useState<Mailbox[]>(SEED_MAILBOXES);
   const [aliases, setAliases] = useState<Alias[]>(SEED_ALIASES);
-  const [dkimByDomain, setDkimByDomain] = useState<Record<string, DkimKey[]>>(SEED_DKIM);
-  const [selectedDkimDomain, setSelectedDkimDomain] = useState<string>("foisal.org");
+  const [dkimKeys, setDkimKeys] = useState<DkimKey[]>(() => Object.values(SEED_DKIM).flat());
   const [quarantine, setQuarantine] = useState<QuarantineItem[]>(SEED_QUARANTINE);
-  const [mailq, setMailq] = useState<QueuedMessage[]>(SEED_MAILQ);
+  const [queue, setQueue] = useState<QueuedMessage[]>(SEED_MAILQ);
   const [bans, setBans] = useState<BanEntry[]>(SEED_BANS);
-
   const [transports, setTransports] = useState<TransportMap[]>(SEED_TRANSPORTS);
   const [relayhosts, setRelayhosts] = useState<RelayHost[]>(SEED_RELAYHOSTS);
   const [fwdhosts, setFwdhosts] = useState<ForwardingHost[]>(SEED_FWDHOSTS);
@@ -119,223 +184,238 @@ export function AdminConsole({
   const [bccMaps, setBccMaps] = useState<BccMap[]>(SEED_BCC_MAPS);
   const [recipientMaps, setRecipientMaps] = useState<RecipientMap[]>(SEED_RECIPIENT_MAPS);
   const [ratelimits, setRatelimits] = useState<RateLimitRule[]>(SEED_RATELIMITS);
-
-  const [admins, setAdmins] = useState<AdminUser[]>(SEED_ADMINS);
+  const [domainAdmins, setDomainAdmins] = useState<AdminUser[]>(SEED_ADMINS);
   const [appPasswords, setAppPasswords] = useState<AppPassword[]>(SEED_APP_PASSWORDS);
-  const [oauthClients, setOauthClients] = useState<OAuth2Client[]>(SEED_OAUTH_CLIENTS);
+  const [oauthClients, setOAuthClients] = useState<OAuth2Client[]>(SEED_OAUTH_CLIENTS);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(SEED_AUDIT_LOGS);
 
-  const [search, setSearch] = useState("");
-  const [refreshing, setRefreshing] = useState(false);
-
   // Modals
-  const [domainModal, setDomainModal] = useState(false);
-  const [mailboxModal, setMailboxModal] = useState(false);
-  const [aliasModal, setAliasModal] = useState(false);
+  const [addDomainOpen, setAddDomainOpen] = useState(false);
+  const [addMailboxOpen, setAddMailboxOpen] = useState(false);
+  const [addAliasOpen, setAddAliasOpen] = useState(false);
+  const [addDkimOpen, setAddDkimOpen] = useState(false);
 
-  // Domain form
+  // Form states
   const [newDomain, setNewDomain] = useState("");
   const [newDomainDesc, setNewDomainDesc] = useState("");
-  const [newDomainMaxMb, setNewDomainMaxMb] = useState("50");
-  const [newDomainQuotaGb, setNewDomainQuotaGb] = useState("5");
-  const [newDomainBackupMx, setNewDomainBackupMx] = useState(false);
+  const [newDomainQuotaGb, setNewDomainQuotaGb] = useState("50");
 
-  // Mailbox form
   const [mbLocal, setMbLocal] = useState("");
   const [mbDomain, setMbDomain] = useState("foisal.org");
   const [mbName, setMbName] = useState("");
   const [mbPassword, setMbPassword] = useState("");
   const [mbQuotaGb, setMbQuotaGb] = useState("5");
 
-  // Alias form
   const [alAddr, setAlAddr] = useState("");
-  const [alGoto, setAlGoto] = useState("");
+  const [alGoto, setAlGoto] = useState("foisal@foisal.org");
+  const [alDomain, setAlDomain] = useState("foisal.org");
 
-  // DKIM form
-  const [dkimSelector, setDkimSelector] = useState("mx2026");
-  const [dkimAlgo, setDkimAlgo] = useState<DkimAlgorithm>("ed25519");
+  const [dkDomain, setDkDomain] = useState("foisal.org");
+  const [dkSelector, setDkSelector] = useState("mailox");
+  const [dkAlgo, setDkAlgo] = useState<DkimAlgorithm>("ed25519");
 
-  const syncFromLive = async () => {
-    setRefreshing(true);
+  // Ctrl+K / Cmd+K shortcut
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const refreshData = useCallback(async () => {
+    setLoading(true);
     try {
-      const [h, m] = await Promise.allSettled([mailoxApi.getHealth(), mailoxApi.getMetrics()]);
-      if (h.status === "fulfilled" && h.value.services?.length) {
-        // Merge real watchdog probes with full stack overview cards
-        const byName = new Map(h.value.services.map((s) => [s.name.toLowerCase(), s]));
-        setServices(
-          SEED_SERVICES.map((seed) => {
-            const match =
-              byName.get(seed.name.toLowerCase()) ??
-              h.value.services.find((s) => seed.name.toLowerCase().includes(s.name.toLowerCase()));
-            return match ? { ...seed, status: match.status, detail: match.detail || seed.detail, checked_at: match.checked_at } : seed;
-          })
-        );
+      const [hRes, mRes] = await Promise.allSettled([
+        mailoxApi.getHealth(),
+        mailoxApi.getMetrics(),
+      ]);
+      if (hRes.status === "fulfilled" && hRes.value?.services?.length) {
+        setServices(hRes.value.services);
       }
-      if (m.status === "fulfilled") {
-        setMetrics(m.value);
+      if (mRes.status === "fulfilled") {
+        setMetrics(mRes.value);
       }
 
-      if (!apiKey) return;
-
-      const [doms, mbs, als, qs, mq, bns, trs, rhs, fhs, tps, bcs, rms, rls, adms, aps, ocs, logs] =
-        await Promise.allSettled([
-          mailoxApi.listDomains(),
-          mailoxApi.listMailboxes(),
-          mailoxApi.listAliases(),
-          mailoxApi.listQuarantine(),
-          mailoxApi.listMailQueue(),
-          mailoxApi.listBans(),
-          mailoxApi.listTransports(),
-          mailoxApi.listRelayhosts(),
-          mailoxApi.listFwdhosts(),
-          mailoxApi.listTlsPolicies(),
-          mailoxApi.listBccMaps(),
-          mailoxApi.listRecipientMaps(),
-          mailoxApi.listRatelimits(),
-          mailoxApi.listDomainAdmins(),
-          mailoxApi.listAppPasswords(),
-          mailoxApi.listOAuth2Clients(),
-          mailoxApi.listAuditLogs(50),
-        ]);
-
-      if (doms.status === "fulfilled" && doms.value.length > 0) {
-        setDomains(doms.value);
-        setSelectedDkimDomain((prev) =>
-          doms.value.some((d) => d.domain === prev) ? prev : doms.value[0].domain
-        );
-        const dkimEntries = await Promise.all(
-          doms.value.map(async (d) => {
-            try {
-              const keys = await mailoxApi.listDkimKeys(d.domain);
-              return [d.domain, keys] as const;
-            } catch {
-              return [d.domain, [] as DkimKey[]] as const;
-            }
-          })
-        );
-        const dkimMap: Record<string, DkimKey[]> = {};
-        for (const [dom, keys] of dkimEntries) {
-          if (keys.length > 0) dkimMap[dom] = keys;
-        }
-        if (Object.keys(dkimMap).length > 0) {
-          setDkimByDomain((prev) => ({ ...prev, ...dkimMap }));
-        }
+      const key = getStoredApiKey();
+      if (!key) {
+        setLiveMode(false);
+        return;
       }
-      if (mbs.status === "fulfilled" && mbs.value.length > 0) setMailboxes(mbs.value);
-      if (als.status === "fulfilled" && als.value.length > 0) setAliases(als.value);
-      if (qs.status === "fulfilled" && qs.value.length > 0) setQuarantine(qs.value);
-      if (mq.status === "fulfilled" && mq.value.length > 0) setMailq(mq.value);
-      if (bns.status === "fulfilled" && bns.value.length > 0) setBans(bns.value);
-      if (trs.status === "fulfilled" && trs.value.length > 0) setTransports(trs.value);
-      if (rhs.status === "fulfilled" && rhs.value.length > 0) setRelayhosts(rhs.value);
-      if (fhs.status === "fulfilled" && fhs.value.length > 0) setFwdhosts(fhs.value);
-      if (tps.status === "fulfilled" && tps.value.length > 0) setTlsPolicies(tps.value);
-      if (bcs.status === "fulfilled" && bcs.value.length > 0) setBccMaps(bcs.value);
-      if (rms.status === "fulfilled" && rms.value.length > 0) setRecipientMaps(rms.value);
-      if (rls.status === "fulfilled" && rls.value.length > 0) setRatelimits(rls.value);
-      if (adms.status === "fulfilled" && adms.value.length > 0) setAdmins(adms.value);
-      if (aps.status === "fulfilled" && aps.value.length > 0) setAppPasswords(aps.value);
-      if (ocs.status === "fulfilled" && ocs.value.length > 0) setOauthClients(ocs.value);
-      if (logs.status === "fulfilled" && logs.value.length > 0) setAuditLogs(logs.value);
+
+      const doms = await mailoxApi.listDomains();
+      setLiveMode(true);
+      setDomains(doms.length ? doms : SEED_DOMAINS);
+
+      const [
+        mbs,
+        als,
+        qItems,
+        mqItems,
+        banItems,
+        trItems,
+        rhItems,
+        fhItems,
+        tpItems,
+        bccItems,
+        rmItems,
+        rlItems,
+        daItems,
+        apItems,
+        oaItems,
+        alLogs,
+      ] = await Promise.allSettled([
+        mailoxApi.listMailboxes(),
+        mailoxApi.listAliases(),
+        mailoxApi.listQuarantine(),
+        mailoxApi.listMailQueue(),
+        mailoxApi.listBans(),
+        mailoxApi.listTransports(),
+        mailoxApi.listRelayhosts(),
+        mailoxApi.listFwdhosts(),
+        mailoxApi.listTlsPolicies(),
+        mailoxApi.listBccMaps(),
+        mailoxApi.listRecipientMaps(),
+        mailoxApi.listRatelimits(),
+        mailoxApi.listDomainAdmins(),
+        mailoxApi.listAppPasswords(),
+        mailoxApi.listOAuth2Clients(),
+        mailoxApi.listAuditLogs(50),
+      ]);
+
+      if (mbs.status === "fulfilled" && mbs.value.length) setMailboxes(mbs.value);
+      if (als.status === "fulfilled" && als.value.length) setAliases(als.value);
+      if (qItems.status === "fulfilled" && qItems.value.length) setQuarantine(qItems.value);
+      if (mqItems.status === "fulfilled") setQueue(mqItems.value);
+      if (banItems.status === "fulfilled" && banItems.value.length) setBans(banItems.value);
+      if (trItems.status === "fulfilled" && trItems.value.length) setTransports(trItems.value);
+      if (rhItems.status === "fulfilled" && rhItems.value.length) setRelayhosts(rhItems.value);
+      if (fhItems.status === "fulfilled" && fhItems.value.length) setFwdhosts(fhItems.value);
+      if (tpItems.status === "fulfilled" && tpItems.value.length) setTlsPolicies(tpItems.value);
+      if (bccItems.status === "fulfilled" && bccItems.value.length) setBccMaps(bccItems.value);
+      if (rmItems.status === "fulfilled" && rmItems.value.length) setRecipientMaps(rmItems.value);
+      if (rlItems.status === "fulfilled" && rlItems.value.length) setRatelimits(rlItems.value);
+      if (daItems.status === "fulfilled" && daItems.value.length) setDomainAdmins(daItems.value);
+      if (apItems.status === "fulfilled" && apItems.value.length) setAppPasswords(apItems.value);
+      if (oaItems.status === "fulfilled" && oaItems.value.length) setOAuthClients(oaItems.value);
+      if (alLogs.status === "fulfilled" && alLogs.value.length) setAuditLogs(alLogs.value);
+
+      if (doms.length) {
+        const dkList = await Promise.allSettled(doms.map((d) => mailoxApi.listDkimKeys(d.domain)));
+        const merged = dkList
+          .filter((r): r is PromiseFulfilledResult<DkimKey[]> => r.status === "fulfilled")
+          .flatMap((r) => r.value);
+        if (merged.length) setDkimKeys(merged);
+      }
+    } catch {
+      setLiveMode(false);
     } finally {
-      setRefreshing(false);
+      setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    void syncFromLive();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiKey, liveConnected]);
+    void refreshData();
+  }, [refreshData]);
 
-  const navItems: { id: AdminSection; label: string; icon: React.ReactNode; badge?: number }[] = [
-    { id: "overview", label: "System Overview", icon: <Activity className="h-4 w-4" /> },
-    { id: "domains", label: "Domains", icon: <Globe className="h-4 w-4" />, badge: domains.length },
-    { id: "mailboxes", label: "Mailboxes", icon: <Users className="h-4 w-4" />, badge: mailboxes.length },
-    { id: "aliases", label: "Aliases & Forwarding", icon: <ArrowRightLeft className="h-4 w-4" />, badge: aliases.length },
-    { id: "dkim", label: "DKIM Keys", icon: <KeyRound className="h-4 w-4" /> },
-    {
-      id: "quarantine",
-      label: "Quarantine",
-      icon: <ShieldAlert className="h-4 w-4" />,
-      badge: quarantine.filter((q) => !q.released).length,
-    },
-    { id: "mailq", label: "Mail Queue", icon: <Inbox className="h-4 w-4" />, badge: mailq.length },
-    { id: "routing", label: "Routing & Policies", icon: <Server className="h-4 w-4" /> },
-    { id: "security", label: "Security & Access", icon: <Shield className="h-4 w-4" /> },
-  ];
+  const copyText = (text: string, label: string) => {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    toast(`${label} copied to clipboard`, "success");
+  };
 
-  const filteredDomains = useMemo(
-    () => domains.filter((d) => d.domain.toLowerCase().includes(search.toLowerCase()) || d.description.toLowerCase().includes(search.toLowerCase())),
-    [domains, search]
-  );
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStoredApiKey(loginInput);
+    setApiKey(loginInput.trim());
+    setLoginOpen(false);
+    toast("Connecting to Mailox API…", "info");
+    await refreshData();
+  };
 
-  const filteredMailboxes = useMemo(
-    () => mailboxes.filter((m) => m.username.toLowerCase().includes(search.toLowerCase()) || m.display_name.toLowerCase().includes(search.toLowerCase())),
-    [mailboxes, search]
-  );
+  const handleLogout = () => {
+    setStoredApiKey("");
+    setApiKey("");
+    setLiveMode(false);
+    setUserMenuOpen(false);
+    toast("Disconnected API key (preview mode active)", "info");
+  };
 
-  const activeDkimKeys = dkimByDomain[selectedDkimDomain] ?? [];
-
+  // CRUD handlers (live API with graceful preview fallback)
   const handleCreateDomain = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newDomain.trim()) return;
-    const payload = {
-      domain: newDomain.trim().toLowerCase(),
-      description: newDomainDesc.trim(),
-      max_mailboxes: Number(newDomainMaxMb) || 50,
-      default_mailbox_quota_bytes: (Number(newDomainQuotaGb) || 5) * 1024 ** 3,
-      backup_mx: newDomainBackupMx,
-      active: true,
-    };
+    const dName = newDomain.trim().toLowerCase();
+    if (!dName) return;
     try {
-      if (apiKey) {
-        const created = await mailoxApi.createDomain(payload);
-        setDomains((prev) => [created, ...prev.filter((d) => d.domain !== created.domain)]);
+      if (liveMode) {
+        const created = await mailoxApi.createDomain({
+          domain: dName,
+          description: newDomainDesc,
+          max_domain_quota_bytes: Number(newDomainQuotaGb) * 1024 ** 3,
+        });
+        setDomains((prev) => [created, ...prev]);
       } else {
+        const now = new Date().toISOString();
         setDomains((prev) => [
           {
-            ...payload,
+            domain: dName,
+            description: newDomainDesc || "Mail domain",
             max_aliases: 400,
-            max_domain_quota_bytes: 50 * 1024 ** 3,
+            max_mailboxes: 50,
+            default_mailbox_quota_bytes: 5 * 1024 ** 3,
+            max_domain_quota_bytes: Number(newDomainQuotaGb) * 1024 ** 3,
+            backup_mx: false,
             relay_all_recipients: false,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
+            active: true,
+            created_at: now,
+            updated_at: now,
           },
           ...prev,
         ]);
       }
-      onToast(`Domain ${payload.domain} added`);
-      setDomainModal(false);
       setNewDomain("");
       setNewDomainDesc("");
+      setAddDomainOpen(false);
+      toast(`Domain ${dName} added`, "success");
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Failed to create domain", "err");
+      toast((err as Error).message, "error");
+    }
+  };
+
+  const handleDeleteDomain = async (domain: string) => {
+    try {
+      if (liveMode) await mailoxApi.deleteDomain(domain);
+      setDomains((prev) => prev.filter((d) => d.domain !== domain));
+      toast(`Removed domain ${domain}`, "info");
+    } catch (err) {
+      toast((err as Error).message, "error");
     }
   };
 
   const handleCreateMailbox = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!mbLocal.trim() || !mbPassword) return;
-    const payload = {
-      local_part: mbLocal.trim().toLowerCase(),
-      domain: mbDomain,
-      display_name: mbName.trim() || mbLocal.trim(),
-      password: mbPassword,
-      quota_bytes: (Number(mbQuotaGb) || 5) * 1024 ** 3,
-      active: true,
-    };
+    if (!mbLocal.trim() || !mbDomain) return;
     try {
-      if (apiKey) {
-        const created = await mailoxApi.createMailbox(payload);
+      if (liveMode) {
+        const created = await mailoxApi.createMailbox({
+          local_part: mbLocal.trim(),
+          domain: mbDomain,
+          display_name: mbName.trim() || mbLocal.trim(),
+          password: mbPassword || "ChangeMe123!",
+          quota_bytes: Number(mbQuotaGb) * 1024 ** 3,
+        });
         setMailboxes((prev) => [created, ...prev]);
       } else {
+        const now = new Date().toISOString();
         setMailboxes((prev) => [
           {
-            username: `${payload.local_part}@${payload.domain}`,
-            local_part: payload.local_part,
-            domain: payload.domain,
-            display_name: payload.display_name,
-            quota_bytes: payload.quota_bytes,
+            username: `${mbLocal.trim()}@${mbDomain}`,
+            local_part: mbLocal.trim(),
+            domain: mbDomain,
+            display_name: mbName.trim() || mbLocal.trim(),
+            quota_bytes: Number(mbQuotaGb) * 1024 ** 3,
             used_bytes: 0,
             active: true,
             force_pw_update: false,
@@ -344,976 +424,1651 @@ export function AdminConsole({
             smtp_access: true,
             sieve_access: true,
             dav_access: true,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
+            created_at: now,
+            updated_at: now,
           },
           ...prev,
         ]);
       }
-      onToast(`Mailbox ${payload.local_part}@${payload.domain} created`);
-      setMailboxModal(false);
       setMbLocal("");
       setMbName("");
       setMbPassword("");
+      setAddMailboxOpen(false);
+      toast(`Mailbox ${mbLocal.trim()}@${mbDomain} created`, "success");
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Failed to create mailbox", "err");
+      toast((err as Error).message, "error");
+    }
+  };
+
+  const handleDeleteMailbox = async (username: string) => {
+    try {
+      if (liveMode) await mailoxApi.deleteMailbox(username);
+      setMailboxes((prev) => prev.filter((m) => m.username !== username));
+      toast(`Deleted mailbox ${username}`, "info");
+    } catch (err) {
+      toast((err as Error).message, "error");
     }
   };
 
   const handleCreateAlias = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!alAddr.trim() || !alGoto.trim()) return;
-    const gotoList = alGoto.split(",").map((s) => s.trim()).filter(Boolean);
-    const dom = alAddr.includes("@") ? alAddr.split("@")[1] : domains[0]?.domain ?? "foisal.org";
+    if (!alAddr.trim()) return;
+    const targets = alGoto.split(",").map((s) => s.trim()).filter(Boolean);
     try {
-      if (apiKey) {
-        const created = await mailoxApi.createAlias({ address: alAddr.trim(), goto: gotoList, domain: dom, active: true });
+      if (liveMode) {
+        const created = await mailoxApi.createAlias({
+          address: alAddr.trim(),
+          goto: targets,
+          domain: alDomain,
+          active: true,
+        });
         setAliases((prev) => [created, ...prev]);
       } else {
+        const now = new Date().toISOString();
         setAliases((prev) => [
           {
-            id: crypto.randomUUID(),
+            id: `al-${Date.now()}`,
             address: alAddr.trim(),
-            goto: gotoList,
-            domain: dom,
+            goto: targets,
+            domain: alDomain,
             active: true,
             is_catch_all: alAddr.trim().startsWith("@"),
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
+            created_at: now,
+            updated_at: now,
           },
           ...prev,
         ]);
       }
-      onToast(`Alias ${alAddr.trim()} created`);
-      setAliasModal(false);
       setAlAddr("");
-      setAlGoto("");
+      setAddAliasOpen(false);
+      toast(`Alias ${alAddr.trim()} created`, "success");
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Failed to create alias", "err");
+      toast((err as Error).message, "error");
     }
   };
 
-  const handleGenerateDkim = async () => {
+  const handleGenerateDkim = async (e: React.FormEvent) => {
+    e.preventDefault();
     try {
-      if (apiKey) {
-        const key = await mailoxApi.generateDkimKey(selectedDkimDomain, dkimSelector.trim() || "mailox", dkimAlgo);
-        setDkimByDomain((prev) => ({ ...prev, [selectedDkimDomain]: [key, ...(prev[selectedDkimDomain] ?? [])] }));
+      if (liveMode) {
+        const created = await mailoxApi.generateDkimKey(dkDomain, dkSelector, dkAlgo);
+        setDkimKeys((prev) => [created, ...prev]);
       } else {
-        const fakeKey: DkimKey = {
-          id: crypto.randomUUID(),
-          domain: selectedDkimDomain,
-          selector: dkimSelector.trim() || "mailox",
-          algorithm: dkimAlgo,
-          public_key_b64: "MCowBQYDK2VwAyEA...",
-          dns_txt_record: `${dkimSelector.trim() || "mailox"}._domainkey.${selectedDkimDomain}. IN TXT "v=DKIM1; k=${dkimAlgo === "ed25519" ? "ed25519" : "rsa"}; p=MCowBQYDK2VwAyEAxMailoxGeneratedKeyPreview=="`,
-          active: true,
-          created_at: new Date().toISOString(),
-        };
-        setDkimByDomain((prev) => ({ ...prev, [selectedDkimDomain]: [fakeKey, ...(prev[selectedDkimDomain] ?? [])] }));
+        setDkimKeys((prev) => [
+          {
+            id: `dk-${Date.now()}`,
+            domain: dkDomain,
+            selector: dkSelector,
+            algorithm: dkAlgo,
+            public_key_b64: "MCowBQYDK2VwAyEA9xMailoxEd25519KeyPreview==",
+            dns_txt_record: `v=DKIM1; k=${dkAlgo === "ed25519" ? "ed25519" : "rsa"}; p=MCowBQYDK2VwAyEA9xMailoxEd25519KeyPreview==`,
+            active: true,
+            created_at: new Date().toISOString(),
+          },
+          ...prev,
+        ]);
       }
-      onToast(`Generated ${dkimAlgo.toUpperCase()} DKIM key for ${selectedDkimDomain}`);
+      setAddDkimOpen(false);
+      toast(`DKIM key (${dkAlgo}) generated for ${dkDomain}`, "success");
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "DKIM generation failed", "err");
+      toast((err as Error).message, "error");
     }
   };
 
-  const handleRotateDkim = async () => {
+  const handleRotateDkim = async (domain: string, algorithm: DkimAlgorithm) => {
     try {
-      if (apiKey) {
-        const res = await mailoxApi.rotateDkimKey(selectedDkimDomain, "mx", dkimAlgo);
-        setDkimByDomain((prev) => ({
-          ...prev,
-          [selectedDkimDomain]: [
-            res.active_key,
-            ...(prev[selectedDkimDomain] ?? []).map((k) => ({ ...k, active: false })),
-          ],
-        }));
+      if (liveMode) {
+        const res = await mailoxApi.rotateDkimKey(domain, "mailox", algorithm);
+        setDkimKeys((prev) => [
+          res.active_key,
+          ...prev.map((k) => (k.domain === domain ? { ...k, active: false } : k)),
+        ]);
       } else {
-        const sel = `mx${new Date().toISOString().slice(0, 7).replace("-", "")}r`;
-        const rotated: DkimKey = {
-          id: crypto.randomUUID(),
-          domain: selectedDkimDomain,
-          selector: sel,
-          algorithm: dkimAlgo,
-          public_key_b64: "MCowBQYDK2VwAyEA...",
-          dns_txt_record: `${sel}._domainkey.${selectedDkimDomain}. IN TXT "v=DKIM1; k=${dkimAlgo === "ed25519" ? "ed25519" : "rsa"}; p=MCowBQYDK2VwAyEARotatedSelectorKey=="`,
-          active: true,
-          created_at: new Date().toISOString(),
-        };
-        setDkimByDomain((prev) => ({
-          ...prev,
-          [selectedDkimDomain]: [rotated, ...(prev[selectedDkimDomain] ?? []).map((k) => ({ ...k, active: false }))],
-        }));
+        const sel = `mailox-${new Date().toISOString().slice(0, 7).replace("-", "")}`;
+        setDkimKeys((prev) => [
+          {
+            id: `dk-${Date.now()}`,
+            domain,
+            selector: sel,
+            algorithm,
+            public_key_b64: "MCowBQYDK2VwAyEARotatedKeySample==",
+            dns_txt_record: `v=DKIM1; k=${algorithm === "ed25519" ? "ed25519" : "rsa"}; p=MCowBQYDK2VwAyEARotatedKeySample==`,
+            active: true,
+            created_at: new Date().toISOString(),
+          },
+          ...prev.map((k) => (k.domain === domain ? { ...k, active: false } : k)),
+        ]);
       }
-      onToast(`Rotated active DKIM selector for ${selectedDkimDomain}`);
+      toast(`Rotated DKIM key for ${domain}`, "success");
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "DKIM rotation failed", "err");
+      toast((err as Error).message, "error");
     }
   };
 
-  const inputCls =
-    "w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none";
+  const handleReleaseQuarantine = async (id: string) => {
+    try {
+      if (liveMode) await mailoxApi.releaseQuarantine(id);
+      setQuarantine((prev) => prev.map((q) => (q.id === id ? { ...q, released: true } : q)));
+      toast("Message released & reinjected via LMTP", "success");
+    } catch (err) {
+      toast((err as Error).message, "error");
+    }
+  };
+
+  const handleDeleteQuarantine = async (id: string) => {
+    try {
+      if (liveMode) await mailoxApi.deleteQuarantine(id);
+      setQuarantine((prev) => prev.filter((q) => q.id !== id));
+      toast("Quarantine item deleted", "info");
+    } catch (err) {
+      toast((err as Error).message, "error");
+    }
+  };
+
+  const handleFlushQueue = async () => {
+    try {
+      if (liveMode) await mailoxApi.flushMailQueue();
+      setQueue([]);
+      toast("Flushed all deferred messages in MxWire queue", "success");
+    } catch (err) {
+      toast((err as Error).message, "error");
+    }
+  };
+
+  const navGroups: {
+    section: string;
+    items: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[];
+  }[] = [
+    {
+      section: "Overview",
+      items: [{ id: "overview", label: "Dashboard", icon: LayoutDashboard }],
+    },
+    {
+      section: "Mail",
+      items: [
+        { id: "domains", label: "Domains", icon: Globe, badge: domains.length },
+        { id: "mailboxes", label: "Mailboxes", icon: Users, badge: mailboxes.length },
+        { id: "aliases", label: "Aliases", icon: Forward, badge: aliases.length },
+        { id: "dkim", label: "DKIM Keys", icon: Key },
+      ],
+    },
+    {
+      section: "Delivery",
+      items: [
+        { id: "quarantine", label: "Quarantine", icon: ShieldAlert, badge: quarantine.filter((q) => !q.released).length || undefined },
+        { id: "queue", label: "Mail Queue", icon: ListChecks, badge: queue.length || undefined },
+        { id: "routing", label: "Routing & Policies", icon: Waypoints },
+      ],
+    },
+    {
+      section: "Security",
+      items: [
+        { id: "security", label: "Security & Access", icon: ShieldCheck, badge: bans.length || undefined },
+      ],
+    },
+  ];
+
+  const commandItems: CommandItem[] = useMemo(
+    () => [
+      { id: "nav-overview", label: "Dashboard Overview", section: "Overview", hint: "Watchdog health & KPIs", icon: LayoutDashboard, onSelect: () => setTab("overview") },
+      { id: "nav-domains", label: "Domains", section: "Mail", hint: `${domains.length} active domains`, icon: Globe, onSelect: () => setTab("domains") },
+      { id: "nav-mailboxes", label: "Mailboxes", section: "Mail", hint: `${mailboxes.length} mailboxes`, icon: Users, onSelect: () => setTab("mailboxes") },
+      { id: "nav-aliases", label: "Aliases & Forwarding", section: "Mail", icon: Forward, onSelect: () => setTab("aliases") },
+      { id: "nav-dkim", label: "DKIM Keys", section: "Mail", hint: "RSA-2048/4096 & Ed25519", icon: Key, onSelect: () => setTab("dkim") },
+      { id: "nav-quarantine", label: "Quarantine", section: "Delivery", hint: "Release or delete held messages", icon: ShieldAlert, onSelect: () => setTab("quarantine") },
+      { id: "nav-queue", label: "Mail Queue", section: "Delivery", hint: "Inspect & flush MxWire queue", icon: ListChecks, onSelect: () => setTab("queue") },
+      { id: "nav-routing", label: "Routing & Policies", section: "Delivery", hint: "Transports, Relayhosts, TLS, BCC", icon: Waypoints, onSelect: () => setTab("routing") },
+      { id: "nav-security", label: "Security & Access", section: "Security", hint: "Bans, RBAC, 2FA, App Passwords", icon: ShieldCheck, onSelect: () => setTab("security") },
+      { id: "act-webmail", label: "Open Webmail & Calendar", section: "Suite", hint: "JMAP Inbox · CalDAV · CardDAV", icon: Mail, onSelect: onOpenWebmail },
+      { id: "act-add-domain", label: "Add New Domain", section: "Action", icon: Plus, onSelect: () => { setTab("domains"); setAddDomainOpen(true); } },
+      { id: "act-add-mailbox", label: "Create New Mailbox", section: "Action", icon: Plus, onSelect: () => { setTab("mailboxes"); setAddMailboxOpen(true); } },
+      { id: "act-gen-dkim", label: "Generate DKIM Key", section: "Action", icon: Key, onSelect: () => { setTab("dkim"); setAddDkimOpen(true); } },
+    ],
+    [domains.length, mailboxes.length, onOpenWebmail]
+  );
+
+  // Filtered views
+  const filteredDomains = domains.filter(
+    (d) =>
+      !domainSearch.trim() ||
+      d.domain.toLowerCase().includes(domainSearch.toLowerCase()) ||
+      d.description.toLowerCase().includes(domainSearch.toLowerCase())
+  );
+
+  const filteredMailboxes = mailboxes.filter((m) => {
+    const matchesDomain = mailboxDomainFilter === "all" || m.domain === mailboxDomainFilter;
+    const q = mailboxSearch.trim().toLowerCase();
+    const matchesQuery =
+      !q ||
+      m.username.toLowerCase().includes(q) ||
+      m.display_name.toLowerCase().includes(q);
+    return matchesDomain && matchesQuery;
+  });
+
+  const filteredAliases = aliases.filter(
+    (a) =>
+      !aliasSearch.trim() ||
+      a.address.toLowerCase().includes(aliasSearch.toLowerCase()) ||
+      a.goto.some((g) => g.toLowerCase().includes(aliasSearch.toLowerCase()))
+  );
+
+  const filteredQuarantine = quarantine.filter(
+    (q) =>
+      !quarantineSearch.trim() ||
+      q.subject.toLowerCase().includes(quarantineSearch.toLowerCase()) ||
+      q.sender.toLowerCase().includes(quarantineSearch.toLowerCase()) ||
+      q.recipient.toLowerCase().includes(quarantineSearch.toLowerCase())
+  );
+
+  const healthyCount = services.filter((s) => s.status === "healthy").length;
 
   return (
-    <div className="flex flex-1 overflow-hidden">
-      {/* Left Sidebar */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-slate-800/90 bg-slate-900/60">
-        <div className="px-4 pt-5 pb-3">
-          <p className="px-2 text-[11px] font-semibold uppercase tracking-widest text-slate-500">
-            Mailox Admin
-          </p>
+    <div className="admin-shell flex h-dvh w-full overflow-hidden">
+      {/* Mobile backdrop */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-gray-900/50 backdrop-blur-xs lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
+      {/* ZenPanel Left Sidebar */}
+      <aside
+        style={{ width: sidebarExpanded ? 240 : 72 }}
+        className={cn(
+          "fixed top-0 left-0 z-50 flex h-dvh shrink-0 flex-col border-r border-gray-200 bg-white transition-[width,transform] duration-200 ease-in-out lg:static dark:border-gray-800 dark:bg-gray-900",
+          mobileMenuOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
+        )}
+        aria-label="Admin navigation"
+      >
+        {/* Brand topbar */}
+        <div className="admin-topbar flex items-center gap-2 px-3">
+          <button
+            type="button"
+            onClick={() => setTab("overview")}
+            className={cn(
+              "flex min-w-0 flex-1 items-center gap-2.5 text-left",
+              !sidebarExpanded && "justify-center"
+            )}
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-500 text-sm font-bold text-white">
+              M
+            </span>
+            {sidebarExpanded && (
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-gray-900 dark:text-white">
+                  Mailox
+                </p>
+              </div>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 lg:hidden dark:hover:bg-white/10"
+            aria-label="Close menu"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
-        <nav className="flex-1 space-y-1 overflow-y-auto px-3 pb-4">
-          {navItems.map((item) => {
-            const active = section === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onSelectSection(item.id)}
-                className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition ${
-                  active
-                    ? "bg-blue-600/15 text-blue-300 ring-1 ring-inset ring-blue-500/30"
-                    : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-100"
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <span className={active ? "text-blue-400" : "text-slate-500"}>{item.icon}</span>
-                  {item.label}
-                </span>
-                {item.badge !== undefined && (
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                      active ? "bg-blue-500/20 text-blue-200" : "bg-slate-800 text-slate-400"
-                    }`}
+
+        {/* Nav groups */}
+        <nav className="no-scrollbar flex flex-1 flex-col gap-3.5 overflow-y-auto px-2.5 py-3.5">
+          {navGroups.map((group, idx) => (
+            <div key={group.section} className="flex flex-col gap-1">
+              {sidebarExpanded ? (
+                <p className="px-2.5 pb-1 text-[11px] font-semibold tracking-wider text-gray-400 uppercase dark:text-gray-500">
+                  {group.section}
+                </p>
+              ) : (
+                idx > 0 && <div className="mx-2 my-1 h-px bg-gray-200 dark:bg-gray-800" />
+              )}
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setTab(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    title={!sidebarExpanded ? item.label : undefined}
+                    className={cn(
+                      "group relative flex min-h-10 items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                      active
+                        ? "bg-brand-500 text-white"
+                        : "text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/8",
+                      !sidebarExpanded && "justify-center px-0"
+                    )}
                   >
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+                    <Icon
+                      className={cn(
+                        "h-[18px] w-[18px] shrink-0",
+                        active
+                          ? "text-white"
+                          : "text-gray-500 group-hover:text-gray-700 dark:text-gray-400"
+                      )}
+                    />
+                    {sidebarExpanded && (
+                      <>
+                        <span className="flex-1 truncate text-left">{item.label}</span>
+                        {item.badge !== undefined && (
+                          <span
+                            className={cn(
+                              "rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
+                              active
+                                ? "bg-white/20 text-white"
+                                : "bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"
+                            )}
+                          >
+                            {item.badge}
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
-        <div className="border-t border-slate-800/90 p-4">
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-slate-300">Rust Engine Suite</span>
-              <Badge variant="emerald">5/5 Live</Badge>
-            </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
-              mxwire · dovecrate · mxshield · davbay · mailox
-            </p>
-          </div>
+        {/* Bottom links: 1-click Webmail + Collapse */}
+        <div className="shrink-0 space-y-1.5 border-t border-gray-200 p-2.5 dark:border-gray-800">
+          <button
+            type="button"
+            onClick={onOpenWebmail}
+            className={cn(
+              "flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] font-medium text-gray-600 transition hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/8",
+              !sidebarExpanded && "justify-center px-0"
+            )}
+            title={!sidebarExpanded ? "Open Webmail & Calendar" : undefined}
+          >
+            <ExternalLink className="h-4 w-4 shrink-0 text-gray-500 dark:text-gray-400" />
+            {sidebarExpanded && <span className="truncate">Open Webmail</span>}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSidebarExpanded((v) => !v)}
+            className={cn(
+              "hidden min-h-9 w-full items-center gap-2 rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs font-medium text-gray-600 transition hover:bg-gray-50 lg:flex dark:border-gray-800 dark:text-gray-400 dark:hover:bg-white/5",
+              !sidebarExpanded && "justify-center px-0"
+            )}
+          >
+            {sidebarExpanded ? (
+              <>
+                <ChevronLeft className="h-4 w-4" />
+                <span>Collapse</span>
+              </>
+            ) : (
+              <ChevronRight className="h-4 w-4" />
+            )}
+          </button>
         </div>
       </aside>
 
-      {/* Main Content */}
-      <main className="flex-1 overflow-y-auto bg-slate-950/50 p-6">
-        <div className="mx-auto max-w-7xl space-y-6">
-          {/* Section Header */}
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h1 className="text-xl font-bold tracking-tight text-white">
-                {navItems.find((n) => n.id === section)?.label}
-              </h1>
-              <p className="mt-0.5 text-xs text-slate-400">
-                {section === "overview" && "Real-time Watchdog health across all 5 Rust engines, PostgreSQL 17, Valkey 8, and Prometheus telemetry."}
-                {section === "domains" && "Manage hosted mail domains, mailbox quotas, backup MX, and relay policies."}
-                {section === "mailboxes" && "Manage user mailboxes, Argon2id credentials, storage quotas, and IMAP/SMTP/JMAP/DAV access."}
-                {section === "aliases" && "Configure address aliases, multi-recipient forwards, and catch-all routing."}
-                {section === "dkim" && "Generate and rotate RSA-2048/4096 & Ed25519 DKIM selectors with ready-to-publish DNS TXT records."}
-                {section === "quarantine" && "Inspect MxShield-held spam messages, view scoring symbols, and release via LMTP reinjection."}
-                {section === "mailq" && "Monitor deferred and active outbound SMTP messages in mxwire."}
-                {section === "routing" && "Configure Postfix-style Transport Maps, Relayhosts, DANE/TLS policies, BCC, Rewriting, and Ratelimits."}
-                {section === "security" && "Manage Valkey/Fail2Ban bans, Domain-Admin RBAC, TOTP/WebAuthn 2FA, App Passwords, OAuth2/OIDC, and Audit Logs."}
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button variant="secondary" size="sm" onClick={() => void syncFromLive()} disabled={refreshing}>
-                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-                Refresh
-              </Button>
-              {section === "overview" && (
-                <Button
-                  size="sm"
-                  onClick={async () => {
-                    try {
-                      if (apiKey) await mailoxApi.reloadTls();
-                      onToast("Dynamic SNI TLS certificates reloaded");
-                    } catch (err) {
-                      onToast(err instanceof Error ? err.message : "TLS reload failed", "err");
-                    }
-                  }}
-                >
-                  <Lock className="h-3.5 w-3.5" /> Reload TLS Certs
-                </Button>
+      {/* Main Content Area */}
+      <div className="admin-main flex min-w-0 flex-1 flex-col">
+        {/* ZenPanel Sticky Topbar */}
+        <header className="admin-topbar sticky top-0 z-30 flex w-full items-center gap-3 bg-white px-3 sm:px-5 dark:bg-gray-900">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 lg:hidden dark:border-gray-800 dark:text-gray-400"
+            aria-label="Open menu"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+
+          {/* ZenPanel Search / Command Palette Trigger */}
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            className="hidden h-9 w-full max-w-md items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 pr-2 pl-3 text-sm text-gray-500 transition hover:border-gray-300 hover:bg-white sm:flex dark:border-gray-800 dark:bg-white/5 dark:text-gray-400 dark:hover:border-gray-700"
+          >
+            <Search className="h-4 w-4 shrink-0 text-gray-400" />
+            <span className="flex-1 text-left">Search pages and actions…</span>
+            <kbd className="rounded-md border border-gray-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-gray-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-400">
+              Ctrl K
+            </kbd>
+          </button>
+
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {/* Easy 1-click Webmail switch */}
+            <button
+              type="button"
+              onClick={onOpenWebmail}
+              className="hidden h-9 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 text-xs font-semibold text-gray-700 transition hover:bg-gray-50 md:inline-flex dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-white/5"
+            >
+              <Mail className="h-3.5 w-3.5 text-brand-500" />
+              Webmail
+            </button>
+
+            {/* Live / Preview pill */}
+            <button
+              type="button"
+              onClick={() => setLoginOpen(true)}
+              className={cn(
+                "inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition",
+                liveMode
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+                  : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300"
               )}
-              {section === "domains" && (
-                <Button size="sm" onClick={() => setDomainModal(true)}>
-                  <Plus className="h-3.5 w-3.5" /> Add Domain
-                </Button>
-              )}
-              {section === "mailboxes" && (
-                <Button size="sm" onClick={() => setMailboxModal(true)}>
-                  <Plus className="h-3.5 w-3.5" /> Add Mailbox
-                </Button>
-              )}
-              {section === "aliases" && (
-                <Button size="sm" onClick={() => setAliasModal(true)}>
-                  <Plus className="h-3.5 w-3.5" /> Add Alias
-                </Button>
+              title="Configure API Key"
+            >
+              <span className={cn("h-2 w-2 rounded-full", liveMode ? "bg-emerald-500" : "bg-brand-500")} />
+              <span className="hidden sm:inline">{liveMode ? "Live API" : "Connect Key"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void refreshData()}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-600 transition hover:bg-gray-50 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-400 dark:hover:bg-white/5"
+              title="Refresh data"
+              aria-label="Refresh data"
+            >
+              <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
+            </button>
+
+            <ZenThemeToggle />
+
+            {/* User Menu */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setUserMenuOpen((v) => !v)}
+                className="flex h-9 items-center gap-2 rounded-lg border border-gray-200 bg-white px-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-white/5"
+              >
+                <span className="flex h-6 w-6 items-center justify-center rounded-md bg-brand-500 text-xs font-bold text-white">
+                  A
+                </span>
+                <span className="hidden text-xs font-semibold sm:inline">admin</span>
+              </button>
+              {userMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-48 rounded-xl border border-gray-200 bg-white p-1.5 shadow-lg dark:border-gray-800 dark:bg-gray-900">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setLoginOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-white/8"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    API Key Settings
+                  </button>
+                  {apiKey && (
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      Disconnect Key
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>
+        </header>
 
-          {/* 1. OVERVIEW */}
-          {section === "overview" && (
-            <div className="space-y-6">
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-                <StatCard label="Hosted Domains" value={domains.length} sublabel={`${domains.filter((d) => d.active).length} active`} icon={<Globe className="h-5 w-5" />} accent="blue" />
-                <StatCard label="Mailboxes" value={mailboxes.length} sublabel={`${formatBytes(mailboxes.reduce((a, m) => a + m.used_bytes, 0))} used`} icon={<Users className="h-5 w-5" />} accent="emerald" />
-                <StatCard label="Quarantine Held" value={quarantine.filter((q) => !q.released).length} sublabel="MxShield Milter v6" icon={<ShieldAlert className="h-5 w-5" />} accent="amber" />
-                <StatCard label="SMTP Queue" value={mailq.length} sublabel="mxwire deferred/active" icon={<Inbox className="h-5 w-5" />} accent="violet" />
-                <StatCard label="Active Bans" value={bans.length} sublabel="Valkey 8 Guard" icon={<AlertTriangle className="h-5 w-5" />} accent="rose" />
-              </div>
-
-              <div className="grid gap-6 lg:grid-cols-3">
-                <Card className="lg:col-span-2 p-5">
-                  <div className="mb-4 flex items-center justify-between">
-                    <div>
-                      <h2 className="text-sm font-semibold text-white">Watchdog Service Health</h2>
-                      <p className="text-xs text-slate-400">Live probes across core Rust daemons & stateful backends</p>
+        {/* Scrollable Content */}
+        <main className="admin-scrollbar flex-1 overflow-y-auto px-4 py-5 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-7xl space-y-6">
+            {/* ===================== OVERVIEW (ZenPanel Signature Layout) ===================== */}
+            {tab === "overview" && (
+              <>
+                {/* Signature ZenPanel Royal-Blue Hero Welcome Banner */}
+                <div className="relative overflow-hidden rounded-2xl bg-brand-600 p-5 sm:p-6 lg:p-7">
+                  <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-brand-100">
+                        {getGreeting()}, admin
+                      </p>
+                      <h1 className="mt-1 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+                        Mailox overview
+                      </h1>
+                      <p className="mt-2 flex items-center gap-2 text-sm text-brand-100/90">
+                        <CalendarDays className="h-4 w-4 shrink-0" />
+                        {formatToday()} · {healthyCount}/{services.length} engines healthy
+                      </p>
                     </div>
-                    <Badge variant="emerald">
-                      <CheckCircle2 className="h-3.5 w-3.5" /> All Systems Healthy
-                    </Badge>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {services.map((svc) => (
-                      <div
-                        key={svc.name}
-                        className="flex items-start justify-between gap-3 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3.5"
+                    <div className="flex shrink-0 flex-wrap gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTab("mailboxes");
+                          setAddMailboxOpen(true);
+                        }}
+                        className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-white px-4 py-2 text-sm font-semibold text-brand-600 transition hover:bg-brand-50"
                       >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <StatusDot status={svc.status} />
-                            <span className="font-mono text-xs font-semibold text-white">{svc.name}</span>
-                          </div>
-                          <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">{svc.detail}</p>
-                        </div>
-                        <Badge variant={svc.status === "healthy" ? "emerald" : svc.status === "degraded" ? "amber" : "rose"}>
-                          {svc.status}
-                        </Badge>
-                      </div>
-                    ))}
+                        <Plus className="h-4 w-4" />
+                        Add mailbox
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onOpenWebmail}
+                        className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-white/40 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/10"
+                      >
+                        <Mail className="h-4 w-4" />
+                        Open webmail
+                      </button>
+                    </div>
                   </div>
-                </Card>
-
-                <div className="space-y-4">
-                  <Card className="p-5">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-sm font-semibold text-white">Prometheus Telemetry</h2>
-                      <a href="/metrics" target="_blank" rel="noreferrer" className="font-mono text-[11px] text-blue-400 hover:underline">
-                        /metrics
-                      </a>
-                    </div>
-                    <div className="mt-4 space-y-3 text-xs">
-                      <div className="flex items-center justify-between rounded-lg bg-slate-950/70 px-3 py-2.5">
-                        <span className="text-slate-400">HTTP Requests Total</span>
-                        <span className="font-mono font-semibold text-white">{metrics.httpRequestsTotal.toLocaleString()}</span>
-                      </div>
-                      <div className="flex items-center justify-between rounded-lg bg-slate-950/70 px-3 py-2.5">
-                        <span className="text-slate-400">Auth Failures Blocked</span>
-                        <span className="font-mono font-semibold text-amber-300">{metrics.authFailuresTotal}</span>
-                      </div>
-                      <div className="flex items-center justify-between rounded-lg bg-slate-950/70 px-3 py-2.5">
-                        <span className="text-slate-400">Active Guard Bans</span>
-                        <span className="font-mono font-semibold text-rose-300">{bans.length}</span>
-                      </div>
-                      <div className="flex items-center justify-between rounded-lg bg-slate-950/70 px-3 py-2.5">
-                        <span className="text-slate-400">Quarantine Held</span>
-                        <span className="font-mono font-semibold text-blue-300">{quarantine.filter((q) => !q.released).length}</span>
-                      </div>
-                    </div>
-                  </Card>
-
-                  <Card className="p-5">
-                    <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                      <Database className="h-4 w-4 text-blue-400" /> Protocol Endpoints
-                    </div>
-                    <div className="mt-3 space-y-2 font-mono text-[11px] text-slate-300">
-                      <div className="flex justify-between"><span className="text-slate-500">SMTP / Sub / SMTPS</span><span>25 · 587 · 465</span></div>
-                      <div className="flex justify-between"><span className="text-slate-500">IMAPS / POP3S / Sieve</span><span>993 · 995 · 4190</span></div>
-                      <div className="flex justify-between"><span className="text-slate-500">JMAP / CalDAV / CardDAV</span><span>/jmap · /dav</span></div>
-                      <div className="flex justify-between"><span className="text-slate-500">OIDC Discovery</span><span>/.well-known/openid</span></div>
-                    </div>
-                  </Card>
                 </div>
-              </div>
-            </div>
-          )}
 
-          {/* 2. DOMAINS */}
-          {section === "domains" && (
-            <Card className="p-5 space-y-4">
-              <div className="relative max-w-sm">
-                <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-500" />
-                <input
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 py-2 pr-3 pl-9 text-sm text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
-                  placeholder="Filter domains..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
-                    <tr>
-                      <th className="py-3 pr-4">Domain</th>
-                      <th className="py-3 pr-4">Max Mailboxes</th>
-                      <th className="py-3 pr-4">Default Quota</th>
-                      <th className="py-3 pr-4">Mode</th>
-                      <th className="py-3 pr-4">Status</th>
-                      <th className="py-3 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/70">
-                    {filteredDomains.map((d) => (
-                      <tr key={d.domain} className="hover:bg-slate-800/30">
-                        <td className="py-3.5 pr-4">
-                          <div className="font-semibold text-white">{d.domain}</div>
-                          <div className="text-xs text-slate-400">{d.description || "—"}</div>
-                        </td>
-                        <td className="py-3.5 pr-4 text-slate-300">{d.max_mailboxes}</td>
-                        <td className="py-3.5 pr-4 font-mono text-xs text-slate-300">{formatBytes(d.default_mailbox_quota_bytes)}</td>
-                        <td className="py-3.5 pr-4">
-                          <Badge variant={d.backup_mx ? "amber" : "blue"}>{d.backup_mx ? "Backup MX" : "Primary MX"}</Badge>
-                        </td>
-                        <td className="py-3.5 pr-4">
-                          <Badge variant={d.active ? "emerald" : "slate"}>
-                            <StatusDot status={d.active ? "active" : "inactive"} />
-                            {d.active ? "Active" : "Disabled"}
-                          </Badge>
-                        </td>
-                        <td className="py-3.5 text-right">
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            onClick={async () => {
-                              try {
-                                if (apiKey) await mailoxApi.deleteDomain(d.domain);
-                                setDomains((prev) => prev.filter((x) => x.domain !== d.domain));
-                                onToast(`Deleted domain ${d.domain}`);
-                              } catch (err) {
-                                onToast(err instanceof Error ? err.message : "Delete failed", "err");
-                              }
-                            }}
+                {/* ZenPanel 6-Column Stat Cards Grid */}
+                <div className="grid w-full grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+                  <ZenStatCard
+                    label="Domains"
+                    value={domains.length}
+                    icon={<Globe className="h-[18px] w-[18px] text-brand-600 dark:text-brand-400" />}
+                    iconBg="bg-brand-50 dark:bg-brand-500/15"
+                    onClick={() => setTab("domains")}
+                  />
+                  <ZenStatCard
+                    label="Mailboxes"
+                    value={mailboxes.length}
+                    icon={<Users className="h-[18px] w-[18px] text-blue-600 dark:text-blue-400" />}
+                    iconBg="bg-blue-50 dark:bg-blue-500/15"
+                    onClick={() => setTab("mailboxes")}
+                  />
+                  <ZenStatCard
+                    label="Aliases"
+                    value={aliases.length}
+                    icon={<Forward className="h-[18px] w-[18px] text-violet-600 dark:text-violet-400" />}
+                    iconBg="bg-violet-50 dark:bg-violet-500/15"
+                    onClick={() => setTab("aliases")}
+                  />
+                  <ZenStatCard
+                    label="Quarantine"
+                    value={quarantine.filter((q) => !q.released).length}
+                    icon={<ShieldAlert className="h-[18px] w-[18px] text-amber-600 dark:text-amber-400" />}
+                    iconBg="bg-amber-50 dark:bg-amber-500/15"
+                    onClick={() => setTab("quarantine")}
+                  />
+                  <ZenStatCard
+                    label="Mail Queue"
+                    value={queue.length}
+                    icon={<ListChecks className="h-[18px] w-[18px] text-emerald-600 dark:text-emerald-400" />}
+                    iconBg="bg-emerald-50 dark:bg-emerald-500/15"
+                    onClick={() => setTab("queue")}
+                  />
+                  <ZenStatCard
+                    label="Active Bans"
+                    value={bans.length}
+                    icon={<Ban className="h-[18px] w-[18px] text-rose-600 dark:text-rose-400" />}
+                    iconBg="bg-rose-50 dark:bg-rose-500/15"
+                    onClick={() => setTab("security")}
+                  />
+                </div>
+
+                {/* 2-Column Main Dashboard Grid (Watchdog Services + Quick Actions & Telemetry) */}
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+                  {/* Watchdog 7-Engine Health */}
+                  <div className="admin-card lg:col-span-2">
+                    <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4 dark:border-gray-800">
+                      <div>
+                        <h2 className="text-sm font-semibold text-gray-900 dark:text-white">
+                          Watchdog Health ({services.length} Services)
+                        </h2>
+                        <p className="text-xs text-gray-500 dark:text-gray-400">
+                          Real-time status of Mailox Rust engines & backing stores
+                        </p>
+                      </div>
+                      <ZenBadge tone={healthyCount === services.length ? "success" : "warning"}>
+                        <CheckCircle2 className="h-3 w-3" />
+                        {healthyCount}/{services.length} Healthy
+                      </ZenBadge>
+                    </div>
+                    <div className="divide-y divide-gray-200 dark:divide-gray-800">
+                      {services.map((svc) => {
+                        const meta = SERVICE_META[svc.name] ?? { label: svc.name, role: svc.detail };
+                        return (
+                          <div
+                            key={svc.name}
+                            className="flex items-center justify-between gap-4 px-5 py-3 hover:bg-gray-50/70 dark:hover:bg-white/2"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
-          )}
-
-          {/* 3. MAILBOXES */}
-          {section === "mailboxes" && (
-            <Card className="p-5 space-y-4">
-              <div className="relative max-w-sm">
-                <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-500" />
-                <input
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 py-2 pr-3 pl-9 text-sm text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
-                  placeholder="Search mailboxes..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
-                    <tr>
-                      <th className="py-3 pr-4">Mailbox</th>
-                      <th className="py-3 pr-4">Quota Usage</th>
-                      <th className="py-3 pr-4">Protocols</th>
-                      <th className="py-3 pr-4">Status</th>
-                      <th className="py-3 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/70">
-                    {filteredMailboxes.map((m) => {
-                      const pct = m.quota_bytes > 0 ? Math.min(100, Math.round((m.used_bytes / m.quota_bytes) * 100)) : 0;
-                      const barColor = pct >= 80 ? "bg-amber-400" : pct >= 50 ? "bg-blue-400" : "bg-emerald-400";
-                      return (
-                        <tr key={m.username} className="hover:bg-slate-800/30">
-                          <td className="py-3.5 pr-4">
-                            <div className="font-mono text-xs font-semibold text-white">{m.username}</div>
-                            <div className="text-xs text-slate-400">{m.display_name}</div>
-                          </td>
-                          <td className="py-3.5 pr-4 min-w-[200px]">
-                            <div className="flex justify-between text-xs text-slate-300">
-                              <span>{formatBytes(m.used_bytes)} / {formatBytes(m.quota_bytes)}</span>
-                              <span className="font-mono text-slate-400">{pct}%</span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={cn(
+                                    "h-2 w-2 shrink-0 rounded-full",
+                                    svc.status === "healthy"
+                                      ? "bg-emerald-500"
+                                      : svc.status === "degraded"
+                                        ? "bg-amber-500"
+                                        : "bg-rose-500"
+                                  )}
+                                />
+                                <p className="truncate text-sm font-semibold text-gray-900 dark:text-white">
+                                  {meta.label}
+                                </p>
+                              </div>
+                              <p className="mt-0.5 truncate pl-4 text-xs text-gray-500 dark:text-gray-400">
+                                {meta.role}
+                              </p>
                             </div>
-                            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-800">
-                              <div className={`h-full rounded-full ${barColor}`} style={{ width: `${Math.max(4, pct)}%` }} />
-                            </div>
-                          </td>
-                          <td className="py-3.5 pr-4">
-                            <div className="flex flex-wrap gap-1">
-                              {m.imap_access && <Badge variant="blue">IMAP</Badge>}
-                              {m.smtp_access && <Badge variant="blue">SMTP</Badge>}
-                              {m.sieve_access && <Badge variant="violet">Sieve</Badge>}
-                              {m.dav_access && <Badge variant="emerald">DAV</Badge>}
-                            </div>
-                          </td>
-                          <td className="py-3.5 pr-4">
-                            <Badge variant={m.active ? "emerald" : "slate"}>
-                              <StatusDot status={m.active ? "active" : "inactive"} />
-                              {m.active ? "Active" : "Suspended"}
-                            </Badge>
-                          </td>
-                          <td className="py-3.5 text-right">
-                            <Button
-                              variant="danger"
-                              size="sm"
-                              onClick={async () => {
-                                try {
-                                  if (apiKey) await mailoxApi.deleteMailbox(m.username);
-                                  setMailboxes((prev) => prev.filter((x) => x.username !== m.username));
-                                  onToast(`Deleted mailbox ${m.username}`);
-                                } catch (err) {
-                                  onToast(err instanceof Error ? err.message : "Delete failed", "err");
-                                }
-                              }}
+                            <ZenBadge
+                              tone={
+                                svc.status === "healthy"
+                                  ? "success"
+                                  : svc.status === "degraded"
+                                    ? "warning"
+                                    : "danger"
+                              }
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
-          )}
-
-          {/* 4. ALIASES */}
-          {section === "aliases" && (
-            <Card className="p-5">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
-                  <tr>
-                    <th className="py-3 pr-4">Alias Address</th>
-                    <th className="py-3 pr-4">Forwards To</th>
-                    <th className="py-3 pr-4">Type</th>
-                    <th className="py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/70">
-                  {aliases.map((a) => (
-                    <tr key={a.id} className="hover:bg-slate-800/30">
-                      <td className="py-3.5 pr-4 font-mono text-xs font-semibold text-white">{a.address}</td>
-                      <td className="py-3.5 pr-4 font-mono text-xs text-blue-300">{a.goto.join(", ")}</td>
-                      <td className="py-3.5 pr-4">
-                        <Badge variant={a.is_catch_all ? "amber" : "slate"}>{a.is_catch_all ? "Catch-All" : "Standard"}</Badge>
-                      </td>
-                      <td className="py-3.5 text-right">
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          onClick={async () => {
-                            try {
-                              if (apiKey) await mailoxApi.deleteAlias(a.id);
-                              setAliases((prev) => prev.filter((x) => x.id !== a.id));
-                              onToast(`Deleted alias ${a.address}`);
-                            } catch (err) {
-                              onToast(err instanceof Error ? err.message : "Delete failed", "err");
-                            }
-                          }}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </Card>
-          )}
-
-          {/* 5. DKIM KEYS */}
-          {section === "dkim" && (
-            <div className="space-y-4">
-              <Card className="p-5">
-                <div className="flex flex-wrap items-end gap-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-400">Domain</label>
-                    <select
-                      className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-                      value={selectedDkimDomain}
-                      onChange={(e) => setSelectedDkimDomain(e.target.value)}
-                    >
-                      {domains.map((d) => (
-                        <option key={d.domain} value={d.domain}>{d.domain}</option>
-                      ))}
-                    </select>
+                              {svc.status === "healthy" ? "Healthy" : svc.status}
+                            </ZenBadge>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-400">Selector</label>
+
+                  {/* Right column: Quick Actions + Telemetry */}
+                  <div className="space-y-6">
+                    <div className="admin-card">
+                      <div className="border-b border-gray-200 px-5 py-4 dark:border-gray-800">
+                        <h2 className="text-sm font-semibold text-gray-900 dark:text-white">
+                          Quick actions
+                        </h2>
+                      </div>
+                      <div className="divide-y divide-gray-200 dark:divide-gray-800">
+                        {[
+                          { label: "Add a mail domain", icon: Globe, onClick: () => { setTab("domains"); setAddDomainOpen(true); } },
+                          { label: "Create a mailbox", icon: Users, onClick: () => { setTab("mailboxes"); setAddMailboxOpen(true); } },
+                          { label: "Generate DKIM key", icon: Key, onClick: () => { setTab("dkim"); setAddDkimOpen(true); } },
+                          { label: "Review quarantine", icon: ShieldAlert, onClick: () => setTab("quarantine") },
+                          { label: "Open Webmail & Calendar", icon: Mail, onClick: onOpenWebmail },
+                        ].map((act) => {
+                          const Icon = act.icon;
+                          return (
+                            <button
+                              key={act.label}
+                              type="button"
+                              onClick={act.onClick}
+                              className="flex w-full items-center justify-between px-5 py-3 text-left text-sm font-medium text-gray-700 transition hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-white/4"
+                            >
+                              <span className="flex items-center gap-3">
+                                <Icon className="h-4 w-4 text-gray-400" />
+                                {act.label}
+                              </span>
+                              <ChevronRight className="h-4 w-4 text-gray-400" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="admin-card p-5">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-sm font-semibold text-gray-900 dark:text-white">
+                          Prometheus Telemetry
+                        </h2>
+                        <Activity className="h-4 w-4 text-brand-500" />
+                      </div>
+                      <dl className="mt-4 grid grid-cols-2 gap-3 text-xs">
+                        <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-800 dark:bg-white/3">
+                          <dt className="text-gray-500 dark:text-gray-400">HTTP Requests</dt>
+                          <dd className="mt-1 text-base font-bold text-gray-900 dark:text-white">
+                            {metrics.httpRequestsTotal.toLocaleString()}
+                          </dd>
+                        </div>
+                        <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-800 dark:bg-white/3">
+                          <dt className="text-gray-500 dark:text-gray-400">Auth Failures</dt>
+                          <dd className="mt-1 text-base font-bold text-gray-900 dark:text-white">
+                            {metrics.authFailuresTotal.toLocaleString()}
+                          </dd>
+                        </div>
+                      </dl>
+                      <div className="mt-4 flex items-center justify-between rounded-lg bg-brand-50 px-3 py-2 text-xs text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
+                        <span className="flex items-center gap-1.5 font-medium">
+                          <Database className="h-3.5 w-3.5" />
+                          Endpoints: SMTP :25/587 · IMAP :993 · JMAP · DAV
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* ===================== DOMAINS ===================== */}
+            {tab === "domains" && (
+              <div className="space-y-5">
+                <ZenPageHeader
+                  section="Mail"
+                  title="Domains"
+                  subtitle="Manage hosted mail domains, storage quotas, and backup MX settings."
+                  onHome={() => setTab("overview")}
+                  actions={
+                    <button
+                      type="button"
+                      onClick={() => setAddDomainOpen(true)}
+                      className="admin-btn admin-btn-primary"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Add Domain
+                    </button>
+                  }
+                />
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="relative max-w-sm flex-1">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-gray-400" />
                     <input
-                      className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-                      value={dkimSelector}
-                      onChange={(e) => setDkimSelector(e.target.value)}
+                      value={domainSearch}
+                      onChange={(e) => setDomainSearch(e.target.value)}
+                      placeholder="Filter domains…"
+                      className={cn(adminInputClass, "pl-9")}
                     />
                   </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-400">Algorithm</label>
-                    <select
-                      className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-                      value={dkimAlgo}
-                      onChange={(e) => setDkimAlgo(e.target.value as DkimAlgorithm)}
-                    >
-                      <option value="ed25519">Ed25519 (RFC 8463)</option>
-                      <option value="rsa2048">RSA-2048</option>
-                      <option value="rsa4096">RSA-4096</option>
-                    </select>
-                  </div>
-                  <Button size="md" onClick={() => void handleGenerateDkim()}>
-                    <Plus className="h-4 w-4" /> Generate Key
-                  </Button>
-                  <Button variant="secondary" size="md" onClick={() => void handleRotateDkim()}>
-                    <RotateCw className="h-4 w-4" /> Rotate Active Key
-                  </Button>
                 </div>
-              </Card>
 
-              <div className="space-y-3">
-                {activeDkimKeys.map((k) => (
-                  <Card key={k.id} className="p-5 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <span className="font-mono text-sm font-bold text-white">{k.selector}._domainkey.{k.domain}</span>
-                        <Badge variant="violet">{k.algorithm.toUpperCase()}</Badge>
-                        <Badge variant={k.active ? "emerald" : "slate"}>{k.active ? "Active Signing" : "Retired"}</Badge>
-                      </div>
-                      <CopyButton text={k.dns_txt_record} label="Copy DNS TXT" />
-                    </div>
-                    <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-emerald-300">
-                      {k.dns_txt_record}
-                    </pre>
-                  </Card>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* 6. QUARANTINE */}
-          {section === "quarantine" && (
-            <Card className="p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <p className="text-xs text-slate-400">
-                  Messages quarantined by <span className="font-mono text-slate-200">mxshield</span> Milter v6. Release reinjects cleanly via LMTP to <span className="font-mono text-slate-200">dovecrate</span>.
-                </p>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={async () => {
-                    try {
-                      if (apiKey) await mailoxApi.sendQuarantineDigest();
-                      onToast("Quarantine digest emails queued");
-                    } catch (err) {
-                      onToast(err instanceof Error ? err.message : "Digest failed", "err");
-                    }
-                  }}
-                >
-                  <Send className="h-3.5 w-3.5" /> Send User Digests
-                </Button>
-              </div>
-              <div className="space-y-3">
-                {quarantine.map((q) => (
-                  <div key={q.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Badge variant={q.spam_score >= 12 ? "rose" : "amber"}>Score {q.spam_score.toFixed(1)}</Badge>
-                          <span className="font-mono text-xs text-slate-400">{q.queue_id}</span>
-                          {q.released && <Badge variant="emerald">Released via LMTP</Badge>}
-                        </div>
-                        <p className="text-sm font-semibold text-white">{q.subject}</p>
-                        <p className="text-xs text-slate-400">
-                          From <span className="font-mono text-slate-200">{q.sender}</span> → <span className="font-mono text-blue-300">{q.recipient}</span> · {formatBytes(q.raw_size_bytes)} · {formatShortDate(q.created_at)}
-                        </p>
-                        <div className="flex flex-wrap gap-1.5 pt-1">
-                          {q.symbols.map((sym) => (
-                            <span key={sym} className="rounded bg-slate-800/90 px-2 py-0.5 font-mono text-[10px] text-slate-300">
-                              {sym}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {!q.released && (
-                          <Button
-                            variant="emerald"
-                            size="sm"
-                            onClick={async () => {
-                              try {
-                                if (apiKey) await mailoxApi.releaseQuarantine(q.id);
-                                setQuarantine((prev) => prev.map((x) => (x.id === q.id ? { ...x, released: true } : x)));
-                                onToast(`Released ${q.queue_id} via LMTP`);
-                              } catch (err) {
-                                onToast(err instanceof Error ? err.message : "Release failed", "err");
-                              }
-                            }}
-                          >
-                            Release (LMTP)
-                          </Button>
-                        )}
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          onClick={async () => {
-                            try {
-                              if (apiKey) await mailoxApi.deleteQuarantine(q.id);
-                              setQuarantine((prev) => prev.filter((x) => x.id !== q.id));
-                              onToast(`Deleted quarantine item ${q.queue_id}`);
-                            } catch (err) {
-                              onToast(err instanceof Error ? err.message : "Delete failed", "err");
-                            }
-                          }}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    </div>
+                <div className="admin-card overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="border-b border-gray-200 bg-gray-50 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:border-gray-800 dark:bg-white/3 dark:text-gray-400">
+                        <tr>
+                          <th className="px-4 py-3">Domain</th>
+                          <th className="px-4 py-3">Description</th>
+                          <th className="px-4 py-3">Limits</th>
+                          <th className="px-4 py-3">Max Quota</th>
+                          <th className="px-4 py-3">Status</th>
+                          <th className="px-4 py-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-200 dark:divide-gray-800">
+                        {filteredDomains.map((d) => (
+                          <tr key={d.domain} className="hover:bg-gray-50/70 dark:hover:bg-white/2">
+                            <td className="px-4 py-3.5 font-semibold text-gray-900 dark:text-white">
+                              <div className="flex items-center gap-2">
+                                <Globe className="h-4 w-4 text-brand-500" />
+                                {d.domain}
+                                {d.backup_mx && <ZenBadge tone="neutral">Backup MX</ZenBadge>}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3.5 text-xs text-gray-600 dark:text-gray-300">{d.description}</td>
+                            <td className="px-4 py-3.5 text-xs text-gray-600 dark:text-gray-300">
+                              {d.max_mailboxes} boxes · {d.max_aliases} aliases
+                            </td>
+                            <td className="px-4 py-3.5 text-xs font-medium text-gray-700 dark:text-gray-200">
+                              {formatBytes(d.max_domain_quota_bytes)}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <ZenBadge tone={d.active ? "success" : "neutral"}>
+                                {d.active ? "Active" : "Disabled"}
+                              </ZenBadge>
+                            </td>
+                            <td className="px-4 py-3.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteDomain(d.domain)}
+                                className="admin-btn admin-btn-danger-ghost h-8 px-2"
+                                aria-label={`Delete ${d.domain}`}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
-                ))}
+                </div>
               </div>
-            </Card>
-          )}
+            )}
 
-          {/* 7. MAIL QUEUE */}
-          {section === "mailq" && (
-            <Card className="p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <p className="text-xs text-slate-400">Active & deferred outbound SMTP messages in <span className="font-mono text-slate-200">mxwire</span>.</p>
-                <Button
-                  size="sm"
-                  onClick={async () => {
-                    try {
-                      if (apiKey) await mailoxApi.flushMailQueue();
-                      onToast("Triggered immediate SMTP queue flush");
-                    } catch (err) {
-                      onToast(err instanceof Error ? err.message : "Flush failed", "err");
-                    }
-                  }}
-                >
-                  <RefreshCw className="h-3.5 w-3.5" /> Flush Queue
-                </Button>
+            {/* ===================== MAILBOXES ===================== */}
+            {tab === "mailboxes" && (
+              <div className="space-y-5">
+                <ZenPageHeader
+                  section="Mail"
+                  title="Mailboxes"
+                  subtitle="Create user accounts, monitor storage usage, and control IMAP, SMTP, JMAP & DAV access."
+                  onHome={() => setTab("overview")}
+                  actions={
+                    <button
+                      type="button"
+                      onClick={() => setAddMailboxOpen(true)}
+                      className="admin-btn admin-btn-primary"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Add Mailbox
+                    </button>
+                  }
+                />
+
+                {/* Easy Search + Domain Filter */}
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="relative max-w-sm flex-1">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                    <input
+                      value={mailboxSearch}
+                      onChange={(e) => setMailboxSearch(e.target.value)}
+                      placeholder="Search by email or name…"
+                      className={cn(adminInputClass, "pl-9")}
+                    />
+                  </div>
+                  <div className="w-52 shrink-0">
+                  <select
+                    value={mailboxDomainFilter}
+                    onChange={(e) => setMailboxDomainFilter(e.target.value)}
+                    className={adminInputClass}
+                    aria-label="Filter by domain"
+                  >
+                    <option value="all">All domains ({domains.length})</option>
+                    {domains.map((d) => (
+                      <option key={d.domain} value={d.domain}>
+                        {d.domain}
+                      </option>
+                    ))}
+                  </select>
+                  </div>
+                </div>
+
+                <div className="admin-card overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="border-b border-gray-200 bg-gray-50 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:border-gray-800 dark:bg-white/3 dark:text-gray-400">
+                        <tr>
+                          <th className="px-4 py-3">Mailbox</th>
+                          <th className="px-4 py-3">Storage Quota</th>
+                          <th className="px-4 py-3">Protocols</th>
+                          <th className="px-4 py-3">Status</th>
+                          <th className="px-4 py-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-200 dark:divide-gray-800">
+                        {filteredMailboxes.map((m) => (
+                          <tr key={m.username} className="hover:bg-gray-50/70 dark:hover:bg-white/2">
+                            <td className="px-4 py-3.5">
+                              <div className="flex items-center gap-3">
+                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 text-xs font-bold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
+                                  {(m.display_name || m.local_part).slice(0, 2).toUpperCase()}
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="truncate font-semibold text-gray-900 dark:text-white">
+                                    {m.username}
+                                  </p>
+                                  <p className="truncate text-xs text-gray-500 dark:text-gray-400">
+                                    {m.display_name}
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <ZenQuotaBar used={m.used_bytes} total={m.quota_bytes} />
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <div className="flex flex-wrap gap-1">
+                                {m.imap_access && <ZenBadge tone="neutral">IMAP</ZenBadge>}
+                                {m.smtp_access && <ZenBadge tone="neutral">SMTP</ZenBadge>}
+                                {m.sieve_access && <ZenBadge tone="neutral">Sieve</ZenBadge>}
+                                {m.dav_access && <ZenBadge tone="brand">DAV</ZenBadge>}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <ZenBadge tone={m.active ? "success" : "neutral"}>
+                                {m.active ? "Active" : "Suspended"}
+                              </ZenBadge>
+                            </td>
+                            <td className="px-4 py-3.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteMailbox(m.username)}
+                                className="admin-btn admin-btn-danger-ghost h-8 px-2"
+                                aria-label={`Delete ${m.username}`}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
-                  <tr>
-                    <th className="py-3 pr-4">Queue ID</th>
-                    <th className="py-3 pr-4">Sender → Recipients</th>
-                    <th className="py-3 pr-4">Attempts & Last Error</th>
-                    <th className="py-3 pr-4">Size</th>
-                    <th className="py-3 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/70">
-                  {mailq.map((q) => (
-                    <tr key={q.id}>
-                      <td className="py-3.5 pr-4 font-mono text-xs text-blue-300">{q.id}</td>
-                      <td className="py-3.5 pr-4 text-xs">
-                        <div className="font-mono text-white">{q.sender}</div>
-                        <div className="font-mono text-slate-400">→ {q.recipients.join(", ")}</div>
-                      </td>
-                      <td className="py-3.5 pr-4 text-xs">
-                        <Badge variant="amber">{q.attempts} attempts</Badge>
-                        <p className="mt-1 text-slate-400">{q.last_error ?? "Queued for delivery"}</p>
-                      </td>
-                      <td className="py-3.5 pr-4 font-mono text-xs text-slate-300">{formatBytes(q.size_bytes)}</td>
-                      <td className="py-3.5 text-right">
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          onClick={async () => {
-                            try {
-                              if (apiKey) await mailoxApi.deleteMailQueueItem(q.id);
-                              setMailq((prev) => prev.filter((x) => x.id !== q.id));
-                              onToast(`Removed ${q.id} from queue`);
-                            } catch (err) {
-                              onToast(err instanceof Error ? err.message : "Delete failed", "err");
-                            }
-                          }}
+            )}
+
+            {/* ===================== ALIASES ===================== */}
+            {tab === "aliases" && (
+              <div className="space-y-5">
+                <ZenPageHeader
+                  section="Mail"
+                  title="Aliases & Forwarding"
+                  subtitle="Route group addresses, catch-all rules, and forwarding targets."
+                  onHome={() => setTab("overview")}
+                  actions={
+                    <button type="button" onClick={() => setAddAliasOpen(true)} className="admin-btn admin-btn-primary">
+                      <Plus className="h-4 w-4" />
+                      Add Alias
+                    </button>
+                  }
+                />
+
+                <div className="relative max-w-sm">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                  <input
+                    value={aliasSearch}
+                    onChange={(e) => setAliasSearch(e.target.value)}
+                    placeholder="Filter aliases…"
+                    className={cn(adminInputClass, "pl-9")}
+                  />
+                </div>
+
+                <div className="admin-card overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="border-b border-gray-200 bg-gray-50 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:border-gray-800 dark:bg-white/3 dark:text-gray-400">
+                        <tr>
+                          <th className="px-4 py-3">Alias Address</th>
+                          <th className="px-4 py-3">Forwards To</th>
+                          <th className="px-4 py-3">Status</th>
+                          <th className="px-4 py-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-200 dark:divide-gray-800">
+                        {filteredAliases.map((a) => (
+                          <tr key={a.id} className="hover:bg-gray-50/70 dark:hover:bg-white/2">
+                            <td className="px-4 py-3.5 font-mono text-xs font-semibold text-gray-900 dark:text-white">
+                              {a.address}
+                              {a.is_catch_all && <ZenBadge tone="brand" className="ml-2">Catch-all</ZenBadge>}
+                            </td>
+                            <td className="px-4 py-3.5 font-mono text-xs text-gray-600 dark:text-gray-300">
+                              {a.goto.join(", ")}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <ZenBadge tone={a.active ? "success" : "neutral"}>
+                                {a.active ? "Active" : "Disabled"}
+                              </ZenBadge>
+                            </td>
+                            <td className="px-4 py-3.5 text-right">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (liveMode) await mailoxApi.deleteAlias(a.id);
+                                  setAliases((prev) => prev.filter((x) => x.id !== a.id));
+                                  toast(`Deleted alias ${a.address}`, "info");
+                                }}
+                                className="admin-btn admin-btn-danger-ghost h-8 px-2"
+                                aria-label="Delete alias"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ===================== DKIM KEYS ===================== */}
+            {tab === "dkim" && (
+              <div className="space-y-5">
+                <ZenPageHeader
+                  section="Mail"
+                  title="DKIM Signing Keys"
+                  subtitle="Generate and rotate RSA-2048/4096 & Ed25519 keys, and copy DNS TXT records in one click."
+                  onHome={() => setTab("overview")}
+                  actions={
+                    <button type="button" onClick={() => setAddDkimOpen(true)} className="admin-btn admin-btn-primary">
+                      <Plus className="h-4 w-4" />
+                      Generate DKIM Key
+                    </button>
+                  }
+                />
+
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {dkimKeys.map((k) => (
+                    <div key={k.id} className="admin-card p-5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h3 className="text-base font-semibold text-gray-900 dark:text-white">
+                              {k.selector}._domainkey.{k.domain}
+                            </h3>
+                            <ZenBadge tone={k.active ? "success" : "neutral"}>
+                              {k.active ? "Active" : "Inactive"}
+                            </ZenBadge>
+                          </div>
+                          <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                            Algorithm: <span className="font-semibold uppercase">{k.algorithm}</span> · Created {formatRelativeTime(k.created_at)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleRotateDkim(k.domain, k.algorithm)}
+                          className="admin-btn admin-btn-secondary h-8 px-2.5 text-xs"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </td>
-                    </tr>
+                          <RotateCw className="h-3.5 w-3.5" />
+                          Rotate
+                        </button>
+                      </div>
+                      <div className="mt-3 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-gray-800 dark:bg-white/3">
+                        <div className="mb-1 flex items-center justify-between">
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                            DNS TXT Value
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => copyText(k.dns_txt_record, "DKIM TXT record")}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
+                          >
+                            <Copy className="h-3 w-3" />
+                            Copy TXT
+                          </button>
+                        </div>
+                        <code className="block break-all font-mono text-[11px] text-gray-700 dark:text-gray-300">
+                          {k.dns_txt_record}
+                        </code>
+                      </div>
+                    </div>
                   ))}
-                </tbody>
-              </table>
-            </Card>
-          )}
+                </div>
+              </div>
+            )}
 
-          {/* 8. ROUTING & POLICIES */}
-          {section === "routing" && (
-            <AdminRoutingTab
-              transports={transports}
-              relayhosts={relayhosts}
-              fwdhosts={fwdhosts}
-              tlsPolicies={tlsPolicies}
-              bccMaps={bccMaps}
-              recipientMaps={recipientMaps}
-              ratelimits={ratelimits}
-              onAddTransport={async (d) => {
-                const item: TransportMap = apiKey
-                  ? await mailoxApi.createTransport({ ...d, active: true })
-                  : { id: crypto.randomUUID(), ...d, active: true, created_at: new Date().toISOString() };
-                setTransports((p) => [item, ...p]);
-                onToast("Transport map added");
-              }}
-              onDeleteTransport={async (id) => {
-                if (apiKey) await mailoxApi.deleteTransport(id);
-                setTransports((p) => p.filter((x) => x.id !== id));
-              }}
-              onAddRelayhost={async (d) => {
-                const item: RelayHost = apiKey
-                  ? await mailoxApi.createRelayhost({ ...d, active: true })
-                  : { id: crypto.randomUUID(), ...d, active: true, created_at: new Date().toISOString() };
-                setRelayhosts((p) => [item, ...p]);
-                onToast("Relayhost added");
-              }}
-              onDeleteRelayhost={async (id) => {
-                if (apiKey) await mailoxApi.deleteRelayhost(id);
-                setRelayhosts((p) => p.filter((x) => x.id !== id));
-              }}
-              onAddFwdhost={async (d) => {
-                const item: ForwardingHost = apiKey
-                  ? await mailoxApi.createFwdhost({ ...d, active: true })
-                  : { id: crypto.randomUUID(), ...d, active: true, created_at: new Date().toISOString() };
-                setFwdhosts((p) => [item, ...p]);
-                onToast("Forwarding host added");
-              }}
-              onDeleteFwdhost={async (id) => {
-                if (apiKey) await mailoxApi.deleteFwdhost(id);
-                setFwdhosts((p) => p.filter((x) => x.id !== id));
-              }}
-              onAddTlsPolicy={async (d) => {
-                const item: TlsPolicy = apiKey
-                  ? await mailoxApi.createTlsPolicy({ ...d, active: true })
-                  : { id: crypto.randomUUID(), ...d, active: true, created_at: new Date().toISOString() };
-                setTlsPolicies((p) => [item, ...p]);
-                onToast("TLS policy added");
-              }}
-              onDeleteTlsPolicy={async (id) => {
-                if (apiKey) await mailoxApi.deleteTlsPolicy(id);
-                setTlsPolicies((p) => p.filter((x) => x.id !== id));
-              }}
-              onAddBccMap={async (d) => {
-                const item: BccMap = apiKey
-                  ? await mailoxApi.createBccMap({ ...d, active: true })
-                  : { id: crypto.randomUUID(), ...d, active: true, created_at: new Date().toISOString() };
-                setBccMaps((p) => [item, ...p]);
-                onToast("BCC map added");
-              }}
-              onDeleteBccMap={async (id) => {
-                if (apiKey) await mailoxApi.deleteBccMap(id);
-                setBccMaps((p) => p.filter((x) => x.id !== id));
-              }}
-              onAddRecipientMap={async (d) => {
-                const item: RecipientMap = apiKey
-                  ? await mailoxApi.createRecipientMap({ ...d, active: true })
-                  : { id: crypto.randomUUID(), ...d, active: true, created_at: new Date().toISOString() };
-                setRecipientMaps((p) => [item, ...p]);
-                onToast("Recipient rewrite rule added");
-              }}
-              onDeleteRecipientMap={async (id) => {
-                if (apiKey) await mailoxApi.deleteRecipientMap(id);
-                setRecipientMaps((p) => p.filter((x) => x.id !== id));
-              }}
-              onUpsertRatelimit={async (d) => {
-                const item: RateLimitRule = apiKey
-                  ? await mailoxApi.upsertRatelimit(d)
-                  : { id: crypto.randomUUID(), ...d, created_at: new Date().toISOString() };
-                setRatelimits((p) => [item, ...p.filter((x) => x.object !== item.object)]);
-                onToast("Ratelimit saved");
-              }}
-              onDeleteRatelimit={async (obj) => {
-                if (apiKey) await mailoxApi.deleteRatelimit(obj);
-                setRatelimits((p) => p.filter((x) => x.object !== obj));
-              }}
-            />
-          )}
+            {/* ===================== QUARANTINE ===================== */}
+            {tab === "quarantine" && (
+              <div className="space-y-5">
+                <ZenPageHeader
+                  section="Delivery"
+                  title="MxShield Quarantine"
+                  subtitle="Inspect spam-scored messages, release false positives via LMTP, or delete permanently."
+                  onHome={() => setTab("overview")}
+                  actions={
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (liveMode) await mailoxApi.sendQuarantineDigest();
+                        toast("Quarantine digest notifications sent", "success");
+                      }}
+                      className="admin-btn admin-btn-secondary"
+                    >
+                      <Send className="h-4 w-4" />
+                      Send Digest
+                    </button>
+                  }
+                />
 
-          {/* 9. SECURITY & ACCESS */}
-          {section === "security" && (
-            <AdminSecurityTab
-              bans={bans}
-              admins={admins}
-              appPasswords={appPasswords}
-              oauthClients={oauthClients}
-              auditLogs={auditLogs}
-              onCreateBan={async (d) => {
-                const entry: BanEntry = apiKey
-                  ? await mailoxApi.createBan(d)
-                  : { ...d, banned_at: new Date().toISOString(), expires_at: new Date(Date.now() + d.duration_secs * 1000).toISOString() };
-                setBans((p) => [entry, ...p.filter((x) => x.ip !== entry.ip)]);
-                onToast(`Banned IP ${d.ip}`);
-              }}
-              onDeleteBan={async (ip) => {
-                if (apiKey) await mailoxApi.deleteBan(ip);
-                setBans((p) => p.filter((x) => x.ip !== ip));
-                onToast(`Unbanned IP ${ip}`);
-              }}
-              onUpsertAdmin={async (d) => {
-                const u: AdminUser = apiKey
-                  ? await mailoxApi.upsertDomainAdmin({ ...d, active: true })
-                  : { username: d.username, role: d.role, allowed_domains: d.allowed_domains, acl_permissions: [], active: true, created_at: new Date().toISOString() };
-                setAdmins((p) => [u, ...p.filter((x) => x.username !== u.username)]);
-                onToast(`Saved admin ${u.username}`);
-              }}
-              onDeleteAdmin={async (username) => {
-                if (apiKey) await mailoxApi.deleteDomainAdmin(username);
-                setAdmins((p) => p.filter((x) => x.username !== username));
-              }}
-              onEnrollTotp={async (username) => {
-                if (apiKey) return await mailoxApi.totpEnroll(username);
-                return {
-                  secret_base32: "JBSWY3DPEHPK3PXPMAILOX2FA",
-                  otpauth_uri: `otpauth://totp/Mailox:${username}?secret=JBSWY3DPEHPK3PXPMAILOX2FA&issuer=Mailox`,
-                  recovery_codes: ["MX-91A4-K2", "MX-84C1-P7", "MX-33F9-L0", "MX-77D2-Q8"],
-                };
-              }}
-              onCreateAppPassword={async (d) => {
-                if (apiKey) {
-                  const res = await mailoxApi.createAppPassword(d);
-                  setAppPasswords((p) => [res.app_password, ...p]);
-                  return res.plaintext_secret;
-                }
-                setAppPasswords((p) => [
-                  { id: crypto.randomUUID(), ...d, active: true, created_at: new Date().toISOString() },
-                  ...p,
-                ]);
-                return "mxap_preview_9f8a7b6c5d4e3f2a1b";
-              }}
-              onDeleteAppPassword={async (id) => {
-                if (apiKey) await mailoxApi.deleteAppPassword(id);
-                setAppPasswords((p) => p.filter((x) => x.id !== id));
-              }}
-              onCreateOAuthClient={async (d) => {
-                if (apiKey) {
-                  const res = await mailoxApi.createOAuth2Client(d);
-                  setOauthClients((p) => [res.client, ...p]);
-                  return { client_id: res.client.client_id, client_secret: res.client_secret };
-                }
-                const cid = `mailox-${Math.random().toString(36).slice(2, 10)}`;
-                setOauthClients((p) => [
-                  { client_id: cid, ...d, active: true, created_at: new Date().toISOString() },
-                  ...p,
-                ]);
-                return { client_id: cid, client_secret: "mxsec_preview_secret_token" };
-              }}
-              onDeleteOAuthClient={async (cid) => {
-                if (apiKey) await mailoxApi.deleteOAuth2Client(cid);
-                setOauthClients((p) => p.filter((x) => x.client_id !== cid));
-              }}
-            />
-          )}
-        </div>
-      </main>
+                <div className="relative max-w-sm">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                  <input
+                    value={quarantineSearch}
+                    onChange={(e) => setQuarantineSearch(e.target.value)}
+                    placeholder="Search sender, recipient, or subject…"
+                    className={cn(adminInputClass, "pl-9")}
+                  />
+                </div>
 
-      {/* Modals */}
-      <Modal open={domainModal} onClose={() => setDomainModal(false)} title="Add Mail Domain" subtitle="Create a hosted domain in Mailox PostgreSQL">
-        <form onSubmit={handleCreateDomain} className="space-y-4">
+                <div className="admin-card overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="border-b border-gray-200 bg-gray-50 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:border-gray-800 dark:bg-white/3 dark:text-gray-400">
+                        <tr>
+                          <th className="px-4 py-3">Subject & Sender</th>
+                          <th className="px-4 py-3">Recipient</th>
+                          <th className="px-4 py-3">Score</th>
+                          <th className="px-4 py-3">Matched Rules</th>
+                          <th className="px-4 py-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-200 dark:divide-gray-800">
+                        {filteredQuarantine.map((q) => (
+                          <tr key={q.id} className="hover:bg-gray-50/70 dark:hover:bg-white/2">
+                            <td className="px-4 py-3.5">
+                              <p className="font-semibold text-gray-900 dark:text-white">{q.subject}</p>
+                              <p className="font-mono text-xs text-gray-500 dark:text-gray-400">{q.sender}</p>
+                            </td>
+                            <td className="px-4 py-3.5 font-mono text-xs text-gray-600 dark:text-gray-300">{q.recipient}</td>
+                            <td className="px-4 py-3.5">
+                              <ZenBadge tone={q.spam_score >= 10 ? "danger" : "warning"}>
+                                {q.spam_score.toFixed(1)}
+                              </ZenBadge>
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <div className="flex flex-wrap gap-1">
+                                {q.symbols.slice(0, 3).map((s) => (
+                                  <ZenBadge key={s} tone="neutral">{s}</ZenBadge>
+                                ))}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3.5 text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                {q.released ? (
+                                  <ZenBadge tone="success">Released</ZenBadge>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleReleaseQuarantine(q.id)}
+                                    className="admin-btn admin-btn-secondary h-8 px-2.5 text-xs"
+                                  >
+                                    Release
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteQuarantine(q.id)}
+                                  className="admin-btn admin-btn-danger-ghost h-8 px-2"
+                                  aria-label="Delete"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ===================== MAIL QUEUE ===================== */}
+            {tab === "queue" && (
+              <div className="space-y-5">
+                <ZenPageHeader
+                  section="Delivery"
+                  title="MxWire Mail Queue"
+                  subtitle="Inspect deferred outbound messages and retry delivery immediately."
+                  onHome={() => setTab("overview")}
+                  actions={
+                    <button type="button" onClick={() => void handleFlushQueue()} className="admin-btn admin-btn-primary">
+                      <RefreshCw className="h-4 w-4" />
+                      Flush Queue
+                    </button>
+                  }
+                />
+
+                <div className="admin-card overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="border-b border-gray-200 bg-gray-50 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:border-gray-800 dark:bg-white/3 dark:text-gray-400">
+                        <tr>
+                          <th className="px-4 py-3">Queue ID</th>
+                          <th className="px-4 py-3">Sender → Recipients</th>
+                          <th className="px-4 py-3">Size</th>
+                          <th className="px-4 py-3">Attempts / Reason</th>
+                          <th className="px-4 py-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-200 dark:divide-gray-800">
+                        {queue.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="px-4 py-10 text-center text-sm text-gray-500 dark:text-gray-400">
+                              Queue is empty — all messages delivered cleanly.
+                            </td>
+                          </tr>
+                        ) : (
+                          queue.map((m) => (
+                            <tr key={m.id} className="hover:bg-gray-50/70 dark:hover:bg-white/2">
+                              <td className="px-4 py-3.5 font-mono text-xs font-semibold text-gray-900 dark:text-white">{m.id}</td>
+                              <td className="px-4 py-3.5">
+                                <p className="font-mono text-xs text-gray-900 dark:text-white">{m.sender}</p>
+                                <p className="font-mono text-xs text-gray-500 dark:text-gray-400">→ {m.recipients.join(", ")}</p>
+                              </td>
+                              <td className="px-4 py-3.5 text-xs text-gray-600 dark:text-gray-300">{formatBytes(m.size_bytes)}</td>
+                              <td className="px-4 py-3.5">
+                                <ZenBadge tone="warning">{m.attempts} tries</ZenBadge>
+                                {m.last_error && (
+                                  <p className="mt-1 max-w-xs truncate text-xs text-gray-500 dark:text-gray-400">
+                                    {m.last_error}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="px-4 py-3.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (liveMode) await mailoxApi.deleteMailQueueItem(m.id);
+                                    setQueue((prev) => prev.filter((x) => x.id !== m.id));
+                                    toast(`Removed ${m.id} from queue`, "info");
+                                  }}
+                                  className="admin-btn admin-btn-danger-ghost h-8 px-2"
+                                  aria-label="Delete queued message"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ===================== ROUTING & POLICIES ===================== */}
+            {tab === "routing" && (
+              <AdminRoutingTab
+                transports={transports}
+                relayhosts={relayhosts}
+                fwdhosts={fwdhosts}
+                tlsPolicies={tlsPolicies}
+                bccMaps={bccMaps}
+                recipientMaps={recipientMaps}
+                ratelimits={ratelimits}
+                onHome={() => setTab("overview")}
+                onAddTransport={async (b) => {
+                  const item = liveMode
+                    ? await mailoxApi.createTransport(b)
+                    : { id: `tr-${Date.now()}`, ...b, created_at: new Date().toISOString() };
+                  setTransports((p) => [item, ...p]);
+                  toast("Transport map saved", "success");
+                }}
+                onDeleteTransport={async (id) => {
+                  if (liveMode) await mailoxApi.deleteTransport(id);
+                  setTransports((p) => p.filter((x) => x.id !== id));
+                  toast("Transport map removed", "info");
+                }}
+                onAddRelayhost={async (b) => {
+                  const item = liveMode
+                    ? await mailoxApi.createRelayhost(b)
+                    : { id: `rh-${Date.now()}`, ...b, created_at: new Date().toISOString() };
+                  setRelayhosts((p) => [item, ...p]);
+                  toast("Relayhost saved", "success");
+                }}
+                onDeleteRelayhost={async (id) => {
+                  if (liveMode) await mailoxApi.deleteRelayhost(id);
+                  setRelayhosts((p) => p.filter((x) => x.id !== id));
+                  toast("Relayhost removed", "info");
+                }}
+                onAddFwdhost={async (b) => {
+                  const item = liveMode
+                    ? await mailoxApi.createFwdhost(b)
+                    : { id: `fh-${Date.now()}`, ...b, created_at: new Date().toISOString() };
+                  setFwdhosts((p) => [item, ...p]);
+                  toast("Forwarding host added", "success");
+                }}
+                onDeleteFwdhost={async (id) => {
+                  if (liveMode) await mailoxApi.deleteFwdhost(id);
+                  setFwdhosts((p) => p.filter((x) => x.id !== id));
+                  toast("Forwarding host removed", "info");
+                }}
+                onAddTlsPolicy={async (b) => {
+                  const item = liveMode
+                    ? await mailoxApi.createTlsPolicy(b)
+                    : { id: `tp-${Date.now()}`, ...b, created_at: new Date().toISOString() };
+                  setTlsPolicies((p) => [item, ...p]);
+                  toast("TLS policy saved", "success");
+                }}
+                onDeleteTlsPolicy={async (id) => {
+                  if (liveMode) await mailoxApi.deleteTlsPolicy(id);
+                  setTlsPolicies((p) => p.filter((x) => x.id !== id));
+                  toast("TLS policy removed", "info");
+                }}
+                onAddBccMap={async (b) => {
+                  const item = liveMode
+                    ? await mailoxApi.createBccMap(b)
+                    : { id: `bcc-${Date.now()}`, ...b, created_at: new Date().toISOString() };
+                  setBccMaps((p) => [item, ...p]);
+                  toast("BCC map saved", "success");
+                }}
+                onDeleteBccMap={async (id) => {
+                  if (liveMode) await mailoxApi.deleteBccMap(id);
+                  setBccMaps((p) => p.filter((x) => x.id !== id));
+                  toast("BCC map removed", "info");
+                }}
+                onAddRecipientMap={async (b) => {
+                  const item = liveMode
+                    ? await mailoxApi.createRecipientMap(b)
+                    : { id: `rm-${Date.now()}`, ...b, created_at: new Date().toISOString() };
+                  setRecipientMaps((p) => [item, ...p]);
+                  toast("Recipient rewrite saved", "success");
+                }}
+                onDeleteRecipientMap={async (id) => {
+                  if (liveMode) await mailoxApi.deleteRecipientMap(id);
+                  setRecipientMaps((p) => p.filter((x) => x.id !== id));
+                  toast("Recipient rewrite removed", "info");
+                }}
+                onUpsertRatelimit={async (b) => {
+                  const item = liveMode
+                    ? await mailoxApi.upsertRatelimit(b)
+                    : { id: `rl-${Date.now()}`, ...b, created_at: new Date().toISOString() };
+                  setRatelimits((p) => [item, ...p.filter((x) => x.object !== b.object)]);
+                  toast("Rate limit updated", "success");
+                }}
+                onDeleteRatelimit={async (obj) => {
+                  if (liveMode) await mailoxApi.deleteRatelimit(obj);
+                  setRatelimits((p) => p.filter((x) => x.object !== obj));
+                  toast("Rate limit removed", "info");
+                }}
+              />
+            )}
+
+            {/* ===================== SECURITY & ACCESS ===================== */}
+            {tab === "security" && (
+              <AdminSecurityTab
+                bans={bans}
+                domainAdmins={domainAdmins}
+                appPasswords={appPasswords}
+                oauthClients={oauthClients}
+                auditLogs={auditLogs}
+                onHome={() => setTab("overview")}
+                onAddBan={async (b) => {
+                  const now = new Date();
+                  const item = liveMode
+                    ? await mailoxApi.createBan(b)
+                    : {
+                        ip: b.ip,
+                        service: b.service,
+                        reason: b.reason,
+                        banned_at: now.toISOString(),
+                        expires_at: new Date(now.getTime() + b.duration_secs * 1000).toISOString(),
+                      };
+                  setBans((p) => [item, ...p]);
+                  toast(`Banned ${b.ip}`, "success");
+                }}
+                onDeleteBan={async (ip) => {
+                  if (liveMode) await mailoxApi.deleteBan(ip);
+                  setBans((p) => p.filter((x) => x.ip !== ip));
+                  toast(`Unbanned ${ip}`, "info");
+                }}
+                onAddAdmin={async (b) => {
+                  const item = liveMode
+                    ? await mailoxApi.upsertDomainAdmin(b)
+                    : {
+                        username: b.username,
+                        role: b.role,
+                        allowed_domains: b.allowed_domains,
+                        acl_permissions: ["domains", "mailboxes"],
+                        active: b.active,
+                        created_at: new Date().toISOString(),
+                      };
+                  setDomainAdmins((p) => [item, ...p.filter((x) => x.username !== b.username)]);
+                  toast(`Saved admin ${b.username}`, "success");
+                }}
+                onDeleteAdmin={async (username) => {
+                  if (liveMode) await mailoxApi.deleteDomainAdmin(username);
+                  setDomainAdmins((p) => p.filter((x) => x.username !== username));
+                  toast(`Removed admin ${username}`, "info");
+                }}
+                onCreateAppPassword={async (b) => {
+                  if (liveMode) {
+                    const res = await mailoxApi.createAppPassword(b);
+                    setAppPasswords((p) => [res.app_password, ...p]);
+                    return res.plaintext_secret;
+                  }
+                  const secret = `mxap_${Math.random().toString(36).slice(2, 14)}`;
+                  setAppPasswords((p) => [
+                    {
+                      id: `ap-${Date.now()}`,
+                      mailbox_username: b.mailbox_username,
+                      label: b.label,
+                      protocols: b.protocols,
+                      active: true,
+                      created_at: new Date().toISOString(),
+                    },
+                    ...p,
+                  ]);
+                  return secret;
+                }}
+                onDeleteAppPassword={async (id) => {
+                  if (liveMode) await mailoxApi.deleteAppPassword(id);
+                  setAppPasswords((p) => p.filter((x) => x.id !== id));
+                  toast("App password revoked", "info");
+                }}
+                onEnrollTotp={async (username) => {
+                  if (liveMode) return mailoxApi.totpEnroll(username);
+                  return {
+                    secret_base32: "JBSWY3DPEHPK3PXPMAILOX2FA",
+                    otpauth_uri: `otpauth://totp/Mailox:${username}?secret=JBSWY3DPEHPK3PXPMAILOX2FA&issuer=Mailox`,
+                    recovery_codes: ["MX4F-92K1", "PL8R-44Q9", "ZT2N-71W3", "BK6V-19M8"],
+                  };
+                }}
+                onCreateOAuthClient={async (b) => {
+                  if (liveMode) {
+                    const res = await mailoxApi.createOAuth2Client(b);
+                    setOAuthClients((p) => [res.client, ...p]);
+                    return { client_id: res.client.client_id, client_secret: res.client_secret };
+                  }
+                  const cid = `mx_client_${Math.random().toString(36).slice(2, 10)}`;
+                  const sec = `mx_sec_${Math.random().toString(36).slice(2, 16)}`;
+                  setOAuthClients((p) => [
+                    {
+                      client_id: cid,
+                      name: b.name,
+                      redirect_uris: b.redirect_uris,
+                      allowed_scopes: b.allowed_scopes,
+                      active: true,
+                      created_at: new Date().toISOString(),
+                    },
+                    ...p,
+                  ]);
+                  return { client_id: cid, client_secret: sec };
+                }}
+                onDeleteOAuthClient={async (cid) => {
+                  if (liveMode) await mailoxApi.deleteOAuth2Client(cid);
+                  setOAuthClients((p) => p.filter((x) => x.client_id !== cid));
+                  toast("OAuth2 client removed", "info");
+                }}
+                onCopy={copyText}
+              />
+            )}
+          </div>
+        </main>
+      </div>
+
+      {/* Command Palette (Ctrl+K) */}
+      <ZenCommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        items={commandItems}
+      />
+
+      {/* API Key Connect Dialog */}
+      <ZenDialog
+        open={loginOpen}
+        onClose={() => setLoginOpen(false)}
+        title="Connect Mailox API Key"
+        description="Enter your X-API-Key to manage the live Mailox server. Leave empty for preview mode."
+        size="sm"
+        footer={
+          <>
+            <button type="button" onClick={() => setLoginOpen(false)} className="admin-btn admin-btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" form="api-key-form" className="admin-btn admin-btn-primary">
+              Save & Connect
+            </button>
+          </>
+        }
+      >
+        <form id="api-key-form" onSubmit={handleLogin} className="space-y-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">Domain Name</label>
-            <input required className={inputCls} placeholder="example.com" value={newDomain} onChange={(e) => setNewDomain(e.target.value)} />
+            <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">
+              Admin API Key
+            </label>
+            <input
+              type="password"
+              value={loginInput}
+              onChange={(e) => setLoginInput(e.target.value)}
+              placeholder="Paste MAILOX_API_KEY…"
+              className={adminInputClass}
+            />
+          </div>
+          <p className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
+            <Shield className="h-3.5 w-3.5 text-brand-500" />
+            Stored locally in your browser. CSRF token is fetched automatically.
+          </p>
+        </form>
+      </ZenDialog>
+
+      {/* Add Domain Modal */}
+      <ZenDialog
+        open={addDomainOpen}
+        onClose={() => setAddDomainOpen(false)}
+        title="Add Mail Domain"
+        description="Add a new domain to accept and send email via MxWire & Dovecrate."
+        size="sm"
+        footer={
+          <>
+            <button type="button" onClick={() => setAddDomainOpen(false)} className="admin-btn admin-btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" form="add-domain-form" className="admin-btn admin-btn-primary">
+              Add Domain
+            </button>
+          </>
+        }
+      >
+        <form id="add-domain-form" onSubmit={handleCreateDomain} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Domain Name</label>
+            <input required value={newDomain} onChange={(e) => setNewDomain(e.target.value)} placeholder="example.com" className={adminInputClass} />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">Description</label>
-            <input className={inputCls} placeholder="Primary corporate domain" value={newDomainDesc} onChange={(e) => setNewDomainDesc(e.target.value)} />
+            <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Description</label>
+            <input value={newDomainDesc} onChange={(e) => setNewDomainDesc(e.target.value)} placeholder="Company mail domain" className={adminInputClass} />
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">Max Mailboxes</label>
-              <input type="number" className={inputCls} value={newDomainMaxMb} onChange={(e) => setNewDomainMaxMb(e.target.value)} />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">Default Quota (GB)</label>
-              <input type="number" className={inputCls} value={newDomainQuotaGb} onChange={(e) => setNewDomainQuotaGb(e.target.value)} />
-            </div>
-          </div>
-          <label className="flex items-center gap-2 text-xs text-slate-300">
-            <input type="checkbox" checked={newDomainBackupMx} onChange={(e) => setNewDomainBackupMx(e.target.checked)} />
-            Configure as Backup MX domain
-          </label>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="secondary" onClick={() => setDomainModal(false)}>Cancel</Button>
-            <Button type="submit">Create Domain</Button>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Max Domain Quota (GB)</label>
+            <input type="number" min="1" value={newDomainQuotaGb} onChange={(e) => setNewDomainQuotaGb(e.target.value)} className={adminInputClass} />
           </div>
         </form>
-      </Modal>
+      </ZenDialog>
 
-      <Modal open={mailboxModal} onClose={() => setMailboxModal(false)} title="Add Mailbox" subtitle="Provision an Argon2id-secured IMAP/SMTP/JMAP/DAV mailbox">
-        <form onSubmit={handleCreateMailbox} className="space-y-4">
+      {/* Add Mailbox Modal */}
+      <ZenDialog
+        open={addMailboxOpen}
+        onClose={() => setAddMailboxOpen(false)}
+        title="Create Mailbox"
+        description="Creates an account with IMAP, SMTP, JMAP, Sieve, and CalDAV/CardDAV enabled."
+        size="sm"
+        footer={
+          <>
+            <button type="button" onClick={() => setAddMailboxOpen(false)} className="admin-btn admin-btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" form="add-mb-form" className="admin-btn admin-btn-primary">
+              Create Mailbox
+            </button>
+          </>
+        }
+      >
+        <form id="add-mb-form" onSubmit={handleCreateMailbox} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">Local Part</label>
-              <input required className={inputCls} placeholder="alice" value={mbLocal} onChange={(e) => setMbLocal(e.target.value)} />
+              <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Username</label>
+              <input required value={mbLocal} onChange={(e) => setMbLocal(e.target.value)} placeholder="alice" className={adminInputClass} />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">Domain</label>
-              <select className={inputCls} value={mbDomain} onChange={(e) => setMbDomain(e.target.value)}>
-                {domains.map((d) => <option key={d.domain} value={d.domain}>{d.domain}</option>)}
+              <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Domain</label>
+              <select value={mbDomain} onChange={(e) => setMbDomain(e.target.value)} className={adminInputClass}>
+                {domains.map((d) => (
+                  <option key={d.domain} value={d.domain}>{d.domain}</option>
+                ))}
               </select>
             </div>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">Display Name</label>
-            <input className={inputCls} placeholder="Alice Rahman" value={mbName} onChange={(e) => setMbName(e.target.value)} />
+            <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Full Name</label>
+            <input value={mbName} onChange={(e) => setMbName(e.target.value)} placeholder="Alice Rahman" className={adminInputClass} />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">Password</label>
-              <input required type="password" className={inputCls} placeholder="Min 8 characters" value={mbPassword} onChange={(e) => setMbPassword(e.target.value)} />
+              <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Password</label>
+              <input type="password" required value={mbPassword} onChange={(e) => setMbPassword(e.target.value)} placeholder="Strong password" className={adminInputClass} />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">Quota (GB)</label>
-              <input type="number" className={inputCls} value={mbQuotaGb} onChange={(e) => setMbQuotaGb(e.target.value)} />
+              <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Quota (GB)</label>
+              <input type="number" min="1" value={mbQuotaGb} onChange={(e) => setMbQuotaGb(e.target.value)} className={adminInputClass} />
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="secondary" onClick={() => setMailboxModal(false)}>Cancel</Button>
-            <Button type="submit"><Mail className="h-4 w-4" /> Create Mailbox</Button>
-          </div>
         </form>
-      </Modal>
+      </ZenDialog>
 
-      <Modal open={aliasModal} onClose={() => setAliasModal(false)} title="Add Email Alias" subtitle="Forward mail to one or more target addresses">
-        <form onSubmit={handleCreateAlias} className="space-y-4">
+      {/* Add Alias Modal */}
+      <ZenDialog
+        open={addAliasOpen}
+        onClose={() => setAddAliasOpen(false)}
+        title="Add Alias"
+        size="sm"
+        footer={
+          <>
+            <button type="button" onClick={() => setAddAliasOpen(false)} className="admin-btn admin-btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" form="add-alias-form" className="admin-btn admin-btn-primary">
+              Save Alias
+            </button>
+          </>
+        }
+      >
+        <form id="add-alias-form" onSubmit={handleCreateAlias} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">Alias Address</label>
-            <input required className={inputCls} placeholder="sales@foisal.org (or @domain for catch-all)" value={alAddr} onChange={(e) => setAlAddr(e.target.value)} />
+            <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Alias Address</label>
+            <input required value={alAddr} onChange={(e) => setAlAddr(e.target.value)} placeholder="hello@foisal.org" className={adminInputClass} />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">Destination(s)</label>
-            <input required className={inputCls} placeholder="foisal@foisal.org, ops@mailox.dev" value={alGoto} onChange={(e) => setAlGoto(e.target.value)} />
+            <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Destination(s) (comma-separated)</label>
+            <input required value={alGoto} onChange={(e) => setAlGoto(e.target.value)} className={adminInputClass} />
           </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="secondary" onClick={() => setAliasModal(false)}>Cancel</Button>
-            <Button type="submit">Create Alias</Button>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Domain</label>
+            <select value={alDomain} onChange={(e) => setAlDomain(e.target.value)} className={adminInputClass}>
+              {domains.map((d) => (
+                <option key={d.domain} value={d.domain}>{d.domain}</option>
+              ))}
+            </select>
           </div>
         </form>
-      </Modal>
+      </ZenDialog>
+
+      {/* Generate DKIM Modal */}
+      <ZenDialog
+        open={addDkimOpen}
+        onClose={() => setAddDkimOpen(false)}
+        title="Generate DKIM Key"
+        size="sm"
+        footer={
+          <>
+            <button type="button" onClick={() => setAddDkimOpen(false)} className="admin-btn admin-btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" form="add-dkim-form" className="admin-btn admin-btn-primary">
+              Generate Key
+            </button>
+          </>
+        }
+      >
+        <form id="add-dkim-form" onSubmit={handleGenerateDkim} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Domain</label>
+            <select value={dkDomain} onChange={(e) => setDkDomain(e.target.value)} className={adminInputClass}>
+              {domains.map((d) => (
+                <option key={d.domain} value={d.domain}>{d.domain}</option>
+              ))}
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Selector</label>
+              <input required value={dkSelector} onChange={(e) => setDkSelector(e.target.value)} className={adminInputClass} />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-gray-700 dark:text-gray-300">Algorithm</label>
+              <select value={dkAlgo} onChange={(e) => setDkAlgo(e.target.value as DkimAlgorithm)} className={adminInputClass}>
+                <option value="ed25519">Ed25519 (Modern)</option>
+                <option value="rsa2048">RSA-2048</option>
+                <option value="rsa4096">RSA-4096</option>
+              </select>
+            </div>
+          </div>
+        </form>
+      </ZenDialog>
     </div>
   );
-}
+};
