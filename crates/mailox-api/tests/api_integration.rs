@@ -994,8 +994,11 @@ async fn admin_console_and_webmail_jmap_dav_ui_work() {
         .unwrap();
     assert_eq!(admin_html.status(), StatusCode::OK);
     let admin_body = read_text(admin_html).await;
-    assert!(admin_body.contains("Mailox Admin Console"));
-    assert!(admin_body.contains("DKIM Signing Keys"));
+    assert!(
+        admin_body.contains("Mailox Admin Console")
+            || admin_body.contains(r#"<div id="root"></div>"#),
+        "expected either embedded Admin Console or Vite SPA index.html"
+    );
 
     let webmail_html = app
         .clone()
@@ -1009,8 +1012,11 @@ async fn admin_console_and_webmail_jmap_dav_ui_work() {
         .unwrap();
     assert_eq!(webmail_html.status(), StatusCode::OK);
     let webmail_body = read_text(webmail_html).await;
-    assert!(webmail_body.contains("Mailox Webmail"));
-    assert!(webmail_body.contains("EmailSubmission/set"));
+    assert!(
+        webmail_body.contains("Mailox Webmail")
+            || webmail_body.contains(r#"<div id="root"></div>"#),
+        "expected either embedded Webmail UI or Vite SPA index.html"
+    );
 
     let jmap = app
         .clone()

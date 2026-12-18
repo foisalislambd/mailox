@@ -1,4 +1,12 @@
 # syntax=docker/dockerfile:1.7
+FROM node:22-alpine AS web-builder
+
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
 FROM rust:1-slim-bookworm AS builder
 
 WORKDIR /app
@@ -24,11 +32,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 mailox \
     && useradd --system --uid 10001 --gid 10001 --home-dir /var/lib/mailox --shell /usr/sbin/nologin mailox \
-    && mkdir -p /etc/mailox /var/lib/mailox/data /var/lib/mailox/certs /var/lib/mailox/backups \
-    && chown -R mailox:mailox /etc/mailox /var/lib/mailox
+    && mkdir -p /etc/mailox /app/web/dist /var/lib/mailox/data /var/lib/mailox/certs /var/lib/mailox/backups \
+    && chown -R mailox:mailox /etc/mailox /app/web /var/lib/mailox
+
+ENV MAILOX_WEB_DIST=/app/web/dist
 
 WORKDIR /var/lib/mailox
 COPY --from=builder /app/target/release/mailox /usr/local/bin/mailox
+COPY --from=web-builder --chown=mailox:mailox /src/web/dist /app/web/dist
 COPY --chown=mailox:mailox mailox.example.toml /etc/mailox/mailox.toml
 
 USER mailox:mailox

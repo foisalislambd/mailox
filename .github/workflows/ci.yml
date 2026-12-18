@@ -64,6 +64,26 @@ jobs:
           VALKEY_URL: redis://127.0.0.1:6379/0
         run: cargo test --workspace -- --ignored --nocapture
 
+  web:
+    name: Build & Type-Check Vite Web UI
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Type-check TypeScript
+        run: npx tsc --noEmit
+      - name: Build production Vite bundle
+        run: npm run build
+
   docker:
     name: Build Production Docker Image
     runs-on: ubuntu-latest

@@ -201,7 +201,11 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/", get(routes::ui::landing))
         .route("/admin", get(routes::ui::admin_dashboard))
+        .route("/admin/{*rest}", get(routes::ui::spa_fallback))
         .route("/webmail", get(routes::ui::webmail_ui))
+        .route("/webmail/{*rest}", get(routes::ui::spa_fallback))
+        .route("/assets/{*path}", get(routes::ui::web_asset))
+        .route("/favicon.svg", get(routes::ui::web_favicon))
         .route("/healthz", get(routes::health::healthz))
         .route("/metrics", get(routes::health::metrics))
         .route(

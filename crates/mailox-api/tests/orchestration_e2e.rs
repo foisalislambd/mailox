@@ -82,12 +82,7 @@ async fn spawn_mock_smtp_or_lmtp(
                         let mut msg = String::new();
                         let mut data_line = String::new();
                         while reader.read_line(&mut data_line).await.unwrap_or(0) > 0 {
-                            if data_line
-                                == ".
-" || data_line
-                                == ".
-"
-                            {
+                            if data_line == ".\r\n" || data_line == ".\n" {
                                 break;
                             }
                             msg.push_str(&data_line);

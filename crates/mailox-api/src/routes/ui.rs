@@ -1,9 +1,12 @@
 //! Interactive Admin Console UI (`/admin`), Full JMAP + CalDAV/CardDAV Webmail Client UI
-//! (`/webmail`), and authenticated Webmail JMAP/DAV backend proxy endpoints.
+//! (`/webmail`), Vite SPA static asset serving (`MAILOX_WEB_DIST`), and authenticated Webmail
+//! JMAP/DAV backend proxy endpoints.
+
+use std::path::{Component, Path, PathBuf};
 
 use axum::{
-    extract::State,
-    http::{header, HeaderValue},
+    extract::{Path as AxumPath, State},
+    http::{header, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
     Json,
 };
@@ -16,7 +19,118 @@ use crate::{
     state::AppState,
 };
 
-pub async fn landing(State(state): State<AppState>) -> Html<String> {
+/// Resolve the directory containing the built Vite SPA bundle (`index.html` + `assets/`).
+/// Checks `MAILOX_WEB_DIST`, then `./web/dist`, then `/app/web/dist`.
+fn resolve_web_dist_dir() -> Option<PathBuf> {
+    let mut candidates = Vec::with_capacity(3);
+    if let Ok(env_dir) = std::env::var("MAILOX_WEB_DIST") {
+        let trimmed = env_dir.trim();
+        if !trimmed.is_empty() {
+            candidates.push(PathBuf::from(trimmed));
+        }
+    }
+    candidates.push(PathBuf::from("web/dist"));
+    candidates.push(PathBuf::from("/app/web/dist"));
+
+    candidates
+        .into_iter()
+        .find(|dir| dir.join("index.html").is_file())
+}
+
+fn mime_for_path(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js" | "mjs") => "application/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("ico") => "image/x-icon",
+        Some("json") => "application/json; charset=utf-8",
+        Some("woff2") => "font/woff2",
+        Some("woff") => "font/woff",
+        _ => "application/octet-stream",
+    }
+}
+
+async fn try_serve_vite_index() -> Option<Response> {
+    let dist_dir = resolve_web_dist_dir()?;
+    let html = tokio::fs::read_to_string(dist_dir.join("index.html"))
+        .await
+        .ok()?;
+    Some(with_csrf_cookie(Html(html)))
+}
+
+async fn serve_static_relative(rel_path: &str, immutable: bool) -> Response {
+    let Some(dist_dir) = resolve_web_dist_dir() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let rel = Path::new(rel_path);
+    if rel.is_absolute()
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+
+    let full_path = dist_dir.join(rel);
+    match tokio::fs::read(&full_path).await {
+        Ok(bytes) => {
+            let cache = if immutable {
+                "public, max-age=31536000, immutable"
+            } else {
+                "public, max-age=3600"
+            };
+            (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, mime_for_path(&full_path)),
+                    (header::CACHE_CONTROL, cache),
+                ],
+                bytes,
+            )
+                .into_response()
+        }
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Serve hashed Vite assets under `/assets/{*path}`.
+pub async fn web_asset(AxumPath(path): AxumPath<String>) -> Response {
+    serve_static_relative(&format!("assets/{path}"), true).await
+}
+
+/// Serve `/favicon.svg` from the built Vite bundle when present.
+pub async fn web_favicon() -> Response {
+    serve_static_relative("favicon.svg", false).await
+}
+
+/// SPA fallback for nested `/admin/{*rest}` and `/webmail/{*rest}` routes.
+pub async fn spa_fallback(State(state): State<AppState>) -> Response {
+    if let Some(resp) = try_serve_vite_index().await {
+        return resp;
+    }
+    admin_dashboard_embedded(&state)
+}
+
+pub async fn landing(State(state): State<AppState>) -> Response {
+    if let Some(resp) = try_serve_vite_index().await {
+        return resp;
+    }
+    landing_embedded(&state).into_response()
+}
+
+fn landing_embedded(state: &AppState) -> Html<String> {
     let host = &state.config.server.hostname;
     let display = &state.config.server.display_name;
     Html(format!(
@@ -64,6 +178,13 @@ fn with_csrf_cookie(html: Html<String>) -> Response {
 }
 
 pub async fn admin_dashboard(State(state): State<AppState>) -> Response {
+    if let Some(resp) = try_serve_vite_index().await {
+        return resp;
+    }
+    admin_dashboard_embedded(&state)
+}
+
+fn admin_dashboard_embedded(state: &AppState) -> Response {
     let host = &state.config.server.hostname;
     with_csrf_cookie(Html(format!(
         r##"<!DOCTYPE html>
@@ -160,6 +281,13 @@ pub async fn admin_dashboard(State(state): State<AppState>) -> Response {
 
 /// Full JMAP-backed Webmail + CalDAV Calendar + CardDAV Contacts Client UI.
 pub async fn webmail_ui(State(state): State<AppState>) -> Response {
+    if let Some(resp) = try_serve_vite_index().await {
+        return resp;
+    }
+    webmail_ui_embedded(&state)
+}
+
+fn webmail_ui_embedded(state: &AppState) -> Response {
     let host = &state.config.server.hostname;
     let jmap_url = &state.config.engines.dovecrate_jmap_url;
     let dav_url = &state.config.engines.davbay_http_url;

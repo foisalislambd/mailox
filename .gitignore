@@ -9,3 +9,5 @@ certs/
 *.key
 .DS_Store
 reference/
+web/node_modules/
+web/dist/
