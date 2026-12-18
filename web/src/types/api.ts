@@ -109,6 +109,7 @@ export interface QuarantineItem {
   raw_size_bytes: number;
   released: boolean;
   raw_message?: string | null;
+  sender_ip?: string;
   created_at: string;
 }
 
@@ -118,6 +119,7 @@ export interface QueuedMessage {
   recipients: string[];
   size_bytes: number;
   attempts: number;
+  queue_state?: "active" | "deferred" | "hold";
   last_error?: string | null;
   next_attempt_at?: string | null;
   created_at: string;
@@ -252,36 +254,45 @@ export interface PrometheusSummary {
   rawText: string;
 }
 
+export type WebmailFolder = "inbox" | "sent" | "drafts" | "archive" | "spam" | "trash";
+export type MailLabel = "Work" | "Billing" | "Alerts" | "Personal";
+
 export interface WebmailMessage {
   id: string;
-  folder: "inbox" | "sent" | "drafts" | "junk" | "trash";
+  folder: WebmailFolder;
   from: string;
   fromName: string;
   to: string[];
+  cc?: string[];
   subject: string;
   preview: string;
   body: string;
   receivedAt: string;
+  fullDate: string;
   unread: boolean;
   starred: boolean;
   hasAttachment: boolean;
-  attachmentName?: string;
+  attachments?: { name: string; size: string; type: string }[];
+  labels: MailLabel[];
   spamScore: number;
   dkimPass: boolean;
   spfPass: boolean;
   dmarcPass: boolean;
+  authRules?: { rule: string; score: number; description: string }[];
+  messageId?: string;
 }
 
 export interface CalendarEvent {
   id: string;
   title: string;
   date: string; // YYYY-MM-DD
-  startTime: string;
-  endTime: string;
+  startTime: string; // HH:MM
+  endTime: string; // HH:MM
   location: string;
-  calendar: string;
-  color: "blue" | "emerald" | "violet" | "amber";
+  calendar: "Personal" | "Work" | "Team";
+  color: "indigo" | "emerald" | "amber";
   attendees: string[];
+  recurrence?: string;
   notes: string;
 }
 
@@ -292,6 +303,45 @@ export interface ContactItem {
   phone: string;
   organization: string;
   role: string;
-  addressBook: string;
+  group: "Engineering" | "Partners" | "Personal";
   notes: string;
+}
+
+export interface DnsRecordCheck {
+  type: "MX" | "TXT" | "SRV" | "CNAME";
+  label: string;
+  host: string;
+  value: string;
+  priority?: number;
+  status: "verified" | "missing" | "warning";
+  detail: string;
+}
+
+export interface MailFlowPoint {
+  hour: string;
+  delivered: number;
+  deferred: number;
+  quarantined: number;
+  rejected: number;
+}
+
+export interface MailActivityEvent {
+  id: string;
+  time: string;
+  direction: "IN" | "OUT";
+  protocol: "SMTP" | "JMAP" | "IMAP" | "LMTP";
+  from: string;
+  to: string;
+  status: "delivered" | "deferred" | "quarantined" | "rejected";
+  latencyMs: number;
+  detail: string;
+}
+
+export interface UnifiedLogEntry {
+  id: string;
+  timestamp: string;
+  source: "SMTP" | "IMAP/JMAP" | "MxShield" | "DAV" | "Audit";
+  level: "INFO" | "WARN" | "ERROR";
+  queueId?: string;
+  message: string;
 }
