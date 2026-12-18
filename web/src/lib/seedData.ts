@@ -76,7 +76,7 @@ export const SEED_ACTIVITY_STREAM: MailActivityEvent[] = [
     to: "foisal@foisal.org",
     status: "delivered",
     latencyMs: 38,
-    detail: "TLS 1.3 · SPF/DKIM/DMARC pass · LMTP → dovecrate",
+    detail: "TLS 1.3 · Auth pass",
   },
   {
     id: "act-2",
@@ -87,7 +87,7 @@ export const SEED_ACTIVITY_STREAM: MailActivityEvent[] = [
     to: "sarah.chen@cloudflare-partner.io",
     status: "delivered",
     latencyMs: 142,
-    detail: "Dual-DKIM (rsa2048 + ed25519) · DANE TLSA verified",
+    detail: "DKIM + DANE pass",
   },
   {
     id: "act-3",
@@ -98,7 +98,7 @@ export const SEED_ACTIVITY_STREAM: MailActivityEvent[] = [
     to: "foisal@foisal.org",
     status: "quarantined",
     latencyMs: 64,
-    detail: "MxShield score 18.4 (BEC_WIRE_URGENCY, SPF_FAIL)",
+    detail: "Spam score 18.4",
   },
   {
     id: "act-4",
@@ -109,7 +109,7 @@ export const SEED_ACTIVITY_STREAM: MailActivityEvent[] = [
     to: "admin@slow-mx.partner-corp.de",
     status: "deferred",
     latencyMs: 1210,
-    detail: "450 4.2.0 Greylisted, retry queued in 300s",
+    detail: "Greylisted · 5m",
   },
   {
     id: "act-5",
@@ -120,7 +120,7 @@ export const SEED_ACTIVITY_STREAM: MailActivityEvent[] = [
     to: "postmaster@foisal.org",
     status: "rejected",
     latencyMs: 19,
-    detail: "554 5.7.1 RBL_SPAMHAUS_ZEN · Postscreen drop",
+    detail: "RBL blocked",
   },
   {
     id: "act-6",
@@ -131,7 +131,7 @@ export const SEED_ACTIVITY_STREAM: MailActivityEvent[] = [
     to: "foisal@foisal.org",
     status: "delivered",
     latencyMs: 24,
-    detail: "TLS 1.3 · BIMI VMC verified · Score -2.1",
+    detail: "BIMI verified",
   },
 ];
 

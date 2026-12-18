@@ -55,7 +55,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
     setSelectedId(item.id);
     setAddOpen(false);
     setName(""); setEmail(""); setPhone(""); setOrganization(""); setRole(""); setNotes("");
-    store.notify(`Added ${item.name} to CardDAV address book`, "success");
+    store.notify(`Added ${item.name}`, "success");
   };
 
   return (
@@ -83,7 +83,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search contacts..."
-              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] py-1.5 pr-3 pl-8 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] py-1.5 pr-3 pl-8 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
             />
           </div>
 
@@ -128,7 +128,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                   <div className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
                     {c.name}
                   </div>
-                  <div className="truncate font-mono text-[11px] text-[var(--text-muted)]">
+                  <div className="truncate font-mono text-[11.5px] text-[var(--text-secondary)]">
                     {c.email}
                   </div>
                 </div>

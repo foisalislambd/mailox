@@ -17,7 +17,7 @@ export function TlsView({ store }: { store: MailoxStore }) {
       <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-500/12 text-emerald-700 dark:text-emerald-400">
               <Lock className="h-5 w-5" />
             </div>
             <div>
@@ -46,7 +46,7 @@ export function TlsView({ store }: { store: MailoxStore }) {
             { sni: "mta-sts.foisal.org", issuer: "Let's Encrypt E5", expires: "Mar 12, 2027 (84 days)" },
             { sni: "mail.mailox.dev", issuer: "Let's Encrypt E5", expires: "Mar 04, 2027 (76 days)" },
           ].map((cert) => (
-            <div key={cert.sni} className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
+            <div key={cert.sni} className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-3.5">
               <div className="flex items-center justify-between">
                 <span className="font-mono font-semibold text-[var(--text-primary)]">{cert.sni}</span>
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />

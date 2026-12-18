@@ -239,14 +239,14 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
                       <span
                         className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
                           mb.active
-                            ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                            ? "bg-emerald-100 text-emerald-800 dark:text-emerald-300"
                             : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"
                         }`}
                       >
                         {mb.active ? "Active" : "Suspended"}
                       </span>
                       {!mb.force_pw_update && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400" title="2FA TOTP enabled">
+                        <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400" title="2FA TOTP enabled">
                           <ShieldCheck className="h-3.5 w-3.5" />
                         </span>
                       )}
@@ -354,7 +354,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
                     .map((a) => (
                       <div
                         key={a.id}
-                        className="flex items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[11px]"
+                        className="flex items-center justify-between rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[11px]"
                       >
                         <span>{a.address}</span>
                         <span className="text-[var(--text-muted)]">→ {inspected.username}</span>
@@ -415,15 +415,15 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
             </div>
             <div className="space-y-3 text-xs">
               <div className="grid grid-cols-2 gap-2">
-                <input required placeholder="local-part" value={localPart} onChange={(e) => setLocalPart(e.target.value)} className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono outline-none focus:border-[var(--accent)]" />
-                <select value={domain} onChange={(e) => setDomain(e.target.value)} className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono outline-none focus:border-[var(--accent)]">
+                <input required placeholder="local-part" value={localPart} onChange={(e) => setLocalPart(e.target.value)} className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 font-mono outline-none focus:border-[var(--accent)]" />
+                <select value={domain} onChange={(e) => setDomain(e.target.value)} className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 font-mono outline-none focus:border-[var(--accent)]">
                   {store.domains.map((d) => <option key={d.domain} value={d.domain}>@{d.domain}</option>)}
                 </select>
               </div>
-              <input placeholder="Display name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 outline-none focus:border-[var(--accent)]" />
+              <input placeholder="Display name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 outline-none focus:border-[var(--accent)]" />
               <div className="grid grid-cols-2 gap-2">
-                <input required type="password" placeholder="Initial password" value={password} onChange={(e) => setPassword(e.target.value)} className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 outline-none focus:border-[var(--accent)]" />
-                <input type="number" min={1} max={100} value={quotaGb} onChange={(e) => setQuotaGb(Number(e.target.value))} placeholder="Quota (GB)" className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono outline-none focus:border-[var(--accent)]" />
+                <input required type="password" placeholder="Initial password" value={password} onChange={(e) => setPassword(e.target.value)} className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 outline-none focus:border-[var(--accent)]" />
+                <input type="number" min={1} max={100} value={quotaGb} onChange={(e) => setQuotaGb(Number(e.target.value))} placeholder="Quota (GB)" className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 font-mono outline-none focus:border-[var(--accent)]" />
               </div>
             </div>
             <div className="mt-5 flex justify-end gap-2">

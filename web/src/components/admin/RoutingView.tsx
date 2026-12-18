@@ -57,8 +57,8 @@ export function RoutingView({ store }: { store: MailoxStore }) {
       {tab === "transports" && (
         <div className="space-y-4">
           <form onSubmit={addTransport} className="flex flex-wrap gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 text-xs">
-            <input value={dest} onChange={(e) => setDest(e.target.value)} placeholder="Destination domain (e.g. partner.de)" className="flex-1 min-w-[200px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono outline-none focus:border-[var(--accent)]" />
-            <input value={nexthop} onChange={(e) => setNexthop(e.target.value)} placeholder="Nexthop (e.g. smtp:[mx.partner.de]:587)" className="flex-1 min-w-[240px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono outline-none focus:border-[var(--accent)]" />
+            <input value={dest} onChange={(e) => setDest(e.target.value)} placeholder="Destination domain (e.g. partner.de)" className="flex-1 min-w-[200px] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono outline-none focus:border-[var(--accent)]" />
+            <input value={nexthop} onChange={(e) => setNexthop(e.target.value)} placeholder="Nexthop (e.g. smtp:[mx.partner.de]:587)" className="flex-1 min-w-[240px] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-1.5 font-mono outline-none focus:border-[var(--accent)]" />
             <button type="submit" className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white">
               <Plus className="h-3.5 w-3.5" /> Add Route
             </button>

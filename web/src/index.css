@@ -3,37 +3,37 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg-canvas: #F8F9FB;
+  --bg-canvas: #F8FAFC;
   --bg-surface: #FFFFFF;
-  --bg-subtle: #F2F4F7;
-  --bg-hover: #EDF0F5;
-  --bg-rail: #F3F4F8;
-  --border-hairline: #E6E8EC;
-  --border-strong: #D0D5DD;
-  --text-primary: #111827;
-  --text-secondary: #525866;
-  --text-muted: #868E9B;
+  --bg-subtle: #F1F5F9;
+  --bg-hover: #EEF2F6;
+  --bg-rail: #F1F5F9;
+  --border-hairline: #E2E8F0;
+  --border-strong: #CBD5E1;
+  --text-primary: #0F172A;
+  --text-secondary: #334155;
+  --text-muted: #64748B;
   --accent: #4F46E5;
   --accent-hover: #4338CA;
   --accent-soft: #EEF2FF;
-  --accent-text: #4338CA;
+  --accent-text: #3730A3;
 }
 
 .dark {
-  --bg-canvas: #0B0E14;
-  --bg-surface: #11151E;
-  --bg-subtle: #161B26;
-  --bg-hover: #1C2230;
-  --bg-rail: #080A0F;
-  --border-hairline: #1E2433;
-  --border-strong: #2B3347;
-  --text-primary: #F3F4F6;
-  --text-secondary: #9CA3AF;
-  --text-muted: #6B7280;
+  --bg-canvas: #0B0F17;
+  --bg-surface: #111827;
+  --bg-subtle: #1E293B;
+  --bg-hover: #243044;
+  --bg-rail: #090D14;
+  --border-hairline: #1E293B;
+  --border-strong: #334155;
+  --text-primary: #F8FAFC;
+  --text-secondary: #CBD5E1;
+  --text-muted: #94A3B8;
   --accent: #6366F1;
   --accent-hover: #818CF8;
-  --accent-soft: rgba(99, 102, 241, 0.14);
-  --accent-text: #A5B4FC;
+  --accent-soft: rgba(99, 102, 241, 0.18);
+  --accent-text: #C7D2FE;
 }
 
 @layer base {
@@ -45,9 +45,16 @@
     padding: 0;
     background-color: var(--bg-canvas);
     color: var(--text-primary);
+    font-size: 14px;
     font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--text-muted);
+    opacity: 1;
   }
 
   code,
@@ -71,9 +78,9 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(134, 142, 155, 0.28);
+  background: rgba(100, 116, 139, 0.35);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(134, 142, 155, 0.45);
+  background: rgba(100, 116, 139, 0.55);
 }

@@ -47,7 +47,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
             />
           </div>
 
@@ -60,7 +60,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
             />
           </div>
 
@@ -76,7 +76,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               value={totp}
               onChange={(e) => setTotp(e.target.value)}
               placeholder="000 000"
-              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-sm tracking-widest text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-sm tracking-widest text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
             />
           </div>
 
@@ -90,7 +90,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
                 placeholder="mlx_live_..."
-                className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
               />
             </div>
           )}
@@ -117,7 +117,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
         <div className="mt-5 flex items-center justify-between border-t border-[var(--border-hairline)] pt-4 text-[11px] text-[var(--text-muted)]">
           <span className="flex items-center gap-1">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-            TLS 1.3 · CSRF Protected
+            TLS 1.3
           </span>
           <button
             type="button"

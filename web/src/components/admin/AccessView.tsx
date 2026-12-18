@@ -25,12 +25,12 @@ export function AccessView({ store }: { store: MailoxStore }) {
         <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
           <div>
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">Admin Users & RBAC</h2>
-            <p className="text-xs text-[var(--text-secondary)]">Super Admin & Domain-Scoped Operators</p>
+            
           </div>
           <button
             type="button"
             onClick={handleEnrollTotp}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
           >
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
             Enroll TOTP 2FA

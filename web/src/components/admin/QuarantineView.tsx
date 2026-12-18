@@ -157,7 +157,7 @@ export function QuarantineView({ store }: { store: MailoxStore }) {
                 <span className="font-semibold text-[var(--text-primary)]">
                   MxShield Composite Spam Score
                 </span>
-                <span className="font-mono text-sm font-semibold text-rose-600 dark:text-rose-400">
+                <span className="font-mono text-sm font-semibold text-rose-700 dark:text-rose-400">
                   {selected.spam_score.toFixed(1)} (Quarantine threshold: 6.0)
                 </span>
               </div>
@@ -169,7 +169,7 @@ export function QuarantineView({ store }: { store: MailoxStore }) {
               </div>
 
               <div className="mt-4">
-                <div className="mb-2 text-[11px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">
+                <div className="mb-2 text-[11px] font-semibold tracking-wider text-[var(--text-secondary)] uppercase">
                   Triggered Heuristics & Rules
                 </div>
                 <div className="flex flex-wrap gap-1.5">

@@ -51,7 +51,7 @@ export function LogsView({ store }: { store: MailoxStore }) {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter by queue ID, IP, or text..."
+            placeholder="Filter logs..."
             className="w-72 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-1.5 pr-3 pl-8 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
           />
         </div>
@@ -68,10 +68,10 @@ export function LogsView({ store }: { store: MailoxStore }) {
               <span
                 className={`w-12 shrink-0 text-center text-[10px] font-semibold ${
                   log.level === "ERROR"
-                    ? "text-rose-600 dark:text-rose-400"
+                    ? "text-rose-700 dark:text-rose-400"
                     : log.level === "WARN"
-                    ? "text-amber-600 dark:text-amber-400"
-                    : "text-emerald-600 dark:text-emerald-400"
+                    ? "text-amber-700 dark:text-amber-400"
+                    : "text-emerald-700 dark:text-emerald-400"
                 }`}
               >
                 {log.level}

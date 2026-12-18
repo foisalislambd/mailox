@@ -57,7 +57,7 @@ export function SystemView({ store }: { store: MailoxStore }) {
             { name: "JMAP (Fastmail-compatible)", host: "https://mail.foisal.org", port: "/.well-known/jmap", note: "Instant push sync & search" },
             { name: "CalDAV & CardDAV", host: "https://mail.foisal.org", port: "/dav/ (DAVx⁵ / macOS)", note: "davbay · RFC 6638 scheduling" },
           ].map((c) => (
-            <div key={c.name} className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
+            <div key={c.name} className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-3.5">
               <div className="font-semibold text-[var(--text-primary)]">{c.name}</div>
               <div className="mt-1.5 font-mono text-[11.5px] text-[var(--accent-text)]">{c.host}</div>
               <div className="font-mono text-[11px] text-[var(--text-secondary)]">{c.port}</div>

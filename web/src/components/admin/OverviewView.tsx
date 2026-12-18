@@ -17,11 +17,11 @@ interface OverviewViewProps {
 }
 
 const CORE_ENGINES = [
-  { key: "mxwire", label: "mxwire", role: "SMTP :25 · :587", version: "v0.1.0", latency: "1.4ms" },
-  { key: "mxshield", label: "mxshield", role: "Milter v6 Filter", version: "v0.1.0", latency: "4.2ms" },
-  { key: "dovecrate", label: "dovecrate", role: "IMAP · JMAP", version: "v0.1.0", latency: "2.1ms" },
-  { key: "davbay", label: "davbay", role: "CalDAV · CardDAV", version: "v0.1.0", latency: "3.0ms" },
-  { key: "mailox", label: "mailox", role: "Admin API · ACME", version: "v0.1.0", latency: "0.8ms" },
+  { key: "mxwire", role: "SMTP", name: "mxwire", latency: "1.4ms" },
+  { key: "mxshield", role: "Filter", name: "mxshield", latency: "4.2ms" },
+  { key: "dovecrate", role: "IMAP", name: "dovecrate", latency: "2.1ms" },
+  { key: "davbay", role: "DAV", name: "davbay", latency: "3.0ms" },
+  { key: "mailox", role: "API", name: "mailox", latency: "0.8ms" },
 ];
 
 export function OverviewView({ store, onNavigate }: OverviewViewProps) {
@@ -45,6 +45,9 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
     return missing;
   }, [store.dnsChecks]);
 
+  const deferredCount = store.mailq.filter((q) => q.queue_state === "deferred").length;
+  const quarantineCount = store.quarantine.filter((q) => !q.released).length;
+
   const maxBar = useMemo(
     () =>
       Math.max(
@@ -59,127 +62,121 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
 
   return (
     <div className="mx-auto max-w-[1320px] space-y-5">
-      {/* 1. Compact 5-Engine Live Status Strip */}
-      <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+      {/* 1. Compact 5-Engine Status Strip */}
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {CORE_ENGINES.map((eng) => {
           const svc = store.services.find((s) => s.name.toLowerCase().includes(eng.key));
           const healthy = !svc || svc.status === "healthy";
           return (
             <div
               key={eng.key}
-              className="flex items-center justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5"
+              className="flex items-center justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3"
             >
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${
-                      healthy ? "bg-emerald-500" : "bg-amber-500"
-                    }`}
-                  />
-                  <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
-                    {eng.label}
-                  </span>
-                </div>
-                <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    healthy ? "bg-emerald-500" : "bg-amber-500"
+                  }`}
+                />
+                <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
                   {eng.role}
-                </div>
+                </span>
+                <span className="truncate font-mono text-xs text-[var(--text-muted)]">
+                  · {eng.name}
+                </span>
               </div>
-              <div className="text-right font-mono text-[11px]">
-                <div className="text-emerald-600 dark:text-emerald-400">{eng.latency}</div>
-                <div className="text-[10px] text-[var(--text-muted)]">{eng.version}</div>
-              </div>
+              <span className="shrink-0 font-mono text-xs font-semibold text-emerald-700 tabular-nums dark:text-emerald-400">
+                {eng.latency}
+              </span>
             </div>
           );
         })}
       </section>
 
-      {/* 2. Needs Attention Actionable Strip */}
-      <section className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+      {/* 2. Needs Attention — Clean Single-Line Action Strip */}
+      <section className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <button
           type="button"
           onClick={() => onNavigate("/admin/domains")}
-          className="flex items-center justify-between rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-4 py-3 text-left transition hover:bg-amber-500/[0.1]"
+          className="flex items-center justify-between rounded-xl border border-amber-300/80 bg-amber-50/80 px-4 py-3 text-left transition hover:bg-amber-100/70 dark:border-amber-500/30 dark:bg-amber-500/10 dark:hover:bg-amber-500/15"
         >
-          <div className="flex items-center gap-3 min-w-0">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-[var(--text-primary)]">
-                {missingDnsCount} DNS records pending verification
-              </div>
-              <div className="truncate text-[11px] text-[var(--text-secondary)]">
-                mailox.dev (MTA-STS) · acme-relay.io (DKIM, DMARC)
-              </div>
-            </div>
-          </div>
-          <ArrowRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+          <span className="flex min-w-0 items-center gap-2.5">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
+            <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+              {missingDnsCount} DNS {missingDnsCount === 1 ? "record" : "records"} pending
+            </span>
+          </span>
+          <ArrowRight className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate("/admin/queue")}
-          className="flex items-center justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 text-left transition hover:border-[var(--border-strong)]"
+          className="flex items-center justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 text-left transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/40"
         >
-          <div className="flex items-center gap-3 min-w-0">
-            <Clock className="h-4 w-4 shrink-0 text-amber-500" />
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-[var(--text-primary)]">
-                {store.mailq.filter((q) => q.queue_state === "deferred").length} deferred messages in mxwire queue
-              </div>
-              <div className="truncate text-[11px] text-[var(--text-secondary)]">
-                Remote greylist & DANE TLSA retry scheduled
-              </div>
-            </div>
-          </div>
-          <ArrowRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+          <span className="flex min-w-0 items-center gap-2.5">
+            <Clock className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
+            <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+              {deferredCount} deferred in queue
+            </span>
+          </span>
+          <ArrowRight className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate("/admin/quarantine")}
-          className="flex items-center justify-between rounded-xl border border-rose-500/20 bg-rose-500/[0.05] px-4 py-3 text-left transition hover:bg-rose-500/[0.09]"
+          className="flex items-center justify-between rounded-xl border border-rose-300/80 bg-rose-50/75 px-4 py-3 text-left transition hover:bg-rose-100/70 dark:border-rose-500/30 dark:bg-rose-500/10 dark:hover:bg-rose-500/15"
         >
-          <div className="flex items-center gap-3 min-w-0">
-            <ShieldAlert className="h-4 w-4 shrink-0 text-rose-500" />
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-[var(--text-primary)]">
-                {store.quarantine.filter((q) => !q.released).length} messages held in quarantine
-              </div>
-              <div className="truncate text-[11px] text-[var(--text-secondary)]">
-                Review MxShield scores to release or learn spam
-              </div>
-            </div>
-          </div>
-          <ArrowRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+          <span className="flex min-w-0 items-center gap-2.5">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-rose-700 dark:text-rose-400" />
+            <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+              {quarantineCount} in quarantine
+            </span>
+          </span>
+          <ArrowRight className="h-4 w-4 shrink-0 text-rose-700 dark:text-rose-400" />
         </button>
       </section>
 
-      {/* 3. 24h Mail Flow SVG Chart + Summary Metrics */}
+      {/* 3. Mail Flow (24h) */}
       <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              24-Hour Mail Flow
-            </h2>
-            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-              Hourly SMTP & LMTP disposition across {store.domains.length} active domains
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">Mail Flow</h2>
+            <span className="rounded-md bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--text-secondary)]">
+              24h
+            </span>
+            {hoveredPoint && (
+              <div className="ml-2 flex items-center gap-3 font-mono text-xs text-[var(--text-primary)]">
+                <span className="font-semibold">{hoveredPoint.hour}</span>
+                <span className="text-emerald-700 dark:text-emerald-400">
+                  {hoveredPoint.delivered} del
+                </span>
+                <span className="text-amber-700 dark:text-amber-400">
+                  {hoveredPoint.deferred} def
+                </span>
+                <span className="text-rose-700 dark:text-rose-400">
+                  {hoveredPoint.rejected} rej
+                </span>
+              </div>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-5 text-xs">
+          <div className="flex flex-wrap items-center gap-6">
             <div>
-              <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
                 Delivered
               </div>
               <div className="mt-0.5 font-mono text-base font-semibold text-[var(--text-primary)] tabular-nums">
                 {totals.delivered.toLocaleString()}{" "}
-                <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                   {totals.rate}%
                 </span>
               </div>
             </div>
             <div>
-              <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
                 <span className="h-2 w-2 rounded-full bg-amber-500" />
                 Deferred
               </div>
@@ -188,7 +185,7 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
               </div>
             </div>
             <div>
-              <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
                 <span className="h-2 w-2 rounded-full bg-orange-500" />
                 Quarantined
               </div>
@@ -197,7 +194,7 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
               </div>
             </div>
             <div>
-              <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
                 <span className="h-2 w-2 rounded-full bg-rose-500" />
                 Rejected
               </div>
@@ -208,41 +205,16 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
           </div>
         </div>
 
-        {/* Interactive Hover Readout */}
-        <div className="mt-3 flex h-5 items-center justify-between font-mono text-[11px] text-[var(--text-muted)]">
-          {hoveredPoint ? (
-            <div className="flex items-center gap-3 text-[var(--text-primary)]">
-              <span className="font-semibold">{hoveredPoint.hour} UTC+6</span>
-              <span className="text-emerald-600 dark:text-emerald-400">
-                Delivered: {hoveredPoint.delivered}
-              </span>
-              <span className="text-amber-600 dark:text-amber-400">
-                Deferred: {hoveredPoint.deferred}
-              </span>
-              <span className="text-orange-600 dark:text-orange-400">
-                Quarantined: {hoveredPoint.quarantined}
-              </span>
-              <span className="text-rose-600 dark:text-rose-400">
-                Rejected: {hoveredPoint.rejected}
-              </span>
-            </div>
-          ) : (
-            <span>Hover any hour bar to inspect exact disposition counts</span>
-          )}
-          <span>Peak: 1,086 msg/hr</span>
-        </div>
-
-        {/* Custom Crisp SVG Chart */}
-        <div className="mt-2 w-full">
+        {/* Crisp SVG Chart */}
+        <div className="mt-5 w-full">
           <svg
-            viewBox="0 0 960 175"
-            className="h-[175px] w-full overflow-visible"
+            viewBox="0 0 960 172"
+            className="h-[172px] w-full overflow-visible"
             role="img"
             aria-label="24 hour mail flow chart"
           >
-            {/* Horizontal grid lines */}
             {[0, 0.33, 0.66, 1].map((frac, idx) => {
-              const y = 148 - frac * 134;
+              const y = 144 - frac * 130;
               return (
                 <line
                   key={idx}
@@ -262,10 +234,10 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
               const slotW = 960 / 24;
               const barW = 24;
               const x = i * slotW + (slotW - barW) / 2;
-              const hDel = Math.max(3, (pt.delivered / maxBar) * 130);
-              const hDef = pt.deferred > 0 ? Math.max(3, ((pt.deferred * 12) / maxBar) * 130) : 0;
-              const hRej = pt.rejected > 0 ? Math.max(3, ((pt.rejected * 4) / maxBar) * 130) : 0;
-              const baseY = 148;
+              const hDel = Math.max(3, (pt.delivered / maxBar) * 126);
+              const hDef = pt.deferred > 0 ? Math.max(3, ((pt.deferred * 12) / maxBar) * 126) : 0;
+              const hRej = pt.rejected > 0 ? Math.max(3, ((pt.rejected * 4) / maxBar) * 126) : 0;
+              const baseY = 144;
               const yDel = baseY - hDel;
               const yDef = yDel - hDef;
               const yRej = yDef - hRej;
@@ -278,22 +250,16 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
                   onMouseLeave={() => setHoveredIdx(null)}
                   className="cursor-pointer"
                 >
-                  <rect
-                    x={i * slotW}
-                    y={8}
-                    width={slotW}
-                    height={145}
-                    fill="transparent"
-                  />
+                  <rect x={i * slotW} y={6} width={slotW} height={142} fill="transparent" />
                   {isHover && (
                     <rect
                       x={x - 4}
-                      y={10}
+                      y={8}
                       width={barW + 8}
-                      height={138}
+                      height={136}
                       rx={6}
                       fill="currentColor"
-                      className="text-[var(--accent)] opacity-[0.08]"
+                      className="text-[var(--accent)] opacity-[0.1]"
                     />
                   )}
                   <rect
@@ -303,34 +269,20 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
                     height={hDel}
                     rx={3}
                     fill="#10B981"
-                    opacity={isHover ? 1 : 0.85}
+                    opacity={isHover ? 1 : 0.9}
                   />
                   {hDef > 0 && (
-                    <rect
-                      x={x}
-                      y={yDef}
-                      width={barW}
-                      height={hDef}
-                      rx={2}
-                      fill="#F59E0B"
-                    />
+                    <rect x={x} y={yDef} width={barW} height={hDef} rx={2} fill="#F59E0B" />
                   )}
                   {hRej > 0 && (
-                    <rect
-                      x={x}
-                      y={yRej}
-                      width={barW}
-                      height={hRej}
-                      rx={2}
-                      fill="#EF4444"
-                    />
+                    <rect x={x} y={yRej} width={barW} height={hRej} rx={2} fill="#EF4444" />
                   )}
                   {i % 3 === 0 && (
                     <text
                       x={x + barW / 2}
-                      y={168}
+                      y={165}
                       textAnchor="middle"
-                      className="fill-[var(--text-muted)] font-mono text-[10px]"
+                      className="fill-[var(--text-secondary)] font-mono text-[11px] font-medium"
                     >
                       {pt.hour}
                     </text>
@@ -342,33 +294,26 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
         </div>
       </section>
 
-      {/* 4. Live Mail Activity Stream */}
+      {/* 4. Recent Activity */}
       <section className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
         <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
-          <div>
-            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              Live Mail Activity Stream
-            </h2>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Recent inbound & outbound SMTP / JMAP / LMTP transactions
-            </p>
-          </div>
+          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">Recent Activity</h2>
           <button
             type="button"
             onClick={() => onNavigate("/admin/logs")}
-            className="text-xs font-medium text-[var(--accent-text)] hover:underline"
+            className="text-xs font-semibold text-[var(--accent-text)] hover:underline"
           >
-            View full logs →
+            View all →
           </button>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-[13px]">
             <thead>
-              <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px] font-semibold text-[var(--text-muted)]">
+              <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px] font-semibold tracking-wider text-[var(--text-secondary)] uppercase">
                 <th className="px-5 py-2.5">Time</th>
-                <th className="px-3 py-2.5">Dir</th>
-                <th className="px-3 py-2.5">Envelope (From → To)</th>
+                <th className="px-3 py-2.5">Protocol</th>
+                <th className="px-3 py-2.5">From → To</th>
                 <th className="px-3 py-2.5">Status</th>
                 <th className="px-3 py-2.5">Detail</th>
                 <th className="px-5 py-2.5 text-right">Latency</th>
@@ -376,16 +321,16 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
             </thead>
             <tbody className="divide-y divide-[var(--border-hairline)]">
               {SEED_ACTIVITY_STREAM.map((ev) => (
-                <tr key={ev.id} className="hover:bg-[var(--bg-hover)]/50">
-                  <td className="whitespace-nowrap px-5 py-2.5 font-mono text-[11px] text-[var(--text-muted)]">
+                <tr key={ev.id} className="transition-colors hover:bg-[var(--bg-hover)]/50">
+                  <td className="whitespace-nowrap px-5 py-2.5 font-mono text-xs text-[var(--text-secondary)]">
                     {ev.time}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5">
                     <span
-                      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold ${
                         ev.direction === "IN"
-                          ? "bg-sky-500/10 text-sky-700 dark:text-sky-300"
-                          : "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"
+                          ? "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300"
+                          : "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-300"
                       }`}
                     >
                       {ev.direction === "IN" ? (
@@ -396,29 +341,29 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
                       {ev.protocol}
                     </span>
                   </td>
-                  <td className="px-3 py-2.5 font-mono text-[11.5px] text-[var(--text-primary)]">
+                  <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs text-[var(--text-primary)]">
                     <span className="text-[var(--text-secondary)]">{ev.from}</span>
                     <span className="mx-1.5 text-[var(--text-muted)]">→</span>
-                    <span className="font-medium">{ev.to}</span>
+                    <span className="font-semibold">{ev.to}</span>
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5">
                     <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium capitalize ${
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold capitalize ${
                         ev.status === "delivered"
-                          ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                          ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
                           : ev.status === "deferred"
-                          ? "bg-amber-500/12 text-amber-700 dark:text-amber-300"
-                          : "bg-rose-500/12 text-rose-700 dark:text-rose-300"
+                          ? "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+                          : "bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300"
                       }`}
                     >
                       {ev.status === "delivered" && <CheckCircle2 className="h-3 w-3" />}
                       {ev.status}
                     </span>
                   </td>
-                  <td className="max-w-[300px] truncate px-3 py-2.5 text-[11.5px] text-[var(--text-secondary)]">
+                  <td className="whitespace-nowrap px-3 py-2.5 text-xs font-medium text-[var(--text-secondary)]">
                     {ev.detail}
                   </td>
-                  <td className="whitespace-nowrap px-5 py-2.5 text-right font-mono text-[11px] text-[var(--text-muted)]">
+                  <td className="whitespace-nowrap px-5 py-2.5 text-right font-mono text-xs font-medium text-[var(--text-secondary)] tabular-nums">
                     {ev.latencyMs}ms
                   </td>
                 </tr>

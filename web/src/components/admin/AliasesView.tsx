@@ -90,7 +90,7 @@ export function AliasesView({ store }: { store: MailoxStore }) {
                   <span
                     className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
                       al.is_catch_all
-                        ? "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                        ? "bg-amber-100 text-amber-800 dark:text-amber-300"
                         : al.goto.length > 1
                         ? "bg-indigo-500/12 text-indigo-700 dark:text-indigo-300"
                         : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
@@ -123,9 +123,9 @@ export function AliasesView({ store }: { store: MailoxStore }) {
               <button type="button" onClick={() => setOpen(false)} className="rounded p-1 text-[var(--text-muted)]"><X className="h-4 w-4" /></button>
             </div>
             <div className="space-y-3 text-xs">
-              <input required placeholder="sales@foisal.org or @domain.com for catch-all" value={address} onChange={(e) => setAddress(e.target.value)} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono outline-none focus:border-[var(--accent)]" />
-              <input required placeholder="Destination(s), comma-separated" value={gotoRaw} onChange={(e) => setGotoRaw(e.target.value)} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono outline-none focus:border-[var(--accent)]" />
-              <select value={domain} onChange={(e) => setDomain(e.target.value)} className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono outline-none focus:border-[var(--accent)]">
+              <input required placeholder="sales@foisal.org or @domain.com" value={address} onChange={(e) => setAddress(e.target.value)} className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 font-mono outline-none focus:border-[var(--accent)]" />
+              <input required placeholder="Destination(s), comma-separated" value={gotoRaw} onChange={(e) => setGotoRaw(e.target.value)} className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 font-mono outline-none focus:border-[var(--accent)]" />
+              <select value={domain} onChange={(e) => setDomain(e.target.value)} className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 font-mono outline-none focus:border-[var(--accent)]">
                 {store.domains.map((d) => <option key={d.domain} value={d.domain}>{d.domain}</option>)}
               </select>
             </div>

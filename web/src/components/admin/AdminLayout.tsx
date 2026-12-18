@@ -42,19 +42,19 @@ interface AdminLayoutProps {
   children: React.ReactNode;
 }
 
-const SECTION_META: Record<AdminSection, { group: string; title: string; subtitle: string }> = {
-  overview: { group: "Monitor", title: "Overview", subtitle: "Live 5-engine telemetry, 24h mail flow & delivery stream" },
-  queue: { group: "Monitor", title: "Mail Queue", subtitle: "Inspect mxwire active, deferred & held messages" },
-  quarantine: { group: "Monitor", title: "Quarantine", subtitle: "Review MxShield held messages & rule scores" },
-  logs: { group: "Monitor", title: "Unified Logs", subtitle: "Real-time SMTP, IMAP/JMAP, MxShield, DAV & Audit events" },
-  domains: { group: "Directory", title: "Domains & DNS", subtitle: "Manage mail domains, DKIM keys & live DNS verification" },
-  mailboxes: { group: "Directory", title: "Mailboxes", subtitle: "Accounts, storage quotas, protocols & app passwords" },
-  aliases: { group: "Directory", title: "Aliases & Forwarding", subtitle: "Group aliases, catch-all rules & +subaddressing" },
-  routing: { group: "Routing & Security", title: "Routing & Relays", subtitle: "Transports, sender relays, BCC maps & rate limits" },
-  antispam: { group: "Routing & Security", title: "Anti-Spam & Filtering", subtitle: "MxShield thresholds, Fail2Ban IP bans & Bayes stats" },
-  tls: { group: "Routing & Security", title: "TLS & Certificates", subtitle: "ACME auto-TLS, SNI, MTA-STS & DANE TLSA policies" },
-  access: { group: "System", title: "Access & API", subtitle: "Admin RBAC, OAuth2 clients, API tokens & TOTP 2FA" },
-  system: { group: "System", title: "Cluster & Backup", subtitle: "Engine versions, PostgreSQL/Valkey health & client setup" },
+const SECTION_META: Record<AdminSection, { group: string; title: string }> = {
+  overview: { group: "Monitor", title: "Overview" },
+  queue: { group: "Monitor", title: "Queue" },
+  quarantine: { group: "Monitor", title: "Quarantine" },
+  logs: { group: "Monitor", title: "Logs" },
+  domains: { group: "Directory", title: "Domains" },
+  mailboxes: { group: "Directory", title: "Mailboxes" },
+  aliases: { group: "Directory", title: "Aliases" },
+  routing: { group: "Security", title: "Routing" },
+  antispam: { group: "Security", title: "Anti-Spam" },
+  tls: { group: "Security", title: "TLS" },
+  access: { group: "System", title: "Access" },
+  system: { group: "System", title: "System" },
 };
 
 export function AdminLayout({
@@ -68,38 +68,50 @@ export function AdminLayout({
 
   const navGroups: {
     label: string;
-    items: { id: AdminSection; label: string; icon: typeof Activity; badge?: number; badgeTone?: "amber" | "rose" }[];
+    items: {
+      id: AdminSection;
+      label: string;
+      icon: typeof Activity;
+      badge?: number;
+      badgeTone?: "amber" | "rose";
+    }[];
   }[] = [
     {
       label: "Monitor",
       items: [
         { id: "overview", label: "Overview", icon: Activity },
-        { id: "queue", label: "Mail Queue", icon: Inbox, badge: store.mailq.length, badgeTone: "amber" },
-        { id: "quarantine", label: "Quarantine", icon: ShieldAlert, badge: store.quarantine.filter((q) => !q.released).length, badgeTone: "rose" },
+        { id: "queue", label: "Queue", icon: Inbox, badge: store.mailq.length, badgeTone: "amber" },
+        {
+          id: "quarantine",
+          label: "Quarantine",
+          icon: ShieldAlert,
+          badge: store.quarantine.filter((q) => !q.released).length,
+          badgeTone: "rose",
+        },
         { id: "logs", label: "Logs", icon: FileText },
       ],
     },
     {
       label: "Directory",
       items: [
-        { id: "domains", label: "Domains & DNS", icon: Globe },
+        { id: "domains", label: "Domains", icon: Globe },
         { id: "mailboxes", label: "Mailboxes", icon: Users },
-        { id: "aliases", label: "Aliases & Forwarding", icon: Route },
+        { id: "aliases", label: "Aliases", icon: Route },
       ],
     },
     {
-      label: "Routing & Security",
+      label: "Security",
       items: [
-        { id: "routing", label: "Routing & Relays", icon: Sliders },
-        { id: "antispam", label: "Anti-Spam & Filtering", icon: ShieldCheck },
-        { id: "tls", label: "TLS & Certificates", icon: Lock },
+        { id: "routing", label: "Routing", icon: Sliders },
+        { id: "antispam", label: "Anti-Spam", icon: ShieldCheck },
+        { id: "tls", label: "TLS", icon: Lock },
       ],
     },
     {
       label: "System",
       items: [
-        { id: "access", label: "Access & API", icon: KeyRound },
-        { id: "system", label: "Cluster & Backup", icon: Server },
+        { id: "access", label: "Access", icon: KeyRound },
+        { id: "system", label: "System", icon: Server },
       ],
     },
   ];
@@ -108,19 +120,19 @@ export function AdminLayout({
 
   return (
     <div className="flex h-full w-full overflow-hidden bg-[var(--bg-canvas)]">
-      {/* Collapsible 232px Mail-Native Sidebar */}
+      {/* Collapsible 220px Mail-Native Sidebar */}
       <aside
         className={`flex shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] transition-[width] duration-150 ${
-          collapsed ? "w-[60px]" : "w-[232px]"
+          collapsed ? "w-[60px]" : "w-[220px]"
         }`}
       >
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-hairline)] px-3.5">
           {!collapsed && (
             <div className="min-w-0">
-              <div className="truncate text-[13px] font-semibold tracking-tight text-[var(--text-primary)]">
+              <div className="truncate text-[13.5px] font-semibold tracking-tight text-[var(--text-primary)]">
                 Mailox Console
               </div>
-              <div className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+              <div className="truncate font-mono text-[11px] text-[var(--text-muted)]">
                 mail.foisal.org
               </div>
             </div>
@@ -129,17 +141,21 @@ export function AdminLayout({
             type="button"
             onClick={() => setCollapsed((v) => !v)}
             title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            className="rounded-md p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
-            {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+            {collapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-5">
+        <nav className="flex-1 space-y-5 overflow-y-auto px-2 py-3">
           {navGroups.map((grp) => (
             <div key={grp.label}>
               {!collapsed && (
-                <div className="mb-1 px-2.5 text-[10.5px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">
+                <div className="mb-1 px-2.5 text-[11px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">
                   {grp.label}
                 </div>
               )}
@@ -153,22 +169,22 @@ export function AdminLayout({
                       type="button"
                       onClick={() => onNavigate(`/admin/${item.id}`)}
                       title={collapsed ? item.label : undefined}
-                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[13.5px] transition-colors ${
                         active
                           ? "bg-[var(--accent-soft)] font-semibold text-[var(--accent-text)]"
                           : "font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                       }`}
                     >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        <Icon className="h-4 w-4 shrink-0" strokeWidth={1.8} />
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <Icon className="h-4 w-4 shrink-0" strokeWidth={1.85} />
                         {!collapsed && <span className="truncate">{item.label}</span>}
                       </span>
                       {!collapsed && item.badge !== undefined && item.badge > 0 && (
                         <span
-                          className={`ml-1.5 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
+                          className={`ml-1.5 rounded-full px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
                             item.badgeTone === "rose"
-                              ? "bg-rose-500/12 text-rose-600 dark:text-rose-400"
-                              : "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                              ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                              : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
                           }`}
                         >
                           {item.badge}
@@ -182,19 +198,12 @@ export function AdminLayout({
           ))}
         </nav>
 
-        {/* Subtle footer status */}
+        {/* Footer status */}
         <div className="border-t border-[var(--border-hairline)] p-2.5">
           {!collapsed ? (
-            <div className="flex items-center justify-between rounded-lg bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11px]">
-              <span className="flex items-center gap-1.5 font-medium text-[var(--text-secondary)]">
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    store.liveConnected ? "bg-emerald-500" : "bg-emerald-500"
-                  }`}
-                />
-                {store.liveConnected ? "API Live" : "Cluster Healthy"}
-              </span>
-              <span className="font-mono text-[10px] text-[var(--text-muted)]">v0.1.0</span>
+            <div className="flex items-center gap-2 rounded-lg bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)]">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              <span>{store.liveConnected ? "API Live" : "Cluster Healthy"}</span>
             </div>
           ) : (
             <div className="flex justify-center py-1">
@@ -206,28 +215,25 @@ export function AdminLayout({
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Compact 48px Top Header Bar — Zero marketing fluff */}
+        {/* Clean 48px Top Bar */}
         <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-6">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex min-w-0 items-center gap-1.5">
             <span className="text-xs font-medium text-[var(--text-muted)]">{meta.group}</span>
             <ChevronRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             <h1 className="truncate text-sm font-semibold text-[var(--text-primary)]">
               {meta.title}
             </h1>
-            <span className="hidden md:inline text-xs text-[var(--text-muted)]">
-              — {meta.subtitle}
-            </span>
           </div>
 
           <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={onOpenPalette}
-              className="flex items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--text-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              className="flex items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
             >
               <Search className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Quick jump...</span>
-              <kbd className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1 font-mono text-[10px]">
+              <span className="hidden sm:inline">Search...</span>
+              <kbd className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-1 font-mono text-[10.5px] text-[var(--text-secondary)]">
                 Ctrl K
               </kbd>
             </button>
@@ -235,10 +241,10 @@ export function AdminLayout({
             <button
               type="button"
               onClick={() => onNavigate("/webmail")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1 text-xs font-semibold text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
             >
               <Mail className="h-3.5 w-3.5 text-[var(--accent)]" />
-              Open Webmail
+              Webmail
             </button>
           </div>
         </header>

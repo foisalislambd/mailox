@@ -23,6 +23,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
     store.domains[0]?.domain ?? ""
   );
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
 
   // 3-step guided Add Domain modal
@@ -36,9 +37,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
   const filteredDomains = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return store.domains;
-    return store.domains.filter(
-      (d) => d.domain.toLowerCase().includes(q) || d.description.toLowerCase().includes(q)
-    );
+    return store.domains.filter((d) => d.domain.toLowerCase().includes(q));
   }, [store.domains, search]);
 
   const selectedDomain =
@@ -55,7 +54,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
           value: "10 mail.foisal.org.",
           priority: 10,
           status: "missing",
-          detail: "Point MX to Mailox server",
+          detail: "",
         },
         {
           type: "TXT",
@@ -63,7 +62,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
           host: selectedDomain.domain,
           value: "v=spf1 mx a:mail.foisal.org -all",
           status: "missing",
-          detail: "Authorize outbound sending",
+          detail: "",
         },
         {
           type: "TXT",
@@ -71,7 +70,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
           host: `mx202612._domainkey.${selectedDomain.domain}`,
           value: `v=DKIM1; k=${newDkimAlgo === "ed25519" ? "ed25519" : "rsa"}; p=MCowBQYDK2VwAyEA...`,
           status: "missing",
-          detail: "Publish DKIM public key",
+          detail: "",
         },
         {
           type: "TXT",
@@ -79,7 +78,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
           host: `_dmarc.${selectedDomain.domain}`,
           value: `v=DMARC1; p=quarantine; rua=mailto:postmaster@${selectedDomain.domain}`,
           status: "missing",
-          detail: "DMARC reporting & enforcement",
+          detail: "",
         },
       ]
     );
@@ -102,8 +101,8 @@ export function DomainsView({ store }: { store: MailoxStore }) {
     setChecking(true);
     setTimeout(() => {
       setChecking(false);
-      store.notify(`DNS records re-checked for ${selectedDomain.domain}`, "success");
-    }, 550);
+      store.notify(`DNS checked for ${selectedDomain.domain}`, "success");
+    }, 500);
   };
 
   const handleRotateDkim = async () => {
@@ -113,7 +112,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
     } catch {
       // preview fallback
     }
-    store.notify(`Rotated Ed25519 DKIM key for ${selectedDomain.domain}`, "success");
+    store.notify(`Rotated DKIM key for ${selectedDomain.domain}`, "success");
   };
 
   const handleDeleteDomain = async (dom: string) => {
@@ -123,7 +122,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
       // preview fallback
     }
     store.setDomains((prev) => prev.filter((d) => d.domain !== dom));
-    store.notify(`Removed domain ${dom}`, "info");
+    store.notify(`Removed ${dom}`, "info");
   };
 
   const handleCreateDomain = async () => {
@@ -131,7 +130,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
     if (!clean) return;
     const created: Domain = {
       domain: clean,
-      description: newDesc.trim() || "Managed Mailox domain",
+      description: newDesc.trim() || "",
       max_aliases: 200,
       max_mailboxes: newMaxMailboxes,
       default_mailbox_quota_bytes: 5 * 1024 ** 3,
@@ -155,26 +154,28 @@ export function DomainsView({ store }: { store: MailoxStore }) {
     store.setDnsChecks((prev) => ({
       ...prev,
       [clean]: [
-        { type: "MX", label: "MX", host: clean, value: "10 mail.foisal.org.", priority: 10, status: "missing", detail: "Add MX record at your DNS registrar" },
-        { type: "TXT", label: "SPF", host: clean, value: "v=spf1 mx a:mail.foisal.org -all", status: "missing", detail: "Strict SPF policy" },
-        { type: "TXT", label: "DKIM", host: `mx202612._domainkey.${clean}`, value: `v=DKIM1; k=${newDkimAlgo === "ed25519" ? "ed25519" : "rsa"}; p=MCowBQYDK2VwAyEAxK9mN2pQ5rS8tU1vW4xY7zA0bC3dE6fG9hJ2kL5mN8o=`, status: "missing", detail: `Generated ${newDkimAlgo.toUpperCase()} key` },
-        { type: "TXT", label: "DMARC", host: `_dmarc.${clean}`, value: `v=DMARC1; p=quarantine; rua=mailto:postmaster@${clean}`, status: "missing", detail: "DMARC policy" },
-        { type: "TXT", label: "MTA-STS", host: `_mta-sts.${clean}`, value: "v=STSv1; id=20261218T000000", status: "missing", detail: "Enforce inbound TLS" },
-        { type: "SRV", label: "Autodiscover SRV", host: `_imaps._tcp.${clean}`, value: "0 1 993 mail.foisal.org.", status: "missing", detail: "Client autodiscovery" },
+        { type: "MX", label: "MX", host: clean, value: "10 mail.foisal.org.", priority: 10, status: "missing", detail: "" },
+        { type: "TXT", label: "SPF", host: clean, value: "v=spf1 mx a:mail.foisal.org -all", status: "missing", detail: "" },
+        { type: "TXT", label: "DKIM", host: `mx202612._domainkey.${clean}`, value: `v=DKIM1; k=${newDkimAlgo === "ed25519" ? "ed25519" : "rsa"}; p=MCowBQYDK2VwAyEAxK9mN2pQ5rS8tU1vW4xY7zA0bC3dE6fG9hJ2kL5mN8o=`, status: "missing", detail: "" },
+        { type: "TXT", label: "DMARC", host: `_dmarc.${clean}`, value: `v=DMARC1; p=quarantine; rua=mailto:postmaster@${clean}`, status: "missing", detail: "" },
+        { type: "TXT", label: "MTA-STS", host: `_mta-sts.${clean}`, value: "v=STSv1; id=20261218T000000", status: "missing", detail: "" },
+        { type: "SRV", label: "SRV", host: `_imaps._tcp.${clean}`, value: "0 1 993 mail.foisal.org.", status: "missing", detail: "" },
       ],
     }));
     setSelectedDomainName(clean);
     setStep(3);
-    store.notify(`Created domain ${clean} with ${newDkimAlgo.toUpperCase()} DKIM key`, "success");
+    store.notify(`Created ${clean}`, "success");
   };
+
+  const verifiedCount = selectedChecks.filter((c) => c.status === "verified").length;
 
   return (
     <div className="mx-auto flex h-full max-w-[1320px] gap-5">
-      {/* LEFT MASTER PANE: Domains List (300px) */}
-      <aside className="flex w-[300px] shrink-0 flex-col overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+      {/* LEFT MASTER PANE: Domains List */}
+      <aside className="flex w-[290px] shrink-0 flex-col overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
         <div className="border-b border-[var(--border-hairline)] p-3.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[var(--text-primary)]">
+            <span className="text-[13px] font-semibold text-[var(--text-primary)]">
               Domains ({store.domains.length})
             </span>
             <button
@@ -185,10 +186,10 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                 setNewDesc("");
                 setModalOpen(true);
               }}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)]"
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
             >
               <Plus className="h-3.5 w-3.5" />
-              Add Domain
+              Add
             </button>
           </div>
 
@@ -198,12 +199,12 @@ export function DomainsView({ store }: { store: MailoxStore }) {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter domains..."
-              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] py-1.5 pr-3 pl-8 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] py-1.5 pr-3 pl-8 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
             />
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-hairline)]">
+        <div className="flex-1 divide-y divide-[var(--border-hairline)] overflow-y-auto">
           {filteredDomains.map((dom) => {
             const active = selectedDomain?.domain === dom.domain;
             const dns = getDomainDnsScore(dom.domain);
@@ -217,14 +218,14 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                 type="button"
                 onClick={() => setSelectedDomainName(dom.domain)}
                 className={`relative flex w-full flex-col gap-1.5 px-4 py-3.5 text-left transition ${
-                  active ? "bg-[var(--accent-soft)]/70" : "hover:bg-[var(--bg-hover)]/60"
+                  active ? "bg-[var(--accent-soft)]/80" : "hover:bg-[var(--bg-hover)]/60"
                 }`}
               >
                 {active && (
-                  <span className="absolute top-0 bottom-0 left-0 w-[2.5px] bg-[var(--accent)]" />
+                  <span className="absolute top-0 bottom-0 left-0 w-[3px] bg-[var(--accent)]" />
                 )}
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex min-w-0 items-center gap-2">
                     <span
                       className={`h-2 w-2 shrink-0 rounded-full ${
                         allVerified ? "bg-emerald-500" : "bg-amber-500"
@@ -235,21 +236,22 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                     </span>
                   </div>
                   <span
-                    className={`shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                    className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold ${
                       allVerified
-                        ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-                        : "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
+                        : "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
                     }`}
                   >
                     {dns.ok}/{dns.total} DNS
                   </span>
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
                   <span>
-                    {mbCount} mailboxes · {alCount} aliases
+                    {mbCount} {mbCount === 1 ? "mailbox" : "mailboxes"} · {alCount}{" "}
+                    {alCount === 1 ? "alias" : "aliases"}
                   </span>
                   {dom.backup_mx && (
-                    <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px]">
+                    <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--text-secondary)]">
                       Backup MX
                     </span>
                   )}
@@ -260,38 +262,33 @@ export function DomainsView({ store }: { store: MailoxStore }) {
         </div>
       </aside>
 
-      {/* RIGHT DETAIL PANE: Live DNS Setup & Verification Checklist */}
+      {/* RIGHT DETAIL PANE: Domain Stats & Compact DNS Checklist */}
       <section className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto">
         {!selectedDomain ? (
-          <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]">
+          <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]">
             <Globe className="mb-2 h-7 w-7" />
-            <span className="text-sm">Select a domain to inspect DNS & DKIM</span>
+            <span className="text-sm font-medium">Select a domain</span>
           </div>
         ) : (
           <>
-            {/* Domain Header Card */}
-            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2.5">
-                    <h2 className="font-mono text-lg font-semibold text-[var(--text-primary)]">
-                      {selectedDomain.domain}
-                    </h2>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                      <CheckCircle2 className="h-3 w-3" />
-                      Active
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                    {selectedDomain.description}
-                  </p>
+            {/* Compact Domain Header Card */}
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <h2 className="font-mono text-lg font-semibold text-[var(--text-primary)]">
+                    {selectedDomain.domain}
+                  </h2>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Active
+                  </span>
                 </div>
 
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={handleRecheckDns}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${checking ? "animate-spin" : ""}`} />
                     Re-check DNS
@@ -299,15 +296,15 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                   <button
                     type="button"
                     onClick={handleRotateDkim}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                   >
                     <KeyRound className="h-3.5 w-3.5 text-[var(--accent)]" />
-                    Rotate DKIM Key
+                    Rotate DKIM
                   </button>
                   <button
                     type="button"
                     onClick={() => handleDeleteDomain(selectedDomain.domain)}
-                    className="rounded-lg border border-[var(--border-hairline)] p-1.5 text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600"
+                    className="rounded-lg border border-[var(--border-strong)] p-1.5 text-[var(--text-secondary)] hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
                     title="Delete domain"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -315,50 +312,48 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                 </div>
               </div>
 
-              <div className="mt-4 grid grid-cols-2 gap-3 border-t border-[var(--border-hairline)] pt-4 sm:grid-cols-4">
+              <div className="mt-3.5 grid grid-cols-2 gap-3 border-t border-[var(--border-hairline)] pt-3.5 sm:grid-cols-4">
                 <div>
-                  <div className="text-[11px] text-[var(--text-muted)]">Mailboxes</div>
-                  <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)]">
+                  <div className="text-xs font-medium text-[var(--text-muted)]">Mailboxes</div>
+                  <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
                     {store.mailboxes.filter((m) => m.domain === selectedDomain.domain).length} /{" "}
                     {selectedDomain.max_mailboxes}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-[var(--text-muted)]">Aliases</div>
-                  <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)]">
+                  <div className="text-xs font-medium text-[var(--text-muted)]">Aliases</div>
+                  <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
                     {store.aliases.filter((a) => a.domain === selectedDomain.domain).length} /{" "}
                     {selectedDomain.max_aliases}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-[var(--text-muted)]">Default Quota</div>
-                  <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)]">
+                  <div className="text-xs font-medium text-[var(--text-muted)]">Default Quota</div>
+                  <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
                     {formatBytes(selectedDomain.default_mailbox_quota_bytes)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-[var(--text-muted)]">Domain Cap</div>
-                  <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)]">
+                  <div className="text-xs font-medium text-[var(--text-muted)]">Domain Cap</div>
+                  <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
                     {formatBytes(selectedDomain.max_domain_quota_bytes)}
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* Live DNS Setup & Verification Checklist */}
+            {/* Compact Scannable DNS Records */}
             <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-              <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
-                <div>
-                  <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                    Live DNS Setup & Verification Checklist
-                  </h3>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    Authoritative MX, SPF, DKIM, DMARC, MTA-STS & Autodiscover SRV records
-                  </p>
-                </div>
-                <span className="font-mono text-xs font-semibold text-[var(--text-secondary)]">
-                  {selectedChecks.filter((c) => c.status === "verified").length} /{" "}
-                  {selectedChecks.length} verified
+              <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-3">
+                <h3 className="text-sm font-semibold text-[var(--text-primary)]">DNS Records</h3>
+                <span
+                  className={`font-mono text-xs font-semibold ${
+                    verifiedCount === selectedChecks.length
+                      ? "text-emerald-700 dark:text-emerald-400"
+                      : "text-amber-700 dark:text-amber-400"
+                  }`}
+                >
+                  {verifiedCount} / {selectedChecks.length} verified
                 </span>
               </div>
 
@@ -366,27 +361,30 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                 {selectedChecks.map((rec) => {
                   const id = `${selectedDomain.domain}-${rec.label}`;
                   const isOk = rec.status === "verified";
+                  const isLong = rec.value.length > 96;
+                  const isExpanded = expandedId === id;
+
                   return (
-                    <div key={id} className="px-5 py-3.5 hover:bg-[var(--bg-hover)]/35">
+                    <div key={id} className="px-4 py-2.5 transition hover:bg-[var(--bg-hover)]/35">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <span className="w-12 rounded bg-[var(--bg-subtle)] py-0.5 text-center font-mono text-[11px] font-semibold text-[var(--text-primary)]">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="w-11 shrink-0 rounded bg-[var(--bg-subtle)] py-0.5 text-center font-mono text-[11px] font-bold text-[var(--text-primary)]">
                             {rec.type}
                           </span>
-                          <span className="text-xs font-semibold text-[var(--text-primary)]">
+                          <span className="shrink-0 text-xs font-semibold text-[var(--text-primary)]">
                             {rec.label}
                           </span>
-                          <span className="font-mono text-xs text-[var(--text-muted)]">
+                          <span className="truncate font-mono text-xs text-[var(--text-secondary)]">
                             {rec.host}
                           </span>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex shrink-0 items-center gap-2">
                           <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                               isOk
-                                ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
-                                : "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                : "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
                             }`}
                           >
                             {isOk ? (
@@ -400,11 +398,11 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                           <button
                             type="button"
                             onClick={() => copyValue(id, rec.value)}
-                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                           >
                             {copiedId === id ? (
                               <>
-                                <Check className="h-3 w-3 text-emerald-500" />
+                                <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
                                 Copied
                               </>
                             ) : (
@@ -417,11 +415,23 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                         </div>
                       </div>
 
-                      <div className="mt-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-[11.5px] break-all text-[var(--text-primary)]">
-                        {rec.value}
-                      </div>
-                      <div className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-                        {rec.detail}
+                      <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5">
+                        <code
+                          className={`min-w-0 flex-1 font-mono text-[12px] text-[var(--text-primary)] ${
+                            isLong && !isExpanded ? "truncate" : "break-all"
+                          }`}
+                        >
+                          {rec.value}
+                        </code>
+                        {isLong && (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedId(isExpanded ? null : id)}
+                            className="shrink-0 text-[11px] font-semibold text-[var(--accent-text)] hover:underline"
+                          >
+                            {isExpanded ? "Hide" : "Expand"}
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -432,33 +442,24 @@ export function DomainsView({ store }: { store: MailoxStore }) {
         )}
       </section>
 
-      {/* 3-Step Guided Add Domain Modal */}
+      {/* 3-Step Add Domain Modal */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[1px]"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
           onClick={() => setModalOpen(false)}
         >
           <div
+            className="w-full max-w-md rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-3">
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Add Mail Domain — Step {step} of 3
-                </h2>
-                <p className="text-[11px] text-[var(--text-muted)]">
-                  {step === 1
-                    ? "Domain name & quota limits"
-                    : step === 2
-                    ? "Generate DKIM signing key"
-                    : "DNS records ready to publish"}
-                </p>
-              </div>
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                Add Domain · Step {step}/3
+              </h2>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                className="rounded p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -467,55 +468,38 @@ export function DomainsView({ store }: { store: MailoxStore }) {
             {step === 1 && (
               <div className="mt-4 space-y-3 text-xs">
                 <div>
-                  <label className="mb-1 block font-medium text-[var(--text-secondary)]">
+                  <label className="mb-1 block font-semibold text-[var(--text-secondary)]">
                     Domain Name
                   </label>
                   <input
                     autoFocus
+                    placeholder="example.com"
                     value={newDomain}
                     onChange={(e) => setNewDomain(e.target.value)}
-                    placeholder="example.com"
-                    className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-sm outline-none focus:border-[var(--accent)]"
+                    className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block font-medium text-[var(--text-secondary)]">
-                    Description
-                  </label>
-                  <input
-                    value={newDesc}
-                    onChange={(e) => setNewDesc(e.target.value)}
-                    placeholder="Primary company mail"
-                    className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs outline-none focus:border-[var(--accent)]"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block font-medium text-[var(--text-secondary)]">
+                  <label className="mb-1 block font-semibold text-[var(--text-secondary)]">
                     Max Mailboxes
                   </label>
                   <input
                     type="number"
                     min={1}
+                    max={500}
                     value={newMaxMailboxes}
                     onChange={(e) => setNewMaxMailboxes(Number(e.target.value))}
-                    className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs outline-none focus:border-[var(--accent)]"
+                    className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                   />
                 </div>
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setModalOpen(false)}
-                    className="rounded-lg border border-[var(--border-hairline)] px-3.5 py-1.5 font-medium text-[var(--text-secondary)]"
-                  >
-                    Cancel
-                  </button>
+                <div className="flex justify-end pt-2">
                   <button
                     type="button"
                     disabled={!newDomain.trim()}
                     onClick={() => setStep(2)}
-                    className="rounded-lg bg-[var(--accent)] px-4 py-1.5 font-medium text-white disabled:opacity-40"
+                    className="rounded-lg bg-[var(--accent)] px-4 py-1.5 font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
                   >
-                    Next: DKIM Setup
+                    Next
                   </button>
                 </div>
               </div>
@@ -523,32 +507,23 @@ export function DomainsView({ store }: { store: MailoxStore }) {
 
             {step === 2 && (
               <div className="mt-4 space-y-3 text-xs">
-                <p className="text-[var(--text-secondary)]">
-                  Select the cryptographic signing algorithm for{" "}
-                  <span className="font-mono font-semibold text-[var(--text-primary)]">
-                    {newDomain}
-                  </span>
-                  :
-                </p>
                 <div className="grid grid-cols-2 gap-2.5">
-                  {(["ed25519", "rsa2048"] as const).map((alg) => (
+                  {(["ed25519", "rsa2048"] as const).map((algo) => (
                     <button
-                      key={alg}
+                      key={algo}
                       type="button"
-                      onClick={() => setNewDkimAlgo(alg)}
+                      onClick={() => setNewDkimAlgo(algo)}
                       className={`rounded-lg border p-3 text-left transition ${
-                        newDkimAlgo === alg
+                        newDkimAlgo === algo
                           ? "border-[var(--accent)] bg-[var(--accent-soft)]"
-                          : "border-[var(--border-hairline)] bg-[var(--bg-canvas)]"
+                          : "border-[var(--border-strong)] bg-[var(--bg-canvas)]"
                       }`}
                     >
-                      <div className="font-mono text-xs font-semibold uppercase text-[var(--text-primary)]">
-                        {alg}
+                      <div className="font-mono text-xs font-semibold text-[var(--text-primary)] uppercase">
+                        {algo}
                       </div>
-                      <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                        {alg === "ed25519"
-                          ? "Modern, compact TXT record (RFC 8463)"
-                          : "Universal legacy MTA compatibility"}
+                      <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                        {algo === "ed25519" ? "Compact modern key" : "Broad MTA support"}
                       </div>
                     </button>
                   ))}
@@ -557,16 +532,16 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                   <button
                     type="button"
                     onClick={() => setStep(1)}
-                    className="rounded-lg border border-[var(--border-hairline)] px-3.5 py-1.5 font-medium text-[var(--text-secondary)]"
+                    className="rounded-lg border border-[var(--border-strong)] px-3.5 py-1.5 font-semibold text-[var(--text-secondary)]"
                   >
                     Back
                   </button>
                   <button
                     type="button"
                     onClick={handleCreateDomain}
-                    className="rounded-lg bg-[var(--accent)] px-4 py-1.5 font-medium text-white"
+                    className="rounded-lg bg-[var(--accent)] px-4 py-1.5 font-semibold text-white hover:bg-[var(--accent-hover)]"
                   >
-                    Create Domain & Generate Key
+                    Create Domain
                   </button>
                 </div>
               </div>
@@ -574,20 +549,20 @@ export function DomainsView({ store }: { store: MailoxStore }) {
 
             {step === 3 && (
               <div className="mt-4 space-y-3 text-xs">
-                <div className="flex items-center gap-2 rounded-lg bg-emerald-500/10 p-3 text-emerald-700 dark:text-emerald-300">
+                <div className="flex items-center gap-2 rounded-lg bg-emerald-100 p-3 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
                   <span>
-                    Domain <span className="font-mono font-semibold">{newDomain}</span> created!
-                    Publish the DNS records shown in the checklist to complete verification.
+                    <span className="font-mono font-semibold">{newDomain}</span> created. Publish
+                    its DNS records to verify.
                   </span>
                 </div>
                 <div className="flex justify-end pt-2">
                   <button
                     type="button"
                     onClick={() => setModalOpen(false)}
-                    className="rounded-lg bg-[var(--accent)] px-4 py-1.5 font-medium text-white"
+                    className="rounded-lg bg-[var(--accent)] px-4 py-1.5 font-semibold text-white"
                   >
-                    View DNS Checklist
+                    Done
                   </button>
                 </div>
               </div>

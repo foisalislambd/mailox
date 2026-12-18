@@ -21,18 +21,18 @@ type CalName = "Personal" | "Work" | "Team";
 const CAL_META: Record<CalName, { color: CalendarEvent["color"]; dot: string; pill: string }> = {
   Work: {
     color: "indigo",
-    dot: "bg-indigo-500",
-    pill: "bg-indigo-500/12 text-indigo-700 border-indigo-500/25 dark:text-indigo-300",
+    dot: "bg-indigo-600",
+    pill: "bg-indigo-100/90 text-indigo-900 border-indigo-300/80 dark:bg-indigo-500/20 dark:text-indigo-200 dark:border-indigo-500/35",
   },
   Team: {
     color: "emerald",
-    dot: "bg-emerald-500",
-    pill: "bg-emerald-500/12 text-emerald-700 border-emerald-500/25 dark:text-emerald-300",
+    dot: "bg-emerald-600",
+    pill: "bg-emerald-100/90 text-emerald-900 border-emerald-300/80 dark:bg-emerald-500/20 dark:text-emerald-200 dark:border-emerald-500/35",
   },
   Personal: {
     color: "amber",
-    dot: "bg-amber-500",
-    pill: "bg-amber-500/12 text-amber-700 border-amber-500/25 dark:text-amber-300",
+    dot: "bg-amber-600",
+    pill: "bg-amber-100/90 text-amber-950 border-amber-300/80 dark:bg-amber-500/20 dark:text-amber-200 dark:border-amber-500/35",
   },
 };
 
@@ -235,7 +235,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
         {/* CalDAV Calendar Toggles */}
         <div className="mt-6 flex-1">
           <div className="mb-2 px-1 text-[11px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">
-            CalDAV Calendars
+            Calendars
           </div>
           <div className="space-y-1">
             {(["Personal", "Work", "Team"] as CalName[]).map((name) => {
@@ -270,27 +270,29 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
         </div>
 
         {/* CalDAV Sync Box */}
-        <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5">
-          <div className="text-[11px] font-medium text-[var(--text-secondary)]">
-            davbay CalDAV Sync
-          </div>
-          <div className="mt-1 flex items-center justify-between gap-1.5">
-            <span className="truncate font-mono text-[10px] text-[var(--text-muted)]">
-              https://mail.foisal.org/dav/
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard?.writeText("https://mail.foisal.org/dav/");
-                setCopiedCaldav(true);
-                setTimeout(() => setCopiedCaldav(false), 1600);
-              }}
-              className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-              title="Copy CalDAV URL"
-            >
-              {copiedCaldav ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-            </button>
-          </div>
+        <div className="flex items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2.5">
+          <span className="text-xs font-semibold text-[var(--text-secondary)]">CalDAV Sync</span>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText("https://mail.foisal.org/dav/");
+              setCopiedCaldav(true);
+              setTimeout(() => setCopiedCaldav(false), 1600);
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            {copiedCaldav ? (
+              <>
+                <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                Copied
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3" />
+                Copy URL
+              </>
+            )}
+          </button>
         </div>
       </aside>
 
@@ -356,7 +358,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
               {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
                 <div
                   key={d}
-                  className="px-3 py-2 text-[11px] font-semibold tracking-wider text-[var(--text-muted)] uppercase"
+                  className="px-3 py-2 text-[11.5px] font-semibold tracking-wider text-[var(--text-secondary)] uppercase"
                 >
                   {d}
                 </div>
@@ -405,9 +407,9 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
                             e.stopPropagation();
                             setSelectedEvent(ev);
                           }}
-                          className={`flex w-full items-center gap-1.5 truncate rounded-md border px-1.5 py-1 text-left text-[11px] font-medium transition hover:brightness-95 ${CAL_META[ev.calendar].pill}`}
+                          className={`flex w-full items-center gap-1.5 truncate rounded-md border px-2 py-1 text-left text-[11.5px] font-semibold transition hover:brightness-95 ${CAL_META[ev.calendar].pill}`}
                         >
-                          <span className="shrink-0 font-mono text-[10px] opacity-80">
+                          <span className="shrink-0 font-mono text-[10.5px] font-medium opacity-85">
                             {ev.startTime}
                           </span>
                           <span className="truncate">{ev.title}</span>

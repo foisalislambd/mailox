@@ -337,15 +337,12 @@ export function WebmailWorkspace({
 
         {/* Compact Storage Quota */}
         <div className="border-t border-[var(--border-hairline)] p-3.5">
-          <div className="mb-1.5 flex items-center justify-between text-[11px]">
-            <span className="font-medium text-[var(--text-secondary)]">Mailbox quota</span>
-            <span className="font-mono text-[var(--text-muted)]">34%</span>
+          <div className="mb-1.5 flex items-center justify-between text-xs">
+            <span className="font-semibold text-[var(--text-secondary)]">Storage</span>
+            <span className="font-mono text-[11.5px] font-medium text-[var(--text-secondary)]">3.4 / 10 GB</span>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
             <div className="h-full w-[34%] rounded-full bg-[var(--accent)]" />
-          </div>
-          <div className="mt-1.5 font-mono text-[11px] text-[var(--text-muted)]">
-            3.42 GB of 10 GB · JMAP
           </div>
         </div>
       </aside>
@@ -359,8 +356,8 @@ export function WebmailWorkspace({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search mail (Tantivy FTS)..."
-              className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] py-1.5 pr-3 pl-8 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+              placeholder="Search mail..."
+              className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] py-1.5 pr-3 pl-8 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
             />
           </div>
 
@@ -433,13 +430,13 @@ export function WebmailWorkspace({
                             className={`truncate text-[13px] ${
                               msg.unread
                                 ? "font-semibold text-[var(--text-primary)]"
-                                : "font-medium text-[var(--text-secondary)]"
+                                : "font-medium text-[var(--text-primary)]/85"
                             }`}
                           >
                             {msg.fromName}
                           </span>
                         </div>
-                        <span className="shrink-0 font-mono text-[11px] text-[var(--text-muted)]">
+                        <span className="shrink-0 font-mono text-[11.5px] font-medium text-[var(--text-secondary)]">
                           {msg.receivedAt}
                         </span>
                       </div>
@@ -455,7 +452,7 @@ export function WebmailWorkspace({
                       </div>
 
                       <div className="mt-0.5 flex items-center justify-between gap-2">
-                        <p className="truncate text-xs text-[var(--text-muted)]">{msg.preview}</p>
+                        <p className="truncate text-xs text-[var(--text-secondary)]">{msg.preview}</p>
                         <div className="flex shrink-0 items-center gap-1">
                           {msg.hasAttachment && (
                             <Paperclip className="h-3 w-3 text-[var(--text-muted)]" />
@@ -584,10 +581,11 @@ export function WebmailWorkspace({
                 <button
                   type="button"
                   onClick={() => setAuthPopoverOpen((v) => !v)}
-                  className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-medium transition ${
+                  title="Inspect SPF, DKIM, DMARC & spam score"
+                  className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
                     selectedMessage.dkimPass && selectedMessage.spfPass && selectedMessage.dmarcPass
-                      ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300"
-                      : "border-rose-500/25 bg-rose-500/10 text-rose-700 hover:bg-rose-500/15 dark:text-rose-300"
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+                      : "border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300"
                   }`}
                 >
                   {selectedMessage.dkimPass ? (
@@ -595,10 +593,7 @@ export function WebmailWorkspace({
                   ) : (
                     <ShieldAlert className="h-3.5 w-3.5" />
                   )}
-                  <span>
-                    {selectedMessage.dkimPass ? "Verified" : "Unverified"} · SPF · DKIM · DMARC ·{" "}
-                    {selectedMessage.spamScore > 0 ? `+${selectedMessage.spamScore.toFixed(1)}` : selectedMessage.spamScore.toFixed(1)}
-                  </span>
+                  <span>{selectedMessage.dkimPass ? "Verified" : "Unverified"}</span>
                 </button>
 
                 {authPopoverOpen && (
@@ -696,7 +691,7 @@ export function WebmailWorkspace({
                         <span className="text-sm font-semibold text-[var(--text-primary)]">
                           {selectedMessage.fromName}
                         </span>
-                        <span className="truncate font-mono text-xs text-[var(--text-muted)]">
+                        <span className="truncate font-mono text-xs text-[var(--text-secondary)]">
                           &lt;{selectedMessage.from}&gt;
                         </span>
                       </div>
@@ -711,7 +706,7 @@ export function WebmailWorkspace({
                       </div>
                     </div>
                   </div>
-                  <div className="shrink-0 font-mono text-xs text-[var(--text-muted)]">
+                  <div className="shrink-0 font-mono text-xs font-medium text-[var(--text-secondary)]">
                     {selectedMessage.fullDate}
                   </div>
                 </div>
@@ -746,8 +741,8 @@ export function WebmailWorkspace({
               onSubmit={handleQuickReplySend}
               className="shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] px-8 py-3.5"
             >
-              <div className="mx-auto max-w-3xl rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] focus-within:border-[var(--accent)]">
-                <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-3.5 py-1.5 text-[11px] text-[var(--text-muted)]">
+              <div className="mx-auto max-w-3xl rounded-xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] focus-within:border-[var(--accent)]">
+                <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-secondary)]">
                   <span>
                     {replyMode === "reply"
                       ? `Reply to ${selectedMessage.from}`
@@ -764,17 +759,14 @@ export function WebmailWorkspace({
                   placeholder="Write a quick reply..."
                   className="w-full resize-none bg-transparent px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
                 />
-                <div className="flex items-center justify-between px-3 py-2">
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    Signed with RSA-2048 + Ed25519 DKIM
-                  </span>
+                <div className="flex items-center justify-end px-3 py-2">
                   <button
                     type="submit"
                     disabled={!quickReply.trim()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-[var(--accent-hover)] disabled:opacity-40"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[var(--accent-hover)] disabled:opacity-55"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    Send Reply
+                    Send
                   </button>
                 </div>
               </div>

@@ -103,10 +103,10 @@ export function QueueView({ store }: { store: MailoxStore }) {
                       <span
                         className={`rounded-full px-2 py-0.5 text-[11px] font-medium capitalize ${
                           st === "active"
-                            ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                            ? "bg-emerald-100 text-emerald-800 dark:text-emerald-300"
                             : st === "hold"
-                            ? "bg-rose-500/12 text-rose-700 dark:text-rose-300"
-                            : "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                            ? "bg-rose-100 text-rose-800 dark:text-rose-300"
+                            : "bg-amber-100 text-amber-800 dark:text-amber-300"
                         }`}
                       >
                         {st}
