@@ -7,3 +7,4 @@ certs/
 *.pem
 *.key
 .DS_Store
+reference/
