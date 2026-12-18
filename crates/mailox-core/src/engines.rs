@@ -4,15 +4,21 @@
 //! - `SpamEngine` (`mxshield`)
 //! - `DavEngine` (`davbay`)
 
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::{
+    clients::{
+        davbay::DavBayClient, dovecrate::DovecrateClient, mxshield::MxShieldClient,
+        mxwire::MxWireClient,
+    },
+    config::EnginesConfig,
     error::Result,
-    models::{HealthStatus, ServiceHealth},
+    models::{HealthStatus, QueuedMessage, ServiceHealth},
 };
 
 /// Outbound or inbound message envelope passed between engines.
@@ -41,17 +47,20 @@ pub enum SpamAction {
     Reject,
 }
 
-/// Standalone SMTP / MTA engine trait (implemented by `mxwire`).
+/// Standalone SMTP / MTA engine trait (wired to `mxwire`).
 #[async_trait]
 pub trait SmtpEngine: Send + Sync {
     fn name(&self) -> &'static str;
     async fn health(&self) -> ServiceHealth;
     async fn enqueue_message(&self, envelope: MailEnvelope) -> Result<String>;
     async fn queue_depth(&self) -> Result<u64>;
+    async fn list_queue(&self) -> Result<Vec<QueuedMessage>>;
+    async fn flush_queue(&self) -> Result<u64>;
+    async fn delete_queue_item(&self, id: &str) -> Result<bool>;
     async fn reload_domains(&self, domains: &[String]) -> Result<()>;
 }
 
-/// Standalone IMAP/LMTP/POP3/JMAP/Sieve mail store engine trait (implemented by `dovecrate`).
+/// Standalone IMAP/LMTP/POP3/JMAP/Sieve mail store engine trait (wired to `dovecrate`).
 #[async_trait]
 pub trait MailStoreEngine: Send + Sync {
     fn name(&self) -> &'static str;
@@ -62,7 +71,7 @@ pub trait MailStoreEngine: Send + Sync {
     async fn deliver_lmtp(&self, recipient: &str, raw_message: &[u8]) -> Result<()>;
 }
 
-/// Standalone anti-spam & security engine trait (implemented by `mxshield`).
+/// Standalone anti-spam & security engine trait (wired to `mxshield`).
 #[async_trait]
 pub trait SpamEngine: Send + Sync {
     fn name(&self) -> &'static str;
@@ -72,7 +81,7 @@ pub trait SpamEngine: Send + Sync {
     async fn learn_ham(&self, raw_message: &[u8]) -> Result<()>;
 }
 
-/// Standalone CalDAV / CardDAV engine trait (implemented by `davbay`).
+/// Standalone CalDAV / CardDAV engine trait (wired to `davbay`).
 #[async_trait]
 pub trait DavEngine: Send + Sync {
     fn name(&self) -> &'static str;
@@ -91,42 +100,104 @@ pub struct EngineRegistry {
 }
 
 impl EngineRegistry {
-    /// Construct a registry backed by in-process stub adapters for standalone
-    /// development, testing, and bootstrapping before external engines are attached.
+    /// Construct a registry backed by in-memory local adapters for standalone
+    /// development, testing, and single-binary operation.
     pub fn noop() -> Self {
         Self {
-            smtp: Arc::new(StubSmtpEngine),
-            store: Arc::new(StubMailStoreEngine),
-            spam: Arc::new(StubSpamEngine),
-            dav: Arc::new(StubDavEngine),
+            smtp: Arc::new(LocalSmtpEngine::default()),
+            store: Arc::new(LocalMailStoreEngine::default()),
+            spam: Arc::new(LocalSpamEngine),
+            dav: Arc::new(LocalDavEngine),
+        }
+    }
+
+    /// Construct a live network-backed registry wired to the 4 standalone Rust engines
+    /// (`mxwire`, `dovecrate`, `mxshield`, `davbay`) using `EnginesConfig`.
+    pub fn live(cfg: &EnginesConfig) -> Self {
+        Self {
+            smtp: Arc::new(MxWireClient::from_config(cfg)),
+            store: Arc::new(DovecrateClient::from_config(cfg)),
+            spam: Arc::new(MxShieldClient::from_config(cfg)),
+            dav: Arc::new(DavBayClient::from_config(cfg)),
+        }
+    }
+
+    /// Construct either live network clients (when `cfg.live_mode == true`) or local adapters.
+    pub fn from_config(cfg: &EnginesConfig) -> Self {
+        if cfg.live_mode {
+            Self::live(cfg)
+        } else {
+            Self::noop()
         }
     }
 }
 
-/// Stub adapter for `mxwire` used in standalone/test mode.
-pub struct StubSmtpEngine;
+/// In-memory SMTP queue adapter used in standalone/test mode.
+#[derive(Default)]
+pub struct LocalSmtpEngine {
+    queue: RwLock<Vec<QueuedMessage>>,
+}
 
 #[async_trait]
-impl SmtpEngine for StubSmtpEngine {
+impl SmtpEngine for LocalSmtpEngine {
     fn name(&self) -> &'static str {
-        "mxwire (stub)"
+        "mxwire (local)"
     }
 
     async fn health(&self) -> ServiceHealth {
         ServiceHealth {
             name: self.name().to_string(),
             status: HealthStatus::Healthy,
-            detail: "standalone stub adapter active".to_string(),
+            detail: "local in-memory queue active".to_string(),
             checked_at: Utc::now(),
         }
     }
 
-    async fn enqueue_message(&self, _envelope: MailEnvelope) -> Result<String> {
-        Ok(format!("Q{}", uuid::Uuid::new_v4().simple()))
+    async fn enqueue_message(&self, envelope: MailEnvelope) -> Result<String> {
+        let id = format!("local-{}", Uuid::new_v4().simple());
+        let item = QueuedMessage {
+            id: id.clone(),
+            sender: envelope.sender,
+            recipients: envelope.recipients,
+            size_bytes: envelope.raw_rfc5322.len() as u64,
+            attempts: 0,
+            last_error: None,
+            next_attempt_at: Some(Utc::now()),
+            created_at: Utc::now(),
+        };
+        if let Ok(mut q) = self.queue.write() {
+            q.push(item);
+        }
+        Ok(id)
     }
 
     async fn queue_depth(&self) -> Result<u64> {
+        Ok(self.queue.read().map_or(0, |q| q.len() as u64))
+    }
+
+    async fn list_queue(&self) -> Result<Vec<QueuedMessage>> {
+        Ok(self.queue.read().map(|q| q.clone()).unwrap_or_default())
+    }
+
+    async fn flush_queue(&self) -> Result<u64> {
+        if let Ok(mut q) = self.queue.write() {
+            let count = q.len() as u64;
+            let now = Utc::now();
+            for item in q.iter_mut() {
+                item.next_attempt_at = Some(now);
+            }
+            return Ok(count);
+        }
         Ok(0)
+    }
+
+    async fn delete_queue_item(&self, id: &str) -> Result<bool> {
+        if let Ok(mut q) = self.queue.write() {
+            let before = q.len();
+            q.retain(|item| item.id != id);
+            return Ok(q.len() < before);
+        }
+        Ok(false)
     }
 
     async fn reload_domains(&self, _domains: &[String]) -> Result<()> {
@@ -134,20 +205,29 @@ impl SmtpEngine for StubSmtpEngine {
     }
 }
 
-/// Stub adapter for `dovecrate` used in standalone/test mode.
-pub struct StubMailStoreEngine;
+/// In-memory mail store adapter used in standalone/test mode.
+#[derive(Default)]
+pub struct LocalMailStoreEngine {
+    delivered: RwLock<Vec<(String, Vec<u8>)>>,
+}
+
+impl LocalMailStoreEngine {
+    pub fn delivered_count(&self) -> usize {
+        self.delivered.read().map_or(0, |d| d.len())
+    }
+}
 
 #[async_trait]
-impl MailStoreEngine for StubMailStoreEngine {
+impl MailStoreEngine for LocalMailStoreEngine {
     fn name(&self) -> &'static str {
-        "dovecrate (stub)"
+        "dovecrate (local)"
     }
 
     async fn health(&self) -> ServiceHealth {
         ServiceHealth {
             name: self.name().to_string(),
             status: HealthStatus::Healthy,
-            detail: "standalone stub adapter active".to_string(),
+            detail: "local mail store adapter active".to_string(),
             checked_at: Utc::now(),
         }
     }
@@ -164,25 +244,28 @@ impl MailStoreEngine for StubMailStoreEngine {
         Ok(0)
     }
 
-    async fn deliver_lmtp(&self, _recipient: &str, _raw_message: &[u8]) -> Result<()> {
+    async fn deliver_lmtp(&self, recipient: &str, raw_message: &[u8]) -> Result<()> {
+        if let Ok(mut d) = self.delivered.write() {
+            d.push((recipient.to_string(), raw_message.to_vec()));
+        }
         Ok(())
     }
 }
 
-/// Stub adapter for `mxshield` used in standalone/test mode.
-pub struct StubSpamEngine;
+/// Local anti-spam adapter used in standalone/test mode.
+pub struct LocalSpamEngine;
 
 #[async_trait]
-impl SpamEngine for StubSpamEngine {
+impl SpamEngine for LocalSpamEngine {
     fn name(&self) -> &'static str {
-        "mxshield (stub)"
+        "mxshield (local)"
     }
 
     async fn health(&self) -> ServiceHealth {
         ServiceHealth {
             name: self.name().to_string(),
             status: HealthStatus::Healthy,
-            detail: "standalone stub adapter active".to_string(),
+            detail: "local anti-spam adapter active".to_string(),
             checked_at: Utc::now(),
         }
     }
@@ -191,7 +274,7 @@ impl SpamEngine for StubSpamEngine {
         Ok(SpamScanResult {
             score: 0.0,
             action: SpamAction::Accept,
-            symbols: vec!["STUB_CLEAN".to_string()],
+            symbols: Vec::new(),
         })
     }
 
@@ -204,20 +287,20 @@ impl SpamEngine for StubSpamEngine {
     }
 }
 
-/// Stub adapter for `davbay` used in standalone/test mode.
-pub struct StubDavEngine;
+/// Local CalDAV/CardDAV adapter used in standalone/test mode.
+pub struct LocalDavEngine;
 
 #[async_trait]
-impl DavEngine for StubDavEngine {
+impl DavEngine for LocalDavEngine {
     fn name(&self) -> &'static str {
-        "davbay (stub)"
+        "davbay (local)"
     }
 
     async fn health(&self) -> ServiceHealth {
         ServiceHealth {
             name: self.name().to_string(),
             status: HealthStatus::Healthy,
-            detail: "standalone stub adapter active".to_string(),
+            detail: "local DAV adapter active".to_string(),
             checked_at: Utc::now(),
         }
     }

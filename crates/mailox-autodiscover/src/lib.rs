@@ -216,6 +216,40 @@ pub fn apple_mobileconfig(email: &str, display_name: &str, cfg: &AutodiscoverCon
     )
 }
 
+/// Extract the target mail domain from an `mta-sts.<domain>` HTTP `Host` header (RFC 8461).
+pub fn extract_mta_sts_domain(host_header: &str) -> Option<String> {
+    let host_no_port = host_header
+        .trim()
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let domain = host_no_port.strip_prefix("mta-sts.")?;
+    if domain.is_empty() || !domain.contains('.') {
+        return None;
+    }
+    Some(domain.to_string())
+}
+
+/// Render an RFC 8461 `/.well-known/mta-sts.txt` policy body.
+pub fn mta_sts_policy_txt(mode: &str, mx_hosts: &[String], max_age: u64) -> String {
+    use std::fmt::Write as _;
+    let clean_mode = match mode.trim().to_ascii_lowercase().as_str() {
+        "enforce" => "enforce",
+        "none" => "none",
+        _ => "testing",
+    };
+    let mut out = format!("version: STSv1\r\nmode: {clean_mode}\r\n");
+    for mx in mx_hosts {
+        let trimmed = mx.trim();
+        if !trimmed.is_empty() {
+            let _ = write!(out, "mx: {trimmed}\r\n");
+        }
+    }
+    let _ = write!(out, "max_age: {max_age}\r\n");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,5 +282,24 @@ mod tests {
         );
         assert!(plist.contains("Alice &amp; &lt;Bob&gt;"));
         assert!(plist.contains("com.apple.mail.managed"));
+    }
+
+    #[test]
+    fn mta_sts_policy_renders_rfc8461_format() {
+        assert_eq!(
+            extract_mta_sts_domain("mta-sts.Example.COM:443").as_deref(),
+            Some("example.com")
+        );
+        assert!(extract_mta_sts_domain("mail.example.com").is_none());
+
+        let policy = mta_sts_policy_txt(
+            "enforce",
+            &["mail.example.com".into(), "*.mx.example.com".into()],
+            604_800,
+        );
+        assert!(policy.starts_with("version: STSv1\r\nmode: enforce\r\n"));
+        assert!(policy.contains("mx: mail.example.com\r\n"));
+        assert!(policy.contains("mx: *.mx.example.com\r\n"));
+        assert!(policy.contains("max_age: 604800\r\n"));
     }
 }

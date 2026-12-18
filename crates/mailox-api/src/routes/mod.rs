@@ -1,9 +1,15 @@
 pub mod aliases;
+pub mod app_passwords;
 pub mod autodiscover;
 pub mod bans;
 pub mod dkim;
 pub mod domains;
 pub mod health;
 pub mod mailboxes;
+pub mod mailq;
+pub mod oauth2;
 pub mod quarantine;
+pub mod rbac;
+pub mod routing;
+pub mod two_factor;
 pub mod ui;

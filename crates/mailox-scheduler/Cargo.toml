@@ -1,6 +1,6 @@
 [package]
 name = "mailox-scheduler"
-description = "Tokio-native background job scheduler, health watchdog, and Prometheus metrics for Mailox"
+description = "Tokio-native background job scheduler, health watchdog, alert notifications, and Prometheus metrics for Mailox"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,9 +16,13 @@ chrono = { workspace = true }
 mailox-core = { workspace = true }
 mailox-db = { workspace = true }
 mailox-guard = { workspace = true }
+reqwest = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+axum = { workspace = true }
+tempfile = { workspace = true }
 uuid = { workspace = true }

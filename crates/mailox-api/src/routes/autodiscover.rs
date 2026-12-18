@@ -1,6 +1,9 @@
+//! Outlook Autodiscover, Thunderbird Autoconfig, Apple mobileconfig,
+//! ACME HTTP-01 challenge, and RFC 8461 MTA-STS well-known policy endpoints.
+
 use axum::{
     extract::{Path, Query, State},
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
 };
 use serde::Deserialize;
@@ -99,4 +102,58 @@ pub async fn acme_http01_challenge(
     } else {
         (StatusCode::NOT_FOUND, "challenge token not found").into_response()
     }
+}
+
+/// Serve RFC 8461 `GET /.well-known/mta-sts.txt` based on `Host: mta-sts.<domain>`
+/// or `?domain=<domain>`.
+pub async fn mta_sts_policy(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<AutoconfigQuery>,
+) -> impl IntoResponse {
+    let host_domain = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .and_then(mailox_autodiscover::extract_mta_sts_domain);
+
+    let Some(domain) = host_domain.or_else(|| q.domain.map(|d| d.trim().to_ascii_lowercase()))
+    else {
+        return (
+            StatusCode::NOT_FOUND,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            "MTA-STS domain not specified".to_string(),
+        );
+    };
+
+    if let Ok(Some(policy)) = state.repo.get_mta_sts_policy(&domain).await {
+        let body = mailox_autodiscover::mta_sts_policy_txt(
+            policy.mode.as_str(),
+            &policy.mx_hosts,
+            policy.max_age,
+        );
+        return (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            body,
+        );
+    }
+
+    if let Ok(Some(_)) = state.repo.get_domain(&domain).await {
+        let body = mailox_autodiscover::mta_sts_policy_txt(
+            &state.config.mta_sts.default_mode,
+            std::slice::from_ref(&state.config.server.hostname),
+            state.config.mta_sts.default_max_age,
+        );
+        return (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            body,
+        );
+    }
+
+    (
+        StatusCode::NOT_FOUND,
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        format!("no MTA-STS policy found for '{domain}'"),
+    )
 }

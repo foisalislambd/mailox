@@ -74,7 +74,7 @@ pub struct Mailbox {
     pub local_part: String,
     pub domain: String,
     pub display_name: String,
-    #[serde(skip_serializing)]
+    #[serde(default, skip_serializing)]
     pub password_hash: String,
     pub quota_bytes: i64,
     pub used_bytes: i64,
@@ -124,7 +124,7 @@ pub struct CreateAlias {
     pub active: bool,
 }
 
-/// App-specific password for legacy IMAP/SMTP/DAV clients.
+/// App-specific password for per-protocol access (IMAP/SMTP/DAV/EAS/JMAP/Sieve).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppPassword {
     pub id: Uuid,
@@ -142,6 +142,7 @@ pub struct AppPassword {
 pub enum DkimAlgorithm {
     Ed25519,
     Rsa2048,
+    Rsa4096,
 }
 
 /// Domain DKIM signing key.
@@ -151,7 +152,7 @@ pub struct DkimKey {
     pub domain: String,
     pub selector: String,
     pub algorithm: DkimAlgorithm,
-    #[serde(skip_serializing)]
+    #[serde(default, skip_serializing)]
     pub private_key_pem: String,
     pub public_key_b64: String,
     pub dns_txt_record: String,
@@ -159,12 +160,41 @@ pub struct DkimKey {
     pub created_at: DateTime<Utc>,
 }
 
+/// Sender-dependent outbound relayhost configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RelayHost {
     pub id: Uuid,
     pub hostname: String,
     pub port: u16,
     pub username: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub sender_domain: Option<String>,
+    pub active: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Postfix/mxwire-style transport map routing a destination domain or address to a nexthop.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransportMap {
+    pub id: Uuid,
+    pub destination: String,
+    pub nexthop: String,
+    pub username: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub password: Option<String>,
+    pub active: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Trusted inbound forwarding host (IP or CIDR) with optional spam-filter bypass.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForwardingHost {
+    pub id: Uuid,
+    pub host: String,
+    pub keep_spam_filter: bool,
+    pub description: String,
     pub active: bool,
     pub created_at: DateTime<Utc>,
 }
@@ -172,10 +202,12 @@ pub struct RelayHost {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TlsPolicyMode {
+    None,
     Opportunistic,
     Encrypt,
     Dane,
     DaneOnly,
+    Fingerprint,
     Verify,
     Secure,
 }
@@ -185,8 +217,85 @@ pub struct TlsPolicy {
     pub id: Uuid,
     pub destination: String,
     pub policy: TlsPolicyMode,
+    #[serde(default)]
+    pub params: String,
     pub active: bool,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BccType {
+    Sender,
+    Recipient,
+}
+
+/// Sender or recipient BCC map rule.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BccMap {
+    pub id: Uuid,
+    pub local_dest: String,
+    pub bcc_dest: String,
+    pub domain: String,
+    pub bcc_type: BccType,
+    pub active: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Recipient or sender canonical address rewrite mapping.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecipientMap {
+    pub id: Uuid,
+    pub source_pattern: String,
+    pub target_address: String,
+    pub active: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpamPolicyKind {
+    Whitelist,
+    Blacklist,
+}
+
+/// Per-domain or per-mailbox allowlist / blocklist entry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpamPolicy {
+    pub id: Uuid,
+    pub scope: String,
+    pub kind: SpamPolicyKind,
+    pub value: String,
+    pub active: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MtaStsMode {
+    Enforce,
+    Testing,
+    None,
+}
+
+impl MtaStsMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Enforce => "enforce",
+            Self::Testing => "testing",
+            Self::None => "none",
+        }
+    }
+}
+
+/// Per-domain RFC 8461 MTA-STS policy configuration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MtaStsPolicy {
+    pub domain: String,
+    pub mode: MtaStsMode,
+    pub mx_hosts: Vec<String>,
+    pub max_age: u64,
+    pub updated_at: DateTime<Utc>,
 }
 
 /// Quarantined message held by `mxshield` for admin/user review.
@@ -202,6 +311,21 @@ pub struct QuarantineItem {
     pub action: String,
     pub raw_size_bytes: i64,
     pub released: bool,
+    #[serde(default)]
+    pub raw_message: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Outbound queued message entry reported by `mxwire`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueuedMessage {
+    pub id: String,
+    pub sender: String,
+    pub recipients: Vec<String>,
+    pub size_bytes: u64,
+    pub attempts: u32,
+    pub last_error: Option<String>,
+    pub next_attempt_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -237,7 +361,76 @@ pub struct AdminUser {
     #[serde(skip_serializing)]
     pub password_hash: String,
     pub role: AdminRole,
+    #[serde(default)]
+    pub allowed_domains: Vec<String>,
+    #[serde(default)]
+    pub acl_permissions: Vec<String>,
     pub active: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+/// TOTP (RFC 6238) 2FA enrollment record for an admin or mailbox user.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TotpEnrollment {
+    pub username: String,
+    #[serde(skip_serializing)]
+    pub secret_base32: String,
+    pub verified: bool,
+    #[serde(skip_serializing)]
+    pub recovery_code_hashes: Vec<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Stored WebAuthn / FIDO2 credential for passwordless or 2FA login.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebAuthnCredential {
+    pub id: Uuid,
+    pub username: String,
+    pub credential_id: String,
+    pub public_key_b64: String,
+    pub label: String,
+    pub sign_count: u32,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Registered OAuth2 / OIDC client application.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OAuth2Client {
+    pub client_id: String,
+    #[serde(skip_serializing)]
+    pub client_secret_hash: String,
+    pub name: String,
+    pub redirect_uris: Vec<String>,
+    pub allowed_scopes: Vec<String>,
+    pub active: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Issued OAuth2 authorization code (short-lived, single-use).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OAuth2AuthCode {
+    pub code_hash: String,
+    pub client_id: String,
+    pub username: String,
+    pub redirect_uri: String,
+    pub scope: String,
+    pub code_challenge: Option<String>,
+    pub code_challenge_method: Option<String>,
+    pub nonce: Option<String>,
+    pub expires_at: DateTime<Utc>,
+}
+
+/// Issued OAuth2 access & refresh token pair.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OAuth2Token {
+    pub id: Uuid,
+    pub access_token_hash: String,
+    pub refresh_token_hash: Option<String>,
+    pub client_id: String,
+    pub username: String,
+    pub scope: String,
+    pub expires_at: DateTime<Utc>,
+    pub revoked: bool,
     pub created_at: DateTime<Utc>,
 }
 

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +15,9 @@ pub struct MailoxConfig {
     pub guard: GuardConfig,
     pub engines: EnginesConfig,
     pub scheduler: SchedulerConfig,
+    pub alerts: AlertsConfig,
+    pub maintenance: MaintenanceConfig,
+    pub mta_sts: MtaStsConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -127,13 +130,44 @@ impl Default for GuardConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EnginesConfig {
     pub smtp: SmtpEngineConfig,
     pub store: MailStoreEngineConfig,
     pub spam: SpamEngineConfig,
     pub dav: DavEngineConfig,
+    pub live_mode: bool,
+    pub mxwire_smtp_addr: String,
+    pub mxwire_queue_dir: PathBuf,
+    pub mxwire_config_dir: PathBuf,
+    pub dovecrate_lmtp_addr: String,
+    pub dovecrate_imap_addr: String,
+    pub dovecrate_jmap_url: String,
+    pub mxshield_http_url: String,
+    pub davbay_http_url: String,
+    pub request_timeout_secs: u64,
+}
+
+impl Default for EnginesConfig {
+    fn default() -> Self {
+        Self {
+            smtp: SmtpEngineConfig::default(),
+            store: MailStoreEngineConfig::default(),
+            spam: SpamEngineConfig::default(),
+            dav: DavEngineConfig::default(),
+            live_mode: false,
+            mxwire_smtp_addr: "127.0.0.1:2525".into(),
+            mxwire_queue_dir: PathBuf::from("./data/mxwire/queue"),
+            mxwire_config_dir: PathBuf::from("./data/mxwire/config"),
+            dovecrate_lmtp_addr: "127.0.0.1:2424".into(),
+            dovecrate_imap_addr: "127.0.0.1:1143".into(),
+            dovecrate_jmap_url: "http://127.0.0.1:8081".into(),
+            mxshield_http_url: "http://127.0.0.1:11333".into(),
+            davbay_http_url: "http://127.0.0.1:8082".into(),
+            request_timeout_secs: 10,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -244,6 +278,73 @@ impl Default for SchedulerConfig {
     }
 }
 
+/// Watchdog alert notification targets (Webhook, Pushover, and Email).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlertsConfig {
+    pub webhook_url: Option<String>,
+    pub pushover_api_url: String,
+    pub pushover_token: Option<String>,
+    pub pushover_user: Option<String>,
+    pub alert_email_to: Option<String>,
+    pub alert_email_from: String,
+    pub cooldown_secs: u64,
+}
+
+impl Default for AlertsConfig {
+    fn default() -> Self {
+        Self {
+            webhook_url: None,
+            pushover_api_url: "https://api.pushover.net/1/messages.json".into(),
+            pushover_token: None,
+            pushover_user: None,
+            alert_email_to: None,
+            alert_email_from: "watchdog@mail.example.com".into(),
+            cooldown_secs: 300,
+        }
+    }
+}
+
+/// Background maintenance thresholds and retention settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MaintenanceConfig {
+    pub quota_warn_percent: u8,
+    pub quarantine_retention_days: u32,
+    pub quarantine_digest_enabled: bool,
+    pub backup_dir: PathBuf,
+    pub backup_enabled: bool,
+}
+
+impl Default for MaintenanceConfig {
+    fn default() -> Self {
+        Self {
+            quota_warn_percent: 80,
+            quarantine_retention_days: 14,
+            quarantine_digest_enabled: true,
+            backup_dir: PathBuf::from("./data/backups"),
+            backup_enabled: false,
+        }
+    }
+}
+
+/// Default RFC 8461 MTA-STS policy parameters served at /.well-known/mta-sts.txt.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MtaStsConfig {
+    pub default_mode: String,
+    pub default_max_age: u64,
+}
+
+impl Default for MtaStsConfig {
+    fn default() -> Self {
+        Self {
+            default_mode: "testing".into(),
+            default_max_age: 86_400,
+        }
+    }
+}
+
 impl MailoxConfig {
     /// Load configuration from a TOML file and apply `MAILOX_*` environment variable overrides.
     pub fn load_from_path(path: impl AsRef<Path>) -> Result<Self> {
@@ -295,6 +396,34 @@ impl MailoxConfig {
                 self.server.bootstrap_api_key = Some(v);
             }
         }
+        if let Ok(v) = std::env::var("MAILOX_MXWIRE_SMTP_ADDR") {
+            if !v.is_empty() {
+                self.engines.mxwire_smtp_addr = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_DOVECRATE_LMTP_ADDR") {
+            if !v.is_empty() {
+                self.engines.dovecrate_lmtp_addr = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_DOVECRATE_JMAP_URL") {
+            if !v.is_empty() {
+                self.engines.dovecrate_jmap_url = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_MXSHIELD_HTTP_URL") {
+            if !v.is_empty() {
+                self.engines.mxshield_http_url = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_DAVBAY_HTTP_URL") {
+            if !v.is_empty() {
+                self.engines.davbay_http_url = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_LIVE_ENGINES") {
+            self.engines.live_mode = matches!(v.as_str(), "1" | "true" | "TRUE" | "yes");
+        }
     }
 
     /// Validate critical configuration invariants.
@@ -317,6 +446,11 @@ impl MailoxConfig {
         if self.engines.spam.add_header_threshold >= self.engines.spam.reject_threshold {
             return Err(MailoxError::Config(
                 "engines.spam.add_header_threshold must be less than reject_threshold".into(),
+            ));
+        }
+        if self.maintenance.quota_warn_percent == 0 || self.maintenance.quota_warn_percent > 100 {
+            return Err(MailoxError::Config(
+                "maintenance.quota_warn_percent must be between 1 and 100".into(),
             ));
         }
         Ok(())

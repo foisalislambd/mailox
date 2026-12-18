@@ -1,6 +1,6 @@
-//! Axum HTTP router for Mailox: Admin REST API (`/api/v1/...`), Prometheus
-//! `/metrics`, ACME HTTP-01 challenge endpoint, Outlook/Thunderbird/Apple
-//! autodiscovery, and embedded Admin Dashboard & Webmail starter UI.
+//! Axum HTTP router for Mailox: Admin REST API (`/api/v1/...`), OAuth2/OIDC SSO,
+//! Prometheus `/metrics`, ACME HTTP-01 challenge endpoint, RFC 8461 MTA-STS policy,
+//! Outlook/Thunderbird/Apple autodiscovery, Interactive Admin Console, and JMAP/DAV Webmail UI.
 
 pub mod auth;
 pub mod error;
@@ -45,7 +45,12 @@ pub fn build_router(state: AppState) -> Router {
             "/dkim/{domain}/generate",
             post(routes::dkim::generate_dkim_key),
         )
+        .route("/dkim/{domain}/rotate", post(routes::dkim::rotate_dkim_key))
         .route("/quarantine", get(routes::quarantine::list_quarantine))
+        .route(
+            "/quarantine/digest",
+            post(routes::quarantine::send_quarantine_digest),
+        )
         .route(
             "/quarantine/{id}/release",
             post(routes::quarantine::release_quarantine),
@@ -58,7 +63,135 @@ pub fn build_router(state: AppState) -> Router {
             "/bans",
             get(routes::bans::list_bans).post(routes::bans::create_ban),
         )
-        .route("/bans/{ip}", delete(routes::bans::delete_ban));
+        .route("/bans/{ip}", delete(routes::bans::delete_ban))
+        .route(
+            "/domain-admins",
+            get(routes::rbac::list_domain_admins).post(routes::rbac::upsert_domain_admin),
+        )
+        .route(
+            "/domain-admins/{username}",
+            delete(routes::rbac::delete_domain_admin),
+        )
+        .route("/api-keys", post(routes::rbac::create_api_key))
+        .route("/audit-logs", get(routes::rbac::list_audit_logs))
+        .route(
+            "/app-passwords",
+            get(routes::app_passwords::list_app_passwords)
+                .post(routes::app_passwords::create_app_password),
+        )
+        .route(
+            "/app-passwords/verify",
+            post(routes::app_passwords::verify_app_password),
+        )
+        .route(
+            "/app-passwords/{id}",
+            delete(routes::app_passwords::delete_app_password),
+        )
+        .route(
+            "/auth/2fa/totp/enroll",
+            post(routes::two_factor::totp_enroll),
+        )
+        .route(
+            "/auth/2fa/totp/verify",
+            post(routes::two_factor::totp_verify),
+        )
+        .route("/auth/2fa/totp", delete(routes::two_factor::totp_delete))
+        .route(
+            "/auth/2fa/webauthn/register/start",
+            post(routes::two_factor::webauthn_register_start),
+        )
+        .route(
+            "/auth/2fa/webauthn/register/finish",
+            post(routes::two_factor::webauthn_register_finish),
+        )
+        .route(
+            "/auth/2fa/webauthn/auth/start",
+            post(routes::two_factor::webauthn_auth_start),
+        )
+        .route(
+            "/auth/2fa/webauthn/auth/finish",
+            post(routes::two_factor::webauthn_auth_finish),
+        )
+        .route(
+            "/oauth2/clients",
+            get(routes::oauth2::list_clients).post(routes::oauth2::create_client),
+        )
+        .route(
+            "/oauth2/clients/{client_id}",
+            delete(routes::oauth2::delete_client),
+        )
+        .route(
+            "/transports",
+            get(routes::routing::list_transports).post(routes::routing::create_transport),
+        )
+        .route(
+            "/transports/{id}",
+            delete(routes::routing::delete_transport),
+        )
+        .route(
+            "/relayhosts",
+            get(routes::routing::list_relayhosts).post(routes::routing::create_relayhost),
+        )
+        .route(
+            "/relayhosts/{id}",
+            delete(routes::routing::delete_relayhost),
+        )
+        .route(
+            "/fwdhosts",
+            get(routes::routing::list_fwdhosts).post(routes::routing::create_fwdhost),
+        )
+        .route("/fwdhosts/{id}", delete(routes::routing::delete_fwdhost))
+        .route(
+            "/tls-policies",
+            get(routes::routing::list_tls_policies).post(routes::routing::create_tls_policy),
+        )
+        .route(
+            "/tls-policies/{id}",
+            delete(routes::routing::delete_tls_policy),
+        )
+        .route(
+            "/bcc-maps",
+            get(routes::routing::list_bcc_maps).post(routes::routing::create_bcc_map),
+        )
+        .route("/bcc-maps/{id}", delete(routes::routing::delete_bcc_map))
+        .route(
+            "/recipient-maps",
+            get(routes::routing::list_recipient_maps).post(routes::routing::create_recipient_map),
+        )
+        .route(
+            "/recipient-maps/{id}",
+            delete(routes::routing::delete_recipient_map),
+        )
+        .route(
+            "/rewriting/evaluate",
+            post(routes::routing::evaluate_rewriting),
+        )
+        .route(
+            "/policies",
+            get(routes::routing::list_spam_policies).post(routes::routing::create_spam_policy),
+        )
+        .route(
+            "/policies/{id}",
+            delete(routes::routing::delete_spam_policy),
+        )
+        .route(
+            "/ratelimits",
+            get(routes::routing::list_ratelimits).post(routes::routing::upsert_ratelimit),
+        )
+        .route(
+            "/ratelimits/{object}",
+            delete(routes::routing::delete_ratelimit),
+        )
+        .route(
+            "/mta-sts",
+            get(routes::routing::list_mta_sts).post(routes::routing::upsert_mta_sts),
+        )
+        .route("/mailq", get(routes::mailq::list_queue))
+        .route("/mailq/flush", post(routes::mailq::flush_queue))
+        .route("/mailq/{id}", delete(routes::mailq::delete_queue_item))
+        .route("/tls/reload", post(routes::mailq::reload_tls_certs))
+        .route("/webmail/jmap", post(routes::ui::webmail_jmap_proxy))
+        .route("/webmail/dav/summary", get(routes::ui::webmail_dav_summary));
 
     Router::new()
         .route("/", get(routes::ui::landing))
@@ -66,6 +199,19 @@ pub fn build_router(state: AppState) -> Router {
         .route("/webmail", get(routes::ui::webmail_ui))
         .route("/healthz", get(routes::health::healthz))
         .route("/metrics", get(routes::health::metrics))
+        .route(
+            "/.well-known/openid-configuration",
+            get(routes::oauth2::openid_configuration),
+        )
+        .route("/.well-known/jwks.json", get(routes::oauth2::jwks))
+        .route("/oauth2/authorize", post(routes::oauth2::authorize))
+        .route("/oauth2/token", post(routes::oauth2::token))
+        .route("/oauth2/userinfo", get(routes::oauth2::userinfo))
+        .route("/oauth2/revoke", post(routes::oauth2::revoke))
+        .route(
+            "/.well-known/mta-sts.txt",
+            get(routes::autodiscover::mta_sts_policy),
+        )
         .route(
             "/autodiscover/autodiscover.xml",
             post(routes::autodiscover::outlook_autodiscover)

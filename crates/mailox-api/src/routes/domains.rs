@@ -5,7 +5,7 @@ use axum::{
 };
 use chrono::Utc;
 use mailox_core::{
-    models::{AuditLogEntry, CreateDomain, Domain},
+    models::{AdminRole, AuditLogEntry, CreateDomain, Domain},
     MailoxError,
 };
 use uuid::Uuid;
@@ -13,18 +13,27 @@ use uuid::Uuid;
 use crate::{auth::AuthenticatedAdmin, error::ApiResult, state::AppState};
 
 pub async fn list_domains(
-    _admin: AuthenticatedAdmin,
+    admin: AuthenticatedAdmin,
     State(state): State<AppState>,
 ) -> ApiResult<Json<Vec<Domain>>> {
-    let domains = state.repo.list_domains().await?;
+    let mut domains = state.repo.list_domains().await?;
+    if admin.role == AdminRole::DomainAdmin {
+        domains.retain(|d| {
+            admin
+                .allowed_domains
+                .iter()
+                .any(|allowed| allowed.eq_ignore_ascii_case(&d.domain))
+        });
+    }
     Ok(Json(domains))
 }
 
 pub async fn get_domain(
-    _admin: AuthenticatedAdmin,
+    admin: AuthenticatedAdmin,
     State(state): State<AppState>,
     Path(domain): Path<String>,
 ) -> ApiResult<Json<Domain>> {
+    admin.require_domain_access(&domain)?;
     let item = state
         .repo
         .get_domain(&domain)
@@ -38,9 +47,7 @@ pub async fn create_domain(
     State(state): State<AppState>,
     Json(payload): Json<CreateDomain>,
 ) -> ApiResult<(StatusCode, Json<Domain>)> {
-    if admin.read_only {
-        return Err(MailoxError::Forbidden("read-only API key".into()).into());
-    }
+    admin.require_super_admin()?;
     let created = state.repo.create_domain(payload).await?;
     let all_domains: Vec<String> = state
         .repo
@@ -69,9 +76,8 @@ pub async fn delete_domain(
     State(state): State<AppState>,
     Path(domain): Path<String>,
 ) -> ApiResult<StatusCode> {
-    if admin.read_only {
-        return Err(MailoxError::Forbidden("read-only API key".into()).into());
-    }
+    admin.require_write()?;
+    admin.require_domain_access(&domain)?;
     let deleted = state.repo.delete_domain(&domain).await?;
     if !deleted {
         return Err(MailoxError::NotFound(format!("domain '{domain}' not found")).into());

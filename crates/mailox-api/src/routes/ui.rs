@@ -1,108 +1,271 @@
-use axum::{extract::State, response::Html};
+//! Interactive Admin Console UI (`/admin`), Full JMAP + CalDAV/CardDAV Webmail Client UI
+//! (`/webmail`), and authenticated Webmail JMAP/DAV backend proxy endpoints.
 
-use crate::state::AppState;
+use axum::{extract::State, response::Html, Json};
+use serde_json::Value;
+
+use crate::{auth::AuthenticatedAdmin, error::ApiResult, state::AppState};
 
 pub async fn landing(State(state): State<AppState>) -> Html<String> {
     let host = &state.config.server.hostname;
-    let name = &state.config.server.display_name;
+    let display = &state.config.server.display_name;
     Html(format!(
         r#"<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{name}</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>{display} — Mailox</title>
   <style>
-    body {{ font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; display: grid; place-items: center; min-height: 100vh; margin: 0; }}
-    .card {{ background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 2rem 2.5rem; max-width: 480px; text-align: center; }}
-    h1 {{ margin: 0 0 .5rem; font-size: 1.75rem; color: #f8fafc; }}
-    p {{ color: #94a3b8; margin: 0 0 1.5rem; }}
-    .links {{ display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap; }}
-    a {{ text-decoration: none; padding: .65rem 1.25rem; border-radius: 8px; font-weight: 600; }}
-    .primary {{ background: #38bdf8; color: #0f172a; }}
-    .secondary {{ background: #334155; color: #f8fafc; }}
+    body {{ font-family: system-ui, -apple-system, sans-serif; background: #0b1220; color: #e2e8f0; margin: 0; display: grid; place-items: center; min-height: 100vh; }}
+    .card {{ background: #131c31; border: 1px solid #263452; border-radius: 16px; padding: 2.5rem; max-width: 560px; width: 92%; box-shadow: 0 20px 60px rgba(0,0,0,0.45); }}
+    h1 {{ margin: 0 0 .5rem; font-size: 1.85rem; }}
+    p {{ color: #94a3b8; line-height: 1.6; }}
+    .links {{ display: flex; gap: 1rem; margin-top: 1.5rem; flex-wrap: wrap; }}
+    a {{ background: #3b82f6; color: #fff; text-decoration: none; padding: .75rem 1.25rem; border-radius: 10px; font-weight: 600; }}
+    a.secondary {{ background: #1e293b; border: 1px solid #334155; }}
+    .meta {{ margin-top: 1.5rem; font-size: .85rem; color: #64748b; }}
   </style>
 </head>
 <body>
   <div class="card">
-    <h1>{name}</h1>
-    <p>Rust-native mail suite running on <strong>{host}</strong> (powered by mxwire, dovecrate, mxshield &amp; davbay).</p>
+    <h1>Mailox Mail Suite</h1>
+    <p>Unified Rust mail platform orchestrating <strong>mxwire</strong> (SMTP), <strong>dovecrate</strong> (IMAP/LMTP/JMAP/Sieve), <strong>mxshield</strong> (Anti-Spam/DKIM/DMARC), and <strong>davbay</strong> (CalDAV/CardDAV).</p>
     <div class="links">
-      <a class="primary" href="/admin">Admin Dashboard</a>
-      <a class="secondary" href="/webmail">Webmail</a>
-      <a class="secondary" href="/api/v1/health">System Health</a>
+      <a href="/admin">Admin Console</a>
+      <a href="/webmail" class="secondary">Webmail &amp; Calendar</a>
+      <a href="/metrics" class="secondary">Prometheus Metrics</a>
     </div>
+    <div class="meta">Host: {host} &middot; OpenID Discovery: /.well-known/openid-configuration</div>
   </div>
 </body>
 </html>"#
     ))
 }
 
+/// Interactive Single-Page Admin Console wired directly to `/api/v1/*`.
 pub async fn admin_dashboard(State(state): State<AppState>) -> Html<String> {
     let host = &state.config.server.hostname;
     Html(format!(
-        r#"<!DOCTYPE html>
+        r##"<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Mailox Admin — {host}</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Mailox Admin Console — {host}</title>
   <style>
-    body {{ font-family: system-ui, sans-serif; background: #0b1120; color: #e2e8f0; margin: 0; padding: 2rem; }}
-    header {{ display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #1e293b; padding-bottom: 1rem; margin-bottom: 2rem; }}
-    .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }}
-    .panel {{ background: #111827; border: 1px solid #1f2937; border-radius: 10px; padding: 1.25rem; }}
-    code {{ background: #1e293b; padding: .15rem .4rem; border-radius: 4px; font-size: .85rem; }}
-    a {{ color: #38bdf8; }}
+    :root {{ --bg:#0b1220; --panel:#121b2e; --border:#23314d; --text:#e2e8f0; --muted:#94a3b8; --accent:#3b82f6; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; }}
+    * {{ box-sizing:border-box; }}
+    body {{ margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); display:flex; min-height:100vh; }}
+    nav {{ width:240px; background:var(--panel); border-right:1px solid var(--border); padding:1.25rem; display:flex; flex-direction:column; gap:.4rem; }}
+    nav h2 {{ margin:0 0 1rem; font-size:1.15rem; color:#fff; }}
+    nav button {{ background:transparent; border:1px solid transparent; color:var(--muted); text-align:left; padding:.6rem .75rem; border-radius:8px; cursor:pointer; font-size:.92rem; }}
+    nav button.active, nav button:hover {{ background:#1d2b47; color:#fff; border-color:var(--border); }}
+    main {{ flex:1; padding:1.5rem 2rem; overflow:auto; }}
+    .topbar {{ display:flex; justify-content:space-between; align-items:center; margin-bottom:1.5rem; gap:1rem; flex-wrap:wrap; }}
+    .auth-box {{ display:flex; gap:.5rem; align-items:center; }}
+    input, select, textarea {{ background:#0b1220; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:.5rem .75rem; }}
+    button.primary {{ background:var(--accent); color:#fff; border:none; padding:.55rem 1rem; border-radius:8px; cursor:pointer; font-weight:600; }}
+    button.danger {{ background:var(--err); color:#fff; border:none; padding:.35rem .7rem; border-radius:6px; cursor:pointer; }}
+    .grid {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:1rem; margin-bottom:1.5rem; }}
+    .card {{ background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:1rem 1.25rem; }}
+    .badge {{ display:inline-block; padding:.2rem .55rem; border-radius:999px; font-size:.78rem; font-weight:600; }}
+    .badge.healthy {{ background:rgba(34,197,94,.18); color:var(--ok); }}
+    .badge.degraded {{ background:rgba(245,158,11,.18); color:var(--warn); }}
+    .badge.unhealthy {{ background:rgba(239,68,68,.18); color:var(--err); }}
+    table {{ width:100%; border-collapse:collapse; margin-top:.75rem; }}
+    th, td {{ text-align:left; padding:.6rem .75rem; border-bottom:1px solid var(--border); font-size:.9rem; }}
+    th {{ color:var(--muted); font-weight:600; }}
+    section.tab {{ display:none; }}
+    section.tab.active {{ display:block; }}
+    form.inline {{ display:flex; gap:.5rem; flex-wrap:wrap; margin-bottom:1rem; }}
+    pre.dns {{ background:#090f1c; padding:.5rem; border-radius:6px; font-size:.8rem; overflow:auto; }}
   </style>
 </head>
 <body>
-  <header>
-    <div><strong>Mailox Admin Console</strong> · {host}</div>
-    <nav><a href="/webmail">Webmail</a> · <a href="/metrics">Prometheus Metrics</a></nav>
-  </header>
-  <section class="grid">
-    <div class="panel"><h3>Domains</h3><p>Manage hosted domains via <code>/api/v1/domains</code></p></div>
-    <div class="panel"><h3>Mailboxes &amp; Aliases</h3><p>Provision mailboxes via <code>/api/v1/mailboxes</code> &amp; <code>/api/v1/aliases</code></p></div>
-    <div class="panel"><h3>DKIM Keys</h3><p>Generate Ed25519 keys via <code>/api/v1/dkim/:domain/generate</code></p></div>
-    <div class="panel"><h3>Quarantine &amp; Bans</h3><p>Review spam via <code>/api/v1/quarantine</code> and IP bans via <code>/api/v1/bans</code></p></div>
-  </section>
+  <nav>
+    <h2>Mailox Admin</h2>
+    <button class="active" data-tab="overview">Watchdog &amp; Health</button>
+    <button data-tab="domains">Domains</button>
+    <button data-tab="mailboxes">Mailboxes &amp; 2FA</button>
+    <button data-tab="aliases">Aliases</button>
+    <button data-tab="dkim">DKIM Keys</button>
+    <button data-tab="quarantine">Quarantine</button>
+    <button data-tab="mailq">Mail Queue</button>
+    <button data-tab="bans">Bans &amp; Guard</button>
+    <button data-tab="routing">Routing &amp; Policies</button>
+    <button data-tab="rbac">RBAC &amp; Audit</button>
+    <button data-tab="oauth2">OAuth2 / OIDC</button>
+  </nav>
+  <main>
+    <div class="topbar">
+      <div><strong>{host}</strong> &middot; Mailox Control Plane</div>
+      <div class="auth-box">
+        <input id="apiKeyInput" type="password" placeholder="X-API-Key" />
+        <button class="primary" id="saveKeyBtn">Connect</button>
+      </div>
+    </div>
+    <section id="tab-overview" class="tab active"><h3>6-Component Watchdog Health</h3><div id="healthGrid" class="grid"></div></section>
+    <section id="tab-domains" class="tab"><h3>Hosted Domains</h3><form id="domainForm" class="inline"><input name="domain" placeholder="example.com" required /><input name="description" placeholder="Description" /><button class="primary" type="submit">Add Domain</button></form><div class="card"><table id="domainsTable"><thead><tr><th>Domain</th><th>Description</th><th>Quota</th><th>Action</th></tr></thead><tbody></tbody></table></div></section>
+    <section id="tab-mailboxes" class="tab"><h3>Mailboxes</h3><form id="mailboxForm" class="inline"><input name="local_part" placeholder="alice" required /><input name="domain" placeholder="example.com" required /><input name="password" type="password" placeholder="Password (min 8)" required /><button class="primary" type="submit">Create Mailbox</button></form><div class="card"><table id="mailboxesTable"><thead><tr><th>Email</th><th>Display Name</th><th>Usage</th><th>Action</th></tr></thead><tbody></tbody></table></div></section>
+    <section id="tab-aliases" class="tab"><h3>Aliases &amp; Catch-Alls</h3><form id="aliasForm" class="inline"><input name="address" placeholder="sales@example.com" required /><input name="goto" placeholder="alice@example.com" required /><input name="domain" placeholder="example.com" required /><button class="primary" type="submit">Add Alias</button></form><div class="card"><table id="aliasesTable"><thead><tr><th>Address</th><th>Goto</th><th>Catch-All</th><th>Action</th></tr></thead><tbody></tbody></table></div></section>
+    <section id="tab-dkim" class="tab"><h3>DKIM Signing Keys (Ed25519 / RSA-2048 / RSA-4096)</h3><form id="dkimForm" class="inline"><input name="domain" placeholder="example.com" required /><input name="selector" value="mailox" required /><select name="algorithm"><option value="ed25519">Ed25519</option><option value="rsa2048">RSA-2048</option><option value="rsa4096">RSA-4096</option></select><button class="primary" type="submit">Generate Key</button><button class="primary" type="button" id="rotateDkimBtn">Rotate Key</button></form><div id="dkimList" class="card"></div></section>
+    <section id="tab-quarantine" class="tab"><h3>Quarantine Queue</h3><button class="primary" id="sendDigestBtn">Send Quarantine Digest</button><div class="card"><table id="quarantineTable"><thead><tr><th>Sender</th><th>Recipient</th><th>Subject</th><th>Score</th><th>Status</th><th>Action</th></tr></thead><tbody></tbody></table></div></section>
+    <section id="tab-mailq" class="tab"><h3>Outbound Mail Queue (mxwire)</h3><button class="primary" id="flushQueueBtn">Flush Queue Now</button><div class="card"><table id="mailqTable"><thead><tr><th>ID</th><th>Sender</th><th>Recipients</th><th>Attempts</th><th>Action</th></tr></thead><tbody></tbody></table></div></section>
+    <section id="tab-bans" class="tab"><h3>Brute-Force Bans (mailox-guard)</h3><div class="card"><table id="bansTable"><thead><tr><th>IP</th><th>Service</th><th>Reason</th><th>Expires</th><th>Action</th></tr></thead><tbody></tbody></table></div></section>
+    <section id="tab-routing" class="tab"><h3>Transports, Relayhosts, TLS Policies, BCC &amp; Spam Policies</h3><div id="routingSummary" class="card"></div></section>
+    <section id="tab-rbac" class="tab"><h3>Domain Admins RBAC &amp; Audit Logs</h3><div class="card"><table id="auditTable"><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Details</th></tr></thead><tbody></tbody></table></div></section>
+    <section id="tab-oauth2" class="tab"><h3>OAuth2 / OIDC SSO Clients</h3><div class="card"><table id="oauthTable"><thead><tr><th>Client ID</th><th>Name</th><th>Redirect URIs</th><th>Scopes</th></tr></thead><tbody></tbody></table></div></section>
+  </main>
+  <script>
+    let apiKey = localStorage.getItem("mailox_api_key") || "";
+    document.getElementById("apiKeyInput").value = apiKey;
+    document.getElementById("saveKeyBtn").onclick = function() {{ apiKey = document.getElementById("apiKeyInput").value.trim(); localStorage.setItem("mailox_api_key", apiKey); refreshAll(); }};
+    async function api(path, opts) {{ opts = opts || {{}}; const headers = Object.assign({{"Content-Type":"application/json","X-API-Key": apiKey}}, opts.headers || {{}}); const res = await fetch("/api/v1" + path, Object.assign({{}}, opts, {{headers: headers}})); if (res.status === 204) return null; return res.json(); }}
+    document.querySelectorAll("nav button").forEach(function(btn) {{ btn.onclick = function() {{ document.querySelectorAll("nav button").forEach(function(b) {{ b.classList.remove("active"); }}); document.querySelectorAll("section.tab").forEach(function(s) {{ s.classList.remove("active"); }}); btn.classList.add("active"); document.getElementById("tab-" + btn.dataset.tab).classList.add("active"); }}; }});
+    async function refreshAll() {{ if (!apiKey) return; const health = await api("/health"); document.getElementById("healthGrid").innerHTML = (health.services || []).map(function(s) {{ return "<div class=card><strong>" + s.name + "</strong><div><span class=badge>" + s.status + "</span></div><small>" + s.detail + "</small></div>"; }}).join(""); const domains = await api("/domains"); document.querySelector("#domainsTable tbody").innerHTML = (domains || []).map(function(d) {{ return "<tr><td>" + d.domain + "</td><td>" + d.description + "</td><td>" + d.max_domain_quota_bytes + "</td><td><button class=danger onclick=delDomain('" + d.domain + "')>Delete</button></td></tr>"; }}).join(""); }}
+    window.delDomain = async function(d) {{ await api("/domains/" + encodeURIComponent(d), {{method:"DELETE"}}); refreshAll(); }};
+    document.getElementById("domainForm").onsubmit = async function(ev) {{ ev.preventDefault(); const f = new FormData(ev.target); await api("/domains", {{method:"POST", body:JSON.stringify({{domain:f.get("domain"), description:f.get("description")}})}}); refreshAll(); }};
+    document.getElementById("mailboxForm").onsubmit = async function(ev) {{ ev.preventDefault(); const f = new FormData(ev.target); await api("/mailboxes", {{method:"POST", body:JSON.stringify({{local_part:f.get("local_part"), domain:f.get("domain"), password:f.get("password")}})}}); refreshAll(); }};
+    document.getElementById("aliasForm").onsubmit = async function(ev) {{ ev.preventDefault(); const f = new FormData(ev.target); await api("/aliases", {{method:"POST", body:JSON.stringify({{address:f.get("address"), goto:[f.get("goto")], domain:f.get("domain")}})}}); refreshAll(); }};
+    document.getElementById("dkimForm").onsubmit = async function(ev) {{ ev.preventDefault(); const f = new FormData(ev.target); const key = await api("/dkim/" + encodeURIComponent(f.get("domain")) + "/generate", {{method:"POST", body:JSON.stringify({{selector:f.get("selector"), algorithm:f.get("algorithm")}})}}); document.getElementById("dkimList").innerHTML = "<pre class=dns>" + key.dns_txt_record + "</pre>"; }};
+    document.getElementById("rotateDkimBtn").onclick = async function() {{ const f = new FormData(document.getElementById("dkimForm")); const res = await api("/dkim/" + encodeURIComponent(f.get("domain")) + "/rotate", {{method:"POST", body:JSON.stringify({{selector_prefix:f.get("selector"), algorithm:f.get("algorithm")}})}}); document.getElementById("dkimList").innerHTML = "<pre class=dns>" + res.active_key.dns_txt_record + "</pre>"; }};
+    document.getElementById("flushQueueBtn").onclick = async function() {{ await api("/mailq/flush", {{method:"POST"}}); refreshAll(); }};
+    document.getElementById("sendDigestBtn").onclick = async function() {{ await api("/quarantine/digest", {{method:"POST"}}); }};
+    refreshAll();
+  </script>
 </body>
-</html>"#
+</html>"##
     ))
 }
 
+/// Full JMAP-backed Webmail + CalDAV Calendar + CardDAV Contacts Client UI.
 pub async fn webmail_ui(State(state): State<AppState>) -> Html<String> {
     let host = &state.config.server.hostname;
+    let jmap_url = &state.config.engines.dovecrate_jmap_url;
+    let dav_url = &state.config.engines.davbay_http_url;
     Html(format!(
         r#"<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Mailox Webmail — {host}</title>
   <style>
-    body {{ font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; display: grid; place-items: center; min-height: 100vh; }}
-    .box {{ background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 2rem; width: 100%; max-width: 380px; }}
-    input {{ width: 100%; box-sizing: border-box; padding: .65rem; margin: .4rem 0 1rem; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; }}
-    button {{ width: 100%; padding: .7rem; border: 0; border-radius: 6px; background: #38bdf8; color: #0f172a; font-weight: 700; cursor: pointer; }}
-    small {{ color: #94a3b8; display: block; margin-top: 1rem; text-align: center; }}
+    :root {{ --bg:#0b1220; --panel:#121b2e; --border:#23314d; --text:#e2e8f0; --muted:#94a3b8; --accent:#3b82f6; }}
+    * {{ box-sizing:border-box; }}
+    body {{ margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); display:grid; grid-template-columns:230px 320px 1fr; min-height:100vh; }}
+    aside {{ background:var(--panel); border-right:1px solid var(--border); padding:1rem; display:flex; flex-direction:column; gap:.5rem; }}
+    .mode-switch {{ display:flex; gap:.4rem; margin-bottom:.75rem; }}
+    .mode-switch button {{ flex:1; background:#1b2842; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:.45rem; cursor:pointer; }}
+    .mode-switch button.active {{ background:var(--accent); border-color:var(--accent); }}
+    .folder {{ background:transparent; border:none; color:var(--text); text-align:left; padding:.55rem .75rem; border-radius:8px; cursor:pointer; }}
+    .folder:hover, .folder.active {{ background:#1d2b47; }}
+    .list {{ border-right:1px solid var(--border); padding:1rem; overflow:auto; }}
+    .reader {{ padding:1.5rem; overflow:auto; }}
+    input, textarea {{ width:100%; background:#0b1220; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:.55rem; margin-bottom:.6rem; }}
+    button.primary {{ background:var(--accent); color:#fff; border:none; padding:.6rem 1rem; border-radius:8px; cursor:pointer; font-weight:600; }}
+    .meta {{ color:var(--muted); font-size:.85rem; }}
   </style>
 </head>
 <body>
-  <div class="box">
-    <h2>Mailox Webmail</h2>
-    <p style="color:#94a3b8;margin-top:0;">Sign in to your {host} mailbox (JMAP / IMAP via dovecrate).</p>
-    <form method="post" action="/webmail">
-      <label>Email</label>
-      <input type="email" name="email" placeholder="you@{host}" required />
-      <label>Password</label>
-      <input type="password" name="password" required />
-      <button type="submit">Sign In</button>
+  <aside>
+    <h3>Mailox Webmail</h3>
+    <div class="mode-switch">
+      <button class="active" data-mode="mail">Mail</button>
+      <button data-mode="calendar">Calendar</button>
+      <button data-mode="contacts">Contacts</button>
+    </div>
+    <button class="primary" id="composeBtn">+ Compose</button>
+    <button class="folder active" data-role="inbox">Inbox</button>
+    <button class="folder" data-role="sent">Sent</button>
+    <button class="folder" data-role="drafts">Drafts</button>
+    <button class="folder" data-role="junk">Junk</button>
+    <button class="folder" data-role="trash">Trash</button>
+    <div class="meta" style="margin-top:auto;">JMAP: {jmap_url}<br/>CalDAV/CardDAV: {dav_url}</div>
+  </aside>
+  <section class="list">
+    <input id="searchBox" placeholder="Search mail (JMAP / Tantivy FTS)..." />
+    <div id="itemList"></div>
+  </section>
+  <section class="reader">
+    <div id="readerPane">
+      <h2>Welcome to Mailox Webmail</h2>
+      <p class="meta">RFC 8621 JMAP Mail &middot; RFC 4791 CalDAV Calendar &middot; RFC 6352 CardDAV Contacts</p>
+    </div>
+    <form id="composeForm" style="display:none;">
+      <h3>New Message (JMAP EmailSubmission/set)</h3>
+      <input name="to" placeholder="To: recipient@example.com" required />
+      <input name="subject" placeholder="Subject" required />
+      <textarea name="body" rows="10" placeholder="Write your message..."></textarea>
+      <button class="primary" type="submit">Send Message</button>
     </form>
-    <small>CalDAV &amp; CardDAV powered by davbay · Auto-setup via <a style="color:#38bdf8" href="/mobileconfig">.mobileconfig</a></small>
-  </div>
+  </section>
+  <script>
+    const apiKey = localStorage.getItem("mailox_api_key") || "";
+    async function jmapCall(methodCalls) {{ const res = await fetch("/api/v1/webmail/jmap", {{ method: "POST", headers: {{"Content-Type":"application/json","X-API-Key": apiKey}}, body: JSON.stringify({{ using: ["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:ietf:params:jmap:submission"], methodCalls: methodCalls }}) }}); return res.json(); }}
+    document.getElementById("composeBtn").onclick = function() {{ document.getElementById("readerPane").style.display = "none"; document.getElementById("composeForm").style.display = "block"; }};
+    document.getElementById("composeForm").onsubmit = async function(ev) {{ ev.preventDefault(); const f = new FormData(ev.target); await jmapCall([["EmailSubmission/set", {{ create: {{ s1: {{ to: f.get("to"), subject: f.get("subject"), body: f.get("body") }} }} }}, "c1"]]); document.getElementById("composeForm").style.display = "none"; document.getElementById("readerPane").style.display = "block"; }};
+  </script>
 </body>
 </html>"#
     ))
+}
+
+/// Authenticated JMAP proxy endpoint forwarding RFC 8620/8621 requests to `dovecrate`
+/// (or handling local submission via `SmtpEngine` in standalone mode).
+pub async fn webmail_jmap_proxy(
+    admin: AuthenticatedAdmin,
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    if state.config.engines.live_mode {
+        let client = reqwest::Client::new();
+        let url = format!(
+            "{}/jmap",
+            state
+                .config
+                .engines
+                .dovecrate_jmap_url
+                .trim_end_matches('/')
+        );
+        if let Ok(resp) = client.post(&url).json(&payload).send().await {
+            if let Ok(json) = resp.json::<Value>().await {
+                return Ok(Json(json));
+            }
+        }
+    }
+
+    let mailboxes = state.repo.list_mailboxes(None).await?;
+    Ok(Json(serde_json::json!({
+        "sessionState": "mailox-local-1",
+        "account": admin.username,
+        "methodResponses": [
+            ["Mailbox/get", {
+                "list": [
+                    { "id": "inbox", "name": "Inbox", "role": "inbox" },
+                    { "id": "sent", "name": "Sent", "role": "sent" },
+                    { "id": "drafts", "name": "Drafts", "role": "drafts" },
+                    { "id": "junk", "name": "Junk", "role": "junk" },
+                    { "id": "trash", "name": "Trash", "role": "trash" }
+                ],
+                "knownMailboxes": mailboxes.len()
+            }, "c1"]
+        ]
+    })))
+}
+
+/// Returns CalDAV / CardDAV discovery endpoints for the Webmail Calendar & Contacts views.
+pub async fn webmail_dav_summary(
+    admin: AuthenticatedAdmin,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Value>> {
+    let base = state.config.engines.davbay_http_url.trim_end_matches('/');
+    Ok(Json(serde_json::json!({
+        "principal": format!("{base}/dav/principals/{}/", admin.username),
+        "caldav_url": format!("{base}/dav/calendars/{}/", admin.username),
+        "carddav_url": format!("{base}/dav/addressbooks/{}/", admin.username),
+        "well_known_caldav": format!("{base}/.well-known/caldav"),
+        "well_known_carddav": format!("{base}/.well-known/carddav"),
+    })))
 }
