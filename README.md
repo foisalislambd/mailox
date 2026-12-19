@@ -1,177 +1,149 @@
-<div align="center">
-
 # Mailox
 
-**A lightweight, memory-safe, modular Rust Mailcow alternative**
-
+[![Crates.io](https://img.shields.io/crates/v/mailox.svg)](https://crates.io/crates/mailox)
+[![Docs.rs](https://docs.rs/mailox/badge.svg)](https://docs.rs/mailox)
 [![CI](https://github.com/foisalislambd/mailox/actions/workflows/ci.yml/badge.svg)](https://github.com/foisalislambd/mailox/actions/workflows/ci.yml)
-[![Release](https://github.com/foisalislambd/mailox/actions/workflows/release.yml/badge.svg)](https://github.com/foisalislambd/mailox/actions/workflows/release.yml)
-[![Rust](https://img.shields.io/badge/Rust-1.80%2B_%7C_%23!%5Bforbid(unsafe__code)%5D-orange?logo=rust)](Cargo.toml)
-[![Docker](https://img.shields.io/badge/GHCR-ghcr.io%2Ffoisalislambd%2Fmailox-2496ED?logo=docker&logoColor=white)](https://github.com/foisalislambd/mailox/pkgs/container/mailox)
-[![License](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue)](LICENSE)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE)
 
-*Five focused Rust protocol engines + PostgreSQL 17 + Valkey 8 — replacing 18 legacy containers with ~100–200 MB RAM, zero `unsafe` code, and a modern mail-native Admin Console & Webmail suite.*
+**Mailox** is a modern, lightweight, memory-safe Rust mail suite control plane and orchestrator. Built with `#![forbid(unsafe_code)]`, it brings together domain and mailbox management, a clean Admin Console and JMAP/DAV Webmail UI, automated ACME TLS with dynamic SNI, client Autodiscover/Autoconfig, MTA-STS, brute-force protection, a health watchdog, and SHA-256-verified backups in a single fast binary.
 
-</div>
+## Highlights
 
----
+- **Single binary control plane** — REST Admin API, Admin Console, and Webmail UI served over HTTP/HTTPS.
+- **Zero `unsafe` Rust** — memory-safe by default with low CPU and RAM footprint.
+- **Built-in TLS & client setup** — ACME HTTP-01/DNS-01 certificate lifecycle, dynamic SNI, Apple `mobileconfig`, Thunderbird Autoconfig, and Outlook Autodiscover.
+- **Security & reliability** — Argon2id password hashing, TOTP/WebAuthn MFA, OIDC/OAuth2, DKIM key generation (Ed25519 / RSA), brute-force guard, Prometheus metrics, and verified `tar.gz` backup/restore.
 
-## Architecture
+## Quick Start
 
-```mermaid
-flowchart LR
-    Internet((Internet / Clients))
+### 1. Run the Full Mailox Stack with Docker Compose (Recommended)
 
-    subgraph Edge["Public Edge (mailox_edge)"]
-        Mailox["mailox (80 / 443)\nAdmin Console · Webmail · JMAP Proxy\nACME HTTP-01 · OIDC · Autodiscover"]
-        MxWire["mxwire (25 / 465 / 587)\nSMTP · Submission · SMTPS\nDKIM · MTA-STS · DANE"]
-        DoveCrate["dovecrate (143 / 993 / 995 / 4190)\nIMAP4rev2 · POP3S · ManageSieve\nTantivy FTS · JMAP"]
-    end
+Launch Mailox together with **mxwire**, **dovecrate**, **mxshield**, **davbay**, PostgreSQL, and Valkey:
 
-    subgraph Internal["Private Network (mailox_internal)"]
-        MxShield["mxshield (11332 / 11333)\nSPF · DKIM · DMARC · ARC · BIMI\nBayes · RBL · MIME Inspector"]
-        DavBay["davbay (8082)\nCalDAV (RFC 4791)\nCardDAV (RFC 6352)"]
-        PG[("PostgreSQL 17\n5432")]
-        Valkey[("Valkey 8\n6379")]
-        ClamAV["ClamAV (Optional)\n3310"]
-    end
-
-    Internet --> Mailox
-    Internet --> MxWire
-    Internet --> DoveCrate
-
-    MxWire -->|Milter v6| MxShield
-    MxWire -->|LMTP 2424| DoveCrate
-    MxShield -.->|Optional AV| ClamAV
-    Mailox -->|HTTP / JMAP| DoveCrate
-    Mailox -->|HTTP| DavBay
-    Mailox -->|HTTP| MxShield
-    Mailox -->|SMTP 2525| MxWire
-
-    Mailox --> PG
-    Mailox --> Valkey
-    MxWire --> PG
-    DoveCrate --> PG
-    DoveCrate --> Valkey
-    MxShield --> Valkey
-    DavBay --> PG
+```bash
+git clone https://github.com/foisalislambd/mailox.git
+cd mailox
+cp .env.example .env
+# Edit .env with your hostname, database password, and admin credentials
+docker compose up -d
 ```
 
----
+Open the Admin Console & Webmail UI at `http://localhost:8080` and verify health:
 
-## The 5-Engine Mailox Suite
+```bash
+curl http://localhost:8080/healthz
+```
 
-Each protocol engine lives in its own standalone, `#![forbid(unsafe_code)]` Rust repository and publishes versioned containers to GitHub Container Registry (`ghcr.io/foisalislambd/*`):
+### 2. Install via Cargo
 
-| Engine | Repository | Public Ports | Internal Ports | Protocols & Responsibilities |
-| --- | --- | --- | --- | --- |
-| **`mailox`** | [`foisalislambd/mailox`](https://github.com/foisalislambd/mailox) | `80`, `443` | — | Control plane, REST Admin API (`/api/v1`), Admin Console, Webmail/Calendar/Contacts UI, OAuth2/OIDC, Autodiscover, ACME v2 HTTP-01, Brute-Force Guard, Watchdog & Scheduler |
-| **`mxwire`** | [`foisalislambd/mxwire`](https://github.com/foisalislambd/mxwire) | `25`, `465`, `587` | `2525` | SMTP MTA, Submission (MSA), Implicit TLS SMTPS, outbound MTA-STS & DANE TLSA, Ed25519/RSA DKIM signing, Milter v6 client, CVE-2023-51764 SMTP smuggling defense |
-| **`mxshield`** | [`foisalislambd/mxshield`](https://github.com/foisalislambd/mxshield) | — | `11332`, `11333` | Anti-spam engine: SPF, DKIM, DMARC, ARC, BIMI, Valkey Bayes learner, RBL/DNSBL, bounded MIME/macro/archive inspector, optional ClamAV TCP hook |
-| **`dovecrate`** | [`foisalislambd/dovecrate`](https://github.com/foisalislambd/dovecrate) | `143`, `993`, `995`, `4190` | `2424`, `8081` | IMAP4rev2, IMAPS, POP3S, LMTP local delivery, ManageSieve (RFC 5804), Tantivy full-text search, and JMAP (RFC 8621) mail store |
-| **`davbay`** | [`foisalislambd/davbay`](https://github.com/foisalislambd/davbay) | — *(via `443`)* | `8082` | CalDAV (RFC 4791) calendars & scheduling, CardDAV (RFC 6352) address books, WebDAV sync-collection |
-
----
-
-## Key Features
-
-- **Mail-Native Ops Admin Console (`/admin`):** Live 5-engine status strip, 24-hour mail flow, Domains & DNS checklist (`MX`, `SPF`, `DKIM` generate/rotate, `DMARC`, `MTA-STS`, `SRV`), Mailbox inspector drawer, Mail Queue control, split-pane Quarantine inspector, Routing/Relayhosts/TLS Policy maps, RBAC Domain Admins, and Audit Logs.
-- **Fast, Modern Webmail, Calendar & Contacts (`/webmail`, `/calendar`, `/contacts`):** 3-pane JMAP inbox with clickable `SPF · DKIM · DMARC · MxShield` authentication trust popover, inline quick reply, interactive Month/Week/Day CalDAV calendar grid, and 2-pane CardDAV contacts—switchable in one click via the App Rail or `Ctrl+K`.
-- **Automatic TLS & Zero-Downtime SNI Reload:** Built-in RFC 8555 ACME v2 HTTP-01 client (`src/tls/`) with `rustls`, shared read-only certificates across `mailox`, `mxwire`, and `dovecrate`, and `POST /api/v1/tls/reload`.
-- **Zero-Trust Security by Default:** `#![forbid(unsafe_code)]`, Argon2id password hashing, SHA-256 hashed API keys & sessions, RFC 6238 TOTP & WebAuthn 2FA, per-protocol App Passwords, OAuth2/OIDC (PKCE S256 + JWKS), Valkey brute-force IP banning + sliding-window rate limits, HSTS/CSP/CSRF headers, and non-root containers.
-- **Client Autodiscovery:** Native Microsoft Outlook Autodiscover XML, Mozilla Thunderbird Autoconfig XML, Apple iOS/macOS `.mobileconfig`, and RFC 8461 `/.well-known/mta-sts.txt`.
-- **Observability & Verified Backups:** Built-in Watchdog health probes, Prometheus `/metrics`, Webhook/Pushover/SMTP alerts, and SHA-256-verified `mailox backup` / `mailox restore` archives.
-
----
-
-## Install
+Available on [crates.io/crates/mailox](https://crates.io/crates/mailox):
 
 ```bash
 cargo install mailox
 ```
 
-## Quick Start
-
-### Production Deployment (Docker Compose + `ghcr.io`)
+Try it locally in seconds with no external database required:
 
 ```bash
-git clone https://github.com/foisalislambd/mailox.git /opt/mailox
-cd /opt/mailox
-
-# 1. Idempotently generate strong secrets in /opt/mailox/.env and runtime dirs
-MAILOX_HOSTNAME=mail.example.com \
-MAILOX_ADMIN_EMAIL=postmaster@example.com \
-  ./deploy/install.sh
-
-# 2. Pull pre-built GHCR images and launch the 5-engine production stack
-docker compose --env-file /opt/mailox/.env \
-  -f docker-compose.yml -f docker-compose.prod.yml up -d
-
-# Optional: include ClamAV antivirus scanning
-docker compose --env-file /opt/mailox/.env \
-  -f docker-compose.yml -f docker-compose.prod.yml --profile clamav up -d
+mailox serve --in-memory
 ```
 
-Pin a specific release across all 5 engines by setting `MAILOX_VERSION=v0.1.0` in `/opt/mailox/.env` (see `.env.example`).
-
-### Local Development (In-Memory — No Postgres or Valkey Required)
+### 3. Run Standalone with Docker
 
 ```bash
-# Build frontend assets once (or run `npm run dev` inside web/)
-(cd web && npm ci && npm run build)
-
-# Start Mailox control plane + UI on http://127.0.0.1:8080
-MAILOX_BOOTSTRAP_API_KEY=dev-secret cargo run --bin mailox -- serve --in-memory
+docker pull ghcr.io/foisalislambd/mailox:latest
+docker run -d --name mailox \
+  -p 8080:8080 -p 8443:8443 \
+  -v $(pwd)/mailox.example.toml:/etc/mailox/mailox.toml:ro \
+  ghcr.io/foisalislambd/mailox:latest
 ```
 
-- **Admin Console:** `http://127.0.0.1:8080/admin`
-- **Webmail / Calendar / Contacts:** `http://127.0.0.1:8080/webmail`
-- **Health JSON:** `http://127.0.0.1:8080/api/v1/health`
-- **Prometheus Metrics:** `http://127.0.0.1:8080/metrics`
-
----
-
-## Documentation
-
-| Guide | Description |
-| --- | --- |
-| [**Architecture Guide**](docs/ARCHITECTURE.md) | 5-engine topology, port matrix, inbound/outbound/JMAP/DAV/ACME data flows, PostgreSQL & Valkey roles |
-| [**Production Deployment**](docs/PRODUCTION-DEPLOY.md) | Ubuntu/Debian VPS setup, UFW firewall, `install.sh`, `docker-compose.prod.yml`, systemd, zero-downtime upgrades |
-| [**DNS & Deliverability**](docs/DNS-AND-DELIVERABILITY.md) | Exact `A`/`AAAA`, `PTR`, `MX`, `SPF`, RSA+Ed25519 `DKIM`, `DMARC`, `MTA-STS`, `TLS-RPT`, `DANE TLSA`, and `SRV` records |
-| [**Client Setup Guide**](docs/CLIENT-SETUP.md) | Apple Mail, Thunderbird, Outlook, iOS/macOS CalDAV/CardDAV, DAVx⁵, JMAP, 2FA & App Passwords |
-| [**Backup & Recovery**](docs/BACKUP-AND-RECOVERY.md) | Automated backups & tested disaster recovery for PostgreSQL, Valkey, Maildir, DKIM keys, and ACME certs |
-| [**Security Architecture**](docs/SECURITY.md) | `#![forbid(unsafe_code)]`, SMTP smuggling defense, archive/XXE bounds, HSTS/CSP/CSRF, RBAC, 2FA & disclosure |
-| [**Releasing (`VERSION.md`)**](docs/RELEASING.md) | Strict-semver `VERSION.md` release pipeline across all 5 repos & `ghcr.io` image tagging |
-| [**REST API Reference**](docs/api.md) | `/api/v1/*` endpoints, authentication, domains, mailboxes, aliases, DKIM, quarantine & bans |
-| [**Configuration Reference**](docs/configuration.md) | `mailox.toml` and environment variable reference |
-| [**Mailcow Migration**](docs/mailcow-migration.md) | 18-container Mailcow feature mapping and migration checklist |
-
----
-
-## `VERSION.md` Release Workflow
-
-Releases across all 5 Mailox repositories are driven exclusively by the root [`VERSION.md`](VERSION.md) file:
-
-1. Update `VERSION.md` (e.g. `0.1.0` → `0.2.0`) and keep `Cargo.toml` (`[workspace.package].version`) in sync.
-2. Push or merge to `main`.
-3. `.github/workflows/release.yml` validates strict semver (`X.Y.Z`) and compares against the highest `vX.Y.Z` tag:
-   - If `VERSION.md <= latest_tag`, the workflow exits cleanly and skips publishing.
-   - If `VERSION.md > latest_tag`, it runs the full Rust + Web quality gate, publishes `ghcr.io/foisalislambd/mailox:{vX.Y.Z,X.Y,latest}`, tags `vX.Y.Z`, and creates a GitHub Release with `mailox-vX.Y.Z-linux-x86_64.tar.gz` and `SHA256SUMS.txt`.
-
----
-
-## Contributing & Development
-
-See [`AGENTS.md`](AGENTS.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md) for engineering invariants and contribution guidelines. Before opening a PR, verify the full quality gate:
+### 4. Build from Source
 
 ```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-python3 tools/check.py --all
-(cd web && npx tsc --noEmit && npm run build)
+git clone https://github.com/foisalislambd/mailox.git
+cd mailox
+cargo build --release
+./target/release/mailox --help
 ```
+
+## Easy Usage & Configuration Guide
+
+Start by copying the example configuration:
+
+```bash
+cp mailox.example.toml mailox.toml
+```
+
+Minimal `mailox.toml`:
+
+```toml
+[server]
+http_bind = "0.0.0.0:8080"
+hostname = "mail.example.com"
+static_web_dir = "web/dist"
+
+[database]
+url = "postgres://mailox:change-me@localhost:5432/mailox"
+max_connections = 16
+
+[cache]
+valkey_url = "redis://localhost:6379/0"
+```
+
+### Common CLI Commands
+
+```bash
+# Start the control plane (use --in-memory for quick local testing)
+mailox --config mailox.toml serve
+mailox serve --in-memory
+
+# Add a hosted mail domain
+mailox --config mailox.toml domain add example.com --description "Primary domain"
+
+# Create a user mailbox (default quota: 3072 MB)
+mailox --config mailox.toml mailbox add alice@example.com --password "strong-passphrase" --name "Alice" --quota-mb 5120
+
+# Generate a DKIM keypair (ed25519, rsa2048, or rsa4096) and print its DNS TXT record
+mailox --config mailox.toml dkim generate example.com --selector mailox --algorithm ed25519 --save
+
+# Run configuration, database, cache, and TLS diagnostics
+mailox --config mailox.toml doctor
+
+# Create and restore a SHA-256-verified backup archive
+mailox --config mailox.toml backup --output ./mailox-backup.tar.gz
+mailox --config mailox.toml restore --input ./mailox-backup.tar.gz
+
+# Generate an Argon2id password hash
+mailox hash-password "strong-passphrase"
+```
+
+### Ports & Endpoints
+
+| Port / Path | Purpose |
+| :--- | :--- |
+| `8080` | HTTP Admin API, Admin Console, Webmail UI, Autodiscover, ACME HTTP-01 |
+| `8443` | HTTPS (when TLS is enabled) |
+| `GET /healthz` | Liveness and readiness health check |
+| `GET /metrics` | Prometheus metrics |
+
+## The Mailox Suite
+
+Mailox is built as five focused, standalone Rust engines that work seamlessly together or independently:
+
+| Engine | Crate | Role |
+| :--- | :--- | :--- |
+| **[mailox](https://github.com/foisalislambd/mailox)** | [`mailox`](https://crates.io/crates/mailox) | Control plane, Admin API & Web UI, Webmail, ACME TLS, Autodiscover, Watchdog, and Backup CLI |
+| **[mxwire](https://github.com/foisalislambd/mxwire)** | [`mxwire`](https://crates.io/crates/mxwire) | Async SMTP / MTA server, submission, outbound queue, DKIM signing, and MTA-STS / DANE |
+| **[mxshield](https://github.com/foisalislambd/mxshield)** | [`mxshield`](https://crates.io/crates/mxshield) | Anti-spam, SPF/DKIM/DMARC/ARC authentication, Bayes classifier, and MIME/macro security |
+| **[dovecrate](https://github.com/foisalislambd/dovecrate)** | [`dovecrate`](https://crates.io/crates/dovecrate) | Mail store, IMAP4rev2/IMAPS, POP3/POP3S, LMTP, ManageSieve, JMAP, and Tantivy full-text search |
+| **[davbay](https://github.com/foisalislambd/davbay)** | [`davbay`](https://crates.io/crates/davbay) | CalDAV, CardDAV, and WebDAV server for calendars, contacts, tasks, and iMIP scheduling |
 
 ## License
 
-Dual-licensed under **MIT** OR **Apache-2.0**. See [LICENSE](LICENSE).
+Dual-licensed under either of:
+
+- **MIT License** ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
+- **Apache License, Version 2.0** ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
+
+at your option.

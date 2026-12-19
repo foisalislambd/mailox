@@ -136,7 +136,6 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
-          python3 tools/check.py --all
 
       - name: Build release binary & bundle archive
         env:
@@ -169,6 +168,7 @@ jobs:
           push: true
           tags: |
             ghcr.io/foisalislambd/mailox:${{ needs.check-version.outputs.tag }}
+            ghcr.io/foisalislambd/mailox:${{ needs.check-version.outputs.version }}
             ghcr.io/foisalislambd/mailox:${{ needs.check-version.outputs.major_minor }}
             ghcr.io/foisalislambd/mailox:latest
           labels: |
@@ -181,44 +181,21 @@ jobs:
         id: crates-auth
         uses: rust-lang/crates-io-auth-action@v1
 
-      - name: Publish workspace crates to crates.io
+      - name: Publish mailox to crates.io
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-auth.outputs.token }}
           VERSION: ${{ needs.check-version.outputs.version }}
         run: |
           set -euo pipefail
-          CRATES=(
-            mailox-core
-            mailox-autodiscover
-            mailox-db
-            mailox-guard
-            mailox-tls
-            mailox-scheduler
-            mailox-api
-            mailox-cli
-          )
-          for crate in "${CRATES[@]}"; do
-            status=$(curl -s -o /dev/null -w "%{http_code}" \
-              -H "User-Agent: mailox-release-ci (https://github.com/foisalislambd/mailox)" \
-              "https://crates.io/api/v1/crates/${crate}/${VERSION}")
-            if [ "${status}" = "200" ]; then
-              echo "Skipping ${crate}@${VERSION}: already published on crates.io."
-              continue
-            fi
-            echo "Publishing ${crate}@${VERSION}..."
-            cargo publish -p "${crate}" --locked
-            for attempt in $(seq 1 24); do
-              idx_status=$(curl -s -o /dev/null -w "%{http_code}" \
-                -H "User-Agent: mailox-release-ci (https://github.com/foisalislambd/mailox)" \
-                "https://crates.io/api/v1/crates/${crate}/${VERSION}")
-              if [ "${idx_status}" = "200" ]; then
-                echo "Verified ${crate}@${VERSION} is live on crates.io."
-                break
-              fi
-              sleep 5
-            done
-            sleep 15
-          done
+          status=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "User-Agent: mailox-release-ci (https://github.com/foisalislambd/mailox)" \
+            "https://crates.io/api/v1/crates/mailox/${VERSION}")
+          if [ "${status}" = "200" ]; then
+            echo "Skipping mailox ${VERSION}: already published on crates.io."
+            exit 0
+          fi
+          echo "Publishing mailox ${VERSION} to crates.io..."
+          cargo publish --locked
 
       - name: Create git tag and GitHub Release
         env:

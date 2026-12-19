@@ -15,13 +15,8 @@ exclude = [
     "web/*",
     "deploy/*",
     "scripts/*",
-    "docs/*",
-    "tools/*",
     "target/*",
     ".github/*",
-    "FEATURES.tsv",
-    "PROGRESS.md",
-    "AGENTS.md",
     "Dockerfile",
 ]
 
