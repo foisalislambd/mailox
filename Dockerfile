@@ -14,8 +14,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY Cargo.toml Cargo.lock rustfmt.toml ./
-COPY crates ./crates
+COPY Cargo.toml Cargo.lock rustfmt.toml README.md ./
+COPY src ./src
+COPY migrations ./migrations
 
 RUN cargo build --release --locked --bin mailox \
     && strip /app/target/release/mailox

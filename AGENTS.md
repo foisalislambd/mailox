@@ -9,10 +9,10 @@
 | Engine Repo | Role | Public Ports | Internal Ports | Integration in `mailox` |
 | --- | --- | --- | --- | --- |
 | [`foisalislambd/mailox`](https://github.com/foisalislambd/mailox) | Control plane, REST Admin API (`/api/v1/*`), Admin Console (`/admin`), Webmail/Calendar/Contacts (`/webmail`, `/calendar`, `/contacts`), OAuth2/OIDC, Autodiscover, ACME HTTP-01, Watchdog & Scheduler | `80`, `443` (`8080`, `8443` in container) | — | Flagship workspace |
-| [`foisalislambd/mxwire`](https://github.com/foisalislambd/mxwire) | SMTP MTA, Submission (MSA), SMTPS, outbound MTA-STS & DANE, DKIM signing, Milter client | `25`, `465`, `587` | `2525` | `SmtpEngine` trait (`crates/mailox-core/src/clients/mxwire.rs`) |
-| [`foisalislambd/mxshield`](https://github.com/foisalislambd/mxshield) | Anti-spam, SPF/DKIM/DMARC/ARC/BIMI, Bayes, RBL, MIME/macro inspector, optional ClamAV hook | — | `11332` (Milter), `11333` (HTTP) | `SpamEngine` trait (`crates/mailox-core/src/clients/mxshield.rs`) |
-| [`foisalislambd/dovecrate`](https://github.com/foisalislambd/dovecrate) | IMAP4rev2, IMAPS, POP3S, LMTP, ManageSieve, Tantivy FTS, JMAP mail store | `143`, `993`, `995`, `4190` | `2424` (LMTP), `8081` (JMAP) | `MailStoreEngine` trait (`crates/mailox-core/src/clients/dovecrate.rs`) |
-| [`foisalislambd/davbay`](https://github.com/foisalislambd/davbay) | CalDAV (RFC 4791) & CardDAV (RFC 6352) groupware server | — (proxied on `443`) | `8082` (HTTP) | `DavEngine` trait (`crates/mailox-core/src/clients/davbay.rs`) |
+| [`foisalislambd/mxwire`](https://github.com/foisalislambd/mxwire) | SMTP MTA, Submission (MSA), SMTPS, outbound MTA-STS & DANE, DKIM signing, Milter client | `25`, `465`, `587` | `2525` | `SmtpEngine` trait (`src/core/src/clients/mxwire.rs`) |
+| [`foisalislambd/mxshield`](https://github.com/foisalislambd/mxshield) | Anti-spam, SPF/DKIM/DMARC/ARC/BIMI, Bayes, RBL, MIME/macro inspector, optional ClamAV hook | — | `11332` (Milter), `11333` (HTTP) | `SpamEngine` trait (`src/core/src/clients/mxshield.rs`) |
+| [`foisalislambd/dovecrate`](https://github.com/foisalislambd/dovecrate) | IMAP4rev2, IMAPS, POP3S, LMTP, ManageSieve, Tantivy FTS, JMAP mail store | `143`, `993`, `995`, `4190` | `2424` (LMTP), `8081` (JMAP) | `MailStoreEngine` trait (`src/core/src/clients/dovecrate.rs`) |
+| [`foisalislambd/davbay`](https://github.com/foisalislambd/davbay) | CalDAV (RFC 4791) & CardDAV (RFC 6352) groupware server | — (proxied on `443`) | `8082` (HTTP) | `DavEngine` trait (`src/core/src/clients/davbay.rs`) |
 
 Shared backing services on `mailox_internal` (never exposed publicly):
 - **PostgreSQL 17** (`5432`): primary relational store (`mailox-db` `sqlx` migrations).
@@ -24,14 +24,14 @@ Shared backing services on `mailox_internal` (never exposed publicly):
 ## 2. Repository Layout
 
 ### Rust Workspace (`crates/`)
-- `crates/mailox-core` — Domain models, TOML + env config, Argon2id password hashing, Ed25519/RSA DKIM generation & rotation, RFC 6238 TOTP & WebAuthn helpers, OAuth2/OIDC PKCE/JWT, address rewriting/BCC, SHA-256-verified backup/restore, and the 4 async engine traits + live clients (`clients/{mxwire,dovecrate,mxshield,davbay}.rs`).
-- `crates/mailox-db` — PostgreSQL 17 `sqlx` migrations, `MailoxRepository` trait, `PgRepository`, and `InMemoryRepository` (dev/test mode).
-- `crates/mailox-guard` — Valkey/Redis-backed brute-force protection, IPv4/IPv6 CIDR allowlist matching, IP banlist, and sliding-window rate limiter.
-- `crates/mailox-tls` — `rustls` TLS config loader, per-domain exact/wildcard SNI hot-reload store, and RFC 8555 ACME v2 HTTP-01 challenge manager.
-- `crates/mailox-autodiscover` — Outlook Autodiscover XML, Thunderbird Autoconfig XML, Apple `.mobileconfig`, and RFC 8461 `/.well-known/mta-sts.txt`.
-- `crates/mailox-api` — Axum REST API (`/api/v1/*`), API-key/Bearer/session auth, RBAC domain-admin scoping, CSRF double-submit protection, HSTS/CSP security headers, 1 MiB body limit, and static serving of `web/dist` (`/admin`, `/webmail`, `/calendar`, `/contacts`).
-- `crates/mailox-scheduler` — Tokio maintenance scheduler (session cleanup, quota warnings, quarantine expiry/digest, scheduled backups), `HealthWatchdog`, alert dispatcher (Webhook/Pushover/SMTP), and Prometheus `/metrics`.
-- `crates/mailox-cli` — `mailox` binary (`serve`, `domain`, `mailbox`, `dkim`, `backup`, `restore`, `doctor`, `hash-password`).
+- `src/core` — Domain models, TOML + env config, Argon2id password hashing, Ed25519/RSA DKIM generation & rotation, RFC 6238 TOTP & WebAuthn helpers, OAuth2/OIDC PKCE/JWT, address rewriting/BCC, SHA-256-verified backup/restore, and the 4 async engine traits + live clients (`clients/{mxwire,dovecrate,mxshield,davbay}.rs`).
+- `src/db` — PostgreSQL 17 `sqlx` migrations, `MailoxRepository` trait, `PgRepository`, and `InMemoryRepository` (dev/test mode).
+- `src/guard` — Valkey/Redis-backed brute-force protection, IPv4/IPv6 CIDR allowlist matching, IP banlist, and sliding-window rate limiter.
+- `src/tls` — `rustls` TLS config loader, per-domain exact/wildcard SNI hot-reload store, and RFC 8555 ACME v2 HTTP-01 challenge manager.
+- `src/autodiscover` — Outlook Autodiscover XML, Thunderbird Autoconfig XML, Apple `.mobileconfig`, and RFC 8461 `/.well-known/mta-sts.txt`.
+- `src/api` — Axum REST API (`/api/v1/*`), API-key/Bearer/session auth, RBAC domain-admin scoping, CSRF double-submit protection, HSTS/CSP security headers, 1 MiB body limit, and static serving of `web/dist` (`/admin`, `/webmail`, `/calendar`, `/contacts`).
+- `src/scheduler` — Tokio maintenance scheduler (session cleanup, quota warnings, quarantine expiry/digest, scheduled backups), `HealthWatchdog`, alert dispatcher (Webhook/Pushover/SMTP), and Prometheus `/metrics`.
+- `src/main.rs` — `mailox` binary (`serve`, `domain`, `mailbox`, `dkim`, `backup`, `restore`, `doctor`, `hash-password`).
 
 ### Web Frontend (`web/`)
 Built with **React 19 + TypeScript 5 + Vite 6 + Tailwind CSS 4 + Lucide**:

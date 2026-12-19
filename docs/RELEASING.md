@@ -36,7 +36,7 @@ When `VERSION.md > latest_tag`, `.github/workflows/release.yml` automatically:
    - `ghcr.io/foisalislambd/mailox:latest`
 4. **Publishes Workspace Crates to crates.io (Trusted Publishing / OIDC):**
    - Authenticates via `rust-lang/crates-io-auth-action@v1` using GitHub Actions OIDC (`permissions: id-token: write`)—no long-lived `CARGO_REGISTRY_TOKEN` secret required.
-   - Publishes all 8 workspace crates in topological order (`mailox-core`, `mailox-autodiscover`, `mailox-db`, `mailox-guard`, `mailox-tls`, `mailox-scheduler`, `mailox-api`, `mailox-cli`), skipping any version already live on `crates.io` and waiting for index propagation between dependent crates.
+   - Publishes all 8 workspace crates in topological order (``mailox` (and each sibling engine publishes its own single crate: `mxwire`, `mxshield`, `dovecrate`, `davbay`)`), skipping any version already live on `crates.io` and waiting for index propagation between dependent crates.
 5. **Creates Git Tag & GitHub Release:**
    - Pushes annotated tag `vX.Y.Z` and creates GitHub Release `vX.Y.Z` with auto-generated release notes and attached tarball + `SHA256SUMS.txt`.
 

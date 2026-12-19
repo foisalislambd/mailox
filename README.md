@@ -77,12 +77,18 @@ Each protocol engine lives in its own standalone, `#![forbid(unsafe_code)]` Rust
 
 - **Mail-Native Ops Admin Console (`/admin`):** Live 5-engine status strip, 24-hour mail flow, Domains & DNS checklist (`MX`, `SPF`, `DKIM` generate/rotate, `DMARC`, `MTA-STS`, `SRV`), Mailbox inspector drawer, Mail Queue control, split-pane Quarantine inspector, Routing/Relayhosts/TLS Policy maps, RBAC Domain Admins, and Audit Logs.
 - **Fast, Modern Webmail, Calendar & Contacts (`/webmail`, `/calendar`, `/contacts`):** 3-pane JMAP inbox with clickable `SPF · DKIM · DMARC · MxShield` authentication trust popover, inline quick reply, interactive Month/Week/Day CalDAV calendar grid, and 2-pane CardDAV contacts—switchable in one click via the App Rail or `Ctrl+K`.
-- **Automatic TLS & Zero-Downtime SNI Reload:** Built-in RFC 8555 ACME v2 HTTP-01 client (`mailox-tls`) with `rustls`, shared read-only certificates across `mailox`, `mxwire`, and `dovecrate`, and `POST /api/v1/tls/reload`.
+- **Automatic TLS & Zero-Downtime SNI Reload:** Built-in RFC 8555 ACME v2 HTTP-01 client (`src/tls/`) with `rustls`, shared read-only certificates across `mailox`, `mxwire`, and `dovecrate`, and `POST /api/v1/tls/reload`.
 - **Zero-Trust Security by Default:** `#![forbid(unsafe_code)]`, Argon2id password hashing, SHA-256 hashed API keys & sessions, RFC 6238 TOTP & WebAuthn 2FA, per-protocol App Passwords, OAuth2/OIDC (PKCE S256 + JWKS), Valkey brute-force IP banning + sliding-window rate limits, HSTS/CSP/CSRF headers, and non-root containers.
 - **Client Autodiscovery:** Native Microsoft Outlook Autodiscover XML, Mozilla Thunderbird Autoconfig XML, Apple iOS/macOS `.mobileconfig`, and RFC 8461 `/.well-known/mta-sts.txt`.
 - **Observability & Verified Backups:** Built-in Watchdog health probes, Prometheus `/metrics`, Webhook/Pushover/SMTP alerts, and SHA-256-verified `mailox backup` / `mailox restore` archives.
 
 ---
+
+## Install
+
+```bash
+cargo install mailox
+```
 
 ## Quick Start
 

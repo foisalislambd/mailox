@@ -1,0 +1,501 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::core::error::{MailoxError, Result};
+
+/// Top-level Mailox configuration loaded from TOML with environment variable overrides.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MailoxConfig {
+    pub server: ServerConfig,
+    pub database: DatabaseConfig,
+    pub cache: CacheConfig,
+    pub tls: TlsConfig,
+    pub guard: GuardConfig,
+    pub engines: EnginesConfig,
+    pub scheduler: SchedulerConfig,
+    pub alerts: AlertsConfig,
+    pub maintenance: MaintenanceConfig,
+    pub mta_sts: MtaStsConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerConfig {
+    pub hostname: String,
+    pub display_name: String,
+    pub bind_http: String,
+    pub bind_https: String,
+    pub public_url: String,
+    pub admin_email: String,
+    pub bootstrap_api_key: Option<String>,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            hostname: "mail.example.com".to_string(),
+            display_name: "Mailox Mail Server".to_string(),
+            bind_http: "0.0.0.0:8080".to_string(),
+            bind_https: "0.0.0.0:8443".to_string(),
+            public_url: "https://mail.example.com".to_string(),
+            admin_email: "postmaster@example.com".to_string(),
+            bootstrap_api_key: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DatabaseConfig {
+    pub url: String,
+    pub max_connections: u32,
+    pub min_connections: u32,
+    pub connect_timeout_secs: u64,
+}
+
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            url: "postgres://mailox:mailox@127.0.0.1:5432/mailox".to_string(),
+            max_connections: 20,
+            min_connections: 2,
+            connect_timeout_secs: 10,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CacheConfig {
+    pub url: String,
+    pub key_prefix: String,
+}
+
+impl Default for CacheConfig {
+    fn default() -> Self {
+        Self {
+            url: "redis://127.0.0.1:6379/0".to_string(),
+            key_prefix: "mailox".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TlsConfig {
+    pub enabled: bool,
+    pub acme_enabled: bool,
+    pub acme_directory_url: String,
+    pub acme_email: String,
+    pub cert_dir: String,
+    pub domains: Vec<String>,
+    pub renew_before_days: u32,
+}
+
+impl Default for TlsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            acme_enabled: false,
+            acme_directory_url: "https://acme-v02.api.letsencrypt.org/directory".to_string(),
+            acme_email: "postmaster@example.com".to_string(),
+            cert_dir: "./certs".to_string(),
+            domains: vec!["mail.example.com".to_string()],
+            renew_before_days: 30,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GuardConfig {
+    pub enabled: bool,
+    pub max_failures: u32,
+    pub window_secs: u64,
+    pub ban_duration_secs: u64,
+    pub whitelist_cidrs: Vec<String>,
+}
+
+impl Default for GuardConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_failures: 10,
+            window_secs: 600,
+            ban_duration_secs: 3600,
+            whitelist_cidrs: vec!["127.0.0.1/32".to_string(), "::1/128".to_string()],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnginesConfig {
+    pub smtp: SmtpEngineConfig,
+    pub store: MailStoreEngineConfig,
+    pub spam: SpamEngineConfig,
+    pub dav: DavEngineConfig,
+    pub live_mode: bool,
+    pub mxwire_smtp_addr: String,
+    pub mxwire_queue_dir: PathBuf,
+    pub mxwire_config_dir: PathBuf,
+    pub dovecrate_lmtp_addr: String,
+    pub dovecrate_imap_addr: String,
+    pub dovecrate_jmap_url: String,
+    pub mxshield_http_url: String,
+    pub davbay_http_url: String,
+    pub request_timeout_secs: u64,
+}
+
+impl Default for EnginesConfig {
+    fn default() -> Self {
+        Self {
+            smtp: SmtpEngineConfig::default(),
+            store: MailStoreEngineConfig::default(),
+            spam: SpamEngineConfig::default(),
+            dav: DavEngineConfig::default(),
+            live_mode: false,
+            mxwire_smtp_addr: "127.0.0.1:2525".into(),
+            mxwire_queue_dir: PathBuf::from("./data/mxwire/queue"),
+            mxwire_config_dir: PathBuf::from("./data/mxwire/config"),
+            dovecrate_lmtp_addr: "127.0.0.1:2424".into(),
+            dovecrate_imap_addr: "127.0.0.1:1143".into(),
+            dovecrate_jmap_url: "http://127.0.0.1:8081".into(),
+            mxshield_http_url: "http://127.0.0.1:11333".into(),
+            davbay_http_url: "http://127.0.0.1:8082".into(),
+            request_timeout_secs: 10,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SmtpEngineConfig {
+    pub enabled: bool,
+    pub bind_smtp: String,
+    pub bind_submission: String,
+    pub bind_submissions: String,
+    pub max_message_size_bytes: usize,
+}
+
+impl Default for SmtpEngineConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            bind_smtp: "0.0.0.0:25".to_string(),
+            bind_submission: "0.0.0.0:587".to_string(),
+            bind_submissions: "0.0.0.0:465".to_string(),
+            max_message_size_bytes: 50 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MailStoreEngineConfig {
+    pub enabled: bool,
+    pub bind_imap: String,
+    pub bind_imaps: String,
+    pub bind_lmtp: String,
+    pub bind_pop3s: String,
+    pub bind_sieve: String,
+    pub data_dir: String,
+    pub jmap_enabled: bool,
+}
+
+impl Default for MailStoreEngineConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            bind_imap: "0.0.0.0:143".to_string(),
+            bind_imaps: "0.0.0.0:993".to_string(),
+            bind_lmtp: "127.0.0.1:24".to_string(),
+            bind_pop3s: "0.0.0.0:995".to_string(),
+            bind_sieve: "0.0.0.0:4190".to_string(),
+            data_dir: "./data/maildir".to_string(),
+            jmap_enabled: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpamEngineConfig {
+    pub enabled: bool,
+    pub reject_threshold: f32,
+    pub add_header_threshold: f32,
+    pub greylist_enabled: bool,
+    pub clamd_address: Option<String>,
+}
+
+impl Default for SpamEngineConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            reject_threshold: 15.0,
+            add_header_threshold: 6.0,
+            greylist_enabled: true,
+            clamd_address: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DavEngineConfig {
+    pub enabled: bool,
+    pub bind_addr: String,
+}
+
+impl Default for DavEngineConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            bind_addr: "127.0.0.1:8081".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SchedulerConfig {
+    pub health_check_interval_secs: u64,
+    pub quarantine_retention_days: u32,
+    pub session_cleanup_interval_secs: u64,
+    pub audit_retention_days: u32,
+}
+
+impl Default for SchedulerConfig {
+    fn default() -> Self {
+        Self {
+            health_check_interval_secs: 30,
+            quarantine_retention_days: 14,
+            session_cleanup_interval_secs: 300,
+            audit_retention_days: 90,
+        }
+    }
+}
+
+/// Watchdog alert notification targets (Webhook, Pushover, and Email).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlertsConfig {
+    pub webhook_url: Option<String>,
+    pub pushover_api_url: String,
+    pub pushover_token: Option<String>,
+    pub pushover_user: Option<String>,
+    pub alert_email_to: Option<String>,
+    pub alert_email_from: String,
+    pub cooldown_secs: u64,
+}
+
+impl Default for AlertsConfig {
+    fn default() -> Self {
+        Self {
+            webhook_url: None,
+            pushover_api_url: "https://api.pushover.net/1/messages.json".into(),
+            pushover_token: None,
+            pushover_user: None,
+            alert_email_to: None,
+            alert_email_from: "watchdog@mail.example.com".into(),
+            cooldown_secs: 300,
+        }
+    }
+}
+
+/// Background maintenance thresholds and retention settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MaintenanceConfig {
+    pub quota_warn_percent: u8,
+    pub quarantine_retention_days: u32,
+    pub quarantine_digest_enabled: bool,
+    pub backup_dir: PathBuf,
+    pub backup_enabled: bool,
+}
+
+impl Default for MaintenanceConfig {
+    fn default() -> Self {
+        Self {
+            quota_warn_percent: 80,
+            quarantine_retention_days: 14,
+            quarantine_digest_enabled: true,
+            backup_dir: PathBuf::from("./data/backups"),
+            backup_enabled: false,
+        }
+    }
+}
+
+/// Default RFC 8461 MTA-STS policy parameters served at /.well-known/mta-sts.txt.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MtaStsConfig {
+    pub default_mode: String,
+    pub default_max_age: u64,
+}
+
+impl Default for MtaStsConfig {
+    fn default() -> Self {
+        Self {
+            default_mode: "testing".into(),
+            default_max_age: 86_400,
+        }
+    }
+}
+
+impl MailoxConfig {
+    /// Load configuration from a TOML file and apply `MAILOX_*` environment variable overrides.
+    pub fn load_from_path(path: impl AsRef<Path>) -> Result<Self> {
+        let raw = std::fs::read_to_string(path.as_ref())
+            .map_err(|e| MailoxError::Config(format!("failed to read config file: {e}")))?;
+        let mut cfg = Self::parse_toml(&raw)?;
+        cfg.apply_env_overrides();
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    /// Parse configuration from a TOML string.
+    pub fn parse_toml(raw: &str) -> Result<Self> {
+        let cfg: Self = toml::from_str(raw)
+            .map_err(|e| MailoxError::Config(format!("invalid TOML config: {e}")))?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    /// Apply common environment variable overrides (`MAILOX_DATABASE_URL`, `MAILOX_CACHE_URL`, etc.).
+    pub fn apply_env_overrides(&mut self) {
+        if let Ok(v) = std::env::var("MAILOX_HOSTNAME") {
+            if !v.is_empty() {
+                self.server.hostname = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_BIND_HTTP") {
+            if !v.is_empty() {
+                self.server.bind_http = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_PUBLIC_URL") {
+            if !v.is_empty() {
+                self.server.public_url = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_DATABASE_URL") {
+            if !v.is_empty() {
+                self.database.url = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_CACHE_URL") {
+            if !v.is_empty() {
+                self.cache.url = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_BOOTSTRAP_API_KEY") {
+            if !v.is_empty() {
+                self.server.bootstrap_api_key = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_MXWIRE_SMTP_ADDR") {
+            if !v.is_empty() {
+                self.engines.mxwire_smtp_addr = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_DOVECRATE_LMTP_ADDR") {
+            if !v.is_empty() {
+                self.engines.dovecrate_lmtp_addr = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_DOVECRATE_JMAP_URL") {
+            if !v.is_empty() {
+                self.engines.dovecrate_jmap_url = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_MXSHIELD_HTTP_URL") {
+            if !v.is_empty() {
+                self.engines.mxshield_http_url = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_DAVBAY_HTTP_URL") {
+            if !v.is_empty() {
+                self.engines.davbay_http_url = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_LIVE_ENGINES") {
+            self.engines.live_mode = matches!(v.as_str(), "1" | "true" | "TRUE" | "yes");
+        }
+    }
+
+    /// Validate critical configuration invariants.
+    pub fn validate(&self) -> Result<()> {
+        if self.server.hostname.trim().is_empty() {
+            return Err(MailoxError::Config(
+                "server.hostname must not be empty".into(),
+            ));
+        }
+        if self.database.max_connections == 0 {
+            return Err(MailoxError::Config(
+                "database.max_connections must be greater than 0".into(),
+            ));
+        }
+        if self.guard.max_failures == 0 {
+            return Err(MailoxError::Config(
+                "guard.max_failures must be greater than 0".into(),
+            ));
+        }
+        if self.engines.spam.add_header_threshold >= self.engines.spam.reject_threshold {
+            return Err(MailoxError::Config(
+                "engines.spam.add_header_threshold must be less than reject_threshold".into(),
+            ));
+        }
+        if self.maintenance.quota_warn_percent == 0 || self.maintenance.quota_warn_percent > 100 {
+            return Err(MailoxError::Config(
+                "maintenance.quota_warn_percent must be between 1 and 100".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_is_valid() {
+        let cfg = MailoxConfig::default();
+        assert!(cfg.validate().is_ok());
+        assert_eq!(cfg.server.hostname, "mail.example.com");
+        assert!(cfg.guard.enabled);
+    }
+
+    #[test]
+    fn parse_partial_toml_uses_defaults() {
+        let toml = r#"
+[server]
+hostname = "mx.foisal.org"
+bind_http = "127.0.0.1:9000"
+
+[guard]
+max_failures = 5
+ban_duration_secs = 1800
+"#;
+        let cfg = MailoxConfig::parse_toml(toml).expect("valid config");
+        assert_eq!(cfg.server.hostname, "mx.foisal.org");
+        assert_eq!(cfg.server.bind_http, "127.0.0.1:9000");
+        assert_eq!(cfg.guard.max_failures, 5);
+        assert_eq!(cfg.guard.ban_duration_secs, 1800);
+        assert_eq!(cfg.database.max_connections, 20);
+    }
+
+    #[test]
+    fn invalid_spam_thresholds_fail_validation() {
+        let toml = "
+[engines.spam]
+add_header_threshold = 20.0
+reject_threshold = 10.0
+";
+        let err = MailoxConfig::parse_toml(toml).unwrap_err();
+        assert!(err.to_string().contains("add_header_threshold"));
+    }
+}
