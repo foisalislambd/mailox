@@ -42,13 +42,13 @@ cast_precision_loss = "allow"
 cast_possible_wrap = "allow"
 
 [workspace.dependencies]
-mailox-core = { path = "crates/mailox-core" }
-mailox-db = { path = "crates/mailox-db" }
-mailox-guard = { path = "crates/mailox-guard" }
-mailox-tls = { path = "crates/mailox-tls" }
-mailox-autodiscover = { path = "crates/mailox-autodiscover" }
-mailox-api = { path = "crates/mailox-api" }
-mailox-scheduler = { path = "crates/mailox-scheduler" }
+mailox-core = { version = "0.1.0", path = "crates/mailox-core" }
+mailox-db = { version = "0.1.0", path = "crates/mailox-db" }
+mailox-guard = { version = "0.1.0", path = "crates/mailox-guard" }
+mailox-tls = { version = "0.1.0", path = "crates/mailox-tls" }
+mailox-autodiscover = { version = "0.1.0", path = "crates/mailox-autodiscover" }
+mailox-api = { version = "0.1.0", path = "crates/mailox-api" }
+mailox-scheduler = { version = "0.1.0", path = "crates/mailox-scheduler" }
 
 anyhow = "1"
 argon2 = "0.5"

@@ -34,7 +34,10 @@ When `VERSION.md > latest_tag`, `.github/workflows/release.yml` automatically:
    - `ghcr.io/foisalislambd/mailox:vX.Y.Z` (immutable exact version)
    - `ghcr.io/foisalislambd/mailox:X.Y` (rolling minor tag)
    - `ghcr.io/foisalislambd/mailox:latest`
-4. **Creates Git Tag & GitHub Release:**
+4. **Publishes Workspace Crates to crates.io (Trusted Publishing / OIDC):**
+   - Authenticates via `rust-lang/crates-io-auth-action@v1` using GitHub Actions OIDC (`permissions: id-token: write`)—no long-lived `CARGO_REGISTRY_TOKEN` secret required.
+   - Publishes all 8 workspace crates in topological order (`mailox-core`, `mailox-autodiscover`, `mailox-db`, `mailox-guard`, `mailox-tls`, `mailox-scheduler`, `mailox-api`, `mailox-cli`), skipping any version already live on `crates.io` and waiting for index propagation between dependent crates.
+5. **Creates Git Tag & GitHub Release:**
    - Pushes annotated tag `vX.Y.Z` and creates GitHub Release `vX.Y.Z` with auto-generated release notes and attached tarball + `SHA256SUMS.txt`.
 
 ---
@@ -44,7 +47,7 @@ When `VERSION.md > latest_tag`, `.github/workflows/release.yml` automatically:
 ```bash
 # 1. Bump VERSION.md and Cargo.toml together
 printf '0.2.0\n' > VERSION.md
-# Update version = "0.2.0" in Cargo.toml (and web/package.json if desired)
+# Update [workspace.package].version AND internal [workspace.dependencies] mailox-* versions to "0.2.0" in Cargo.toml
 
 # 2. Verify locally
 cargo fmt --all -- --check
@@ -60,3 +63,16 @@ git push origin main
 ```
 
 For a synchronized suite release across all 5 engines, bump `VERSION.md` + `Cargo.toml` to the same `X.Y.Z` in `mxwire`, `mxshield`, `dovecrate`, `davbay`, and `mailox`. Operators can then pin `MAILOX_VERSION=vX.Y.Z` in `/opt/mailox/.env` and run `docker compose pull && docker compose up -d`.
+
+---
+
+## 4. crates.io Trusted Publishing (OIDC) Setup
+
+Each crate in the workspace is configured for passwordless GitHub Actions OIDC publishing via `rust-lang/crates-io-auth-action@v1`:
+
+- **Repository owner:** `foisalislambd`
+- **Repository name:** `mailox`
+- **Workflow filename:** `release.yml`
+- **Environment:** _(leave blank)_
+
+Verify or manage the Trusted Publisher binding per crate at `https://crates.io/crates/<crate-name>/settings`.
