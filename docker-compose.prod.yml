@@ -1,7 +1,8 @@
 # Production override — use with:
-#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#   docker compose --env-file /opt/mailox/.env -f docker-compose.yml -f docker-compose.prod.yml up -d
+# Pin a specific release tag (e.g. MAILOX_VERSION=v0.1.0 in .env) for reproducible deployments.
 # Optional ClamAV:
-#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile clamav up -d
+#   docker compose --env-file /opt/mailox/.env -f docker-compose.yml -f docker-compose.prod.yml --profile clamav up -d
 
 x-logging: &prod-logging
   driver: json-file
@@ -11,6 +12,7 @@ x-logging: &prod-logging
 
 services:
   mailox:
+    image: ${MAILOX_IMAGE:-ghcr.io/foisalislambd/mailox:${MAILOX_VERSION:-latest}}
     read_only: true
     tmpfs:
       - /tmp:size=64m,noexec,nosuid
@@ -29,6 +31,7 @@ services:
           memory: 1G
 
   mxwire:
+    image: ${MXWIRE_IMAGE:-ghcr.io/foisalislambd/mxwire:${MAILOX_VERSION:-latest}}
     logging: *prod-logging
     deploy:
       resources:
@@ -37,6 +40,7 @@ services:
           memory: 1G
 
   dovecrate:
+    image: ${DOVECRATE_IMAGE:-ghcr.io/foisalislambd/dovecrate:${MAILOX_VERSION:-latest}}
     logging: *prod-logging
     deploy:
       resources:
@@ -45,6 +49,7 @@ services:
           memory: 2G
 
   mxshield:
+    image: ${MXSHIELD_IMAGE:-ghcr.io/foisalislambd/mxshield:${MAILOX_VERSION:-latest}}
     logging: *prod-logging
     deploy:
       resources:
@@ -53,6 +58,7 @@ services:
           memory: 1G
 
   davbay:
+    image: ${DAVBAY_IMAGE:-ghcr.io/foisalislambd/davbay:${MAILOX_VERSION:-latest}}
     logging: *prod-logging
     deploy:
       resources:

@@ -14,10 +14,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY Cargo.toml rustfmt.toml ./
+COPY Cargo.toml Cargo.lock rustfmt.toml ./
 COPY crates ./crates
 
-RUN cargo build --release --bin mailox \
+RUN cargo build --release --locked --bin mailox \
     && strip /app/target/release/mailox
 
 FROM debian:bookworm-slim AS runtime

@@ -6,7 +6,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: ${MAILOX_IMAGE:-mailox:latest}
+    image: ${MAILOX_IMAGE:-ghcr.io/foisalislambd/mailox:${MAILOX_VERSION:-latest}}
     container_name: mailox
     restart: unless-stopped
     security_opt:
@@ -57,7 +57,7 @@ services:
 
   # 2. mxwire — SMTP / Submission / SMTPS / DANE / Milter MTA engine
   mxwire:
-    image: ${MXWIRE_IMAGE:-ghcr.io/foisalislambd/mxwire:latest}
+    image: ${MXWIRE_IMAGE:-ghcr.io/foisalislambd/mxwire:${MAILOX_VERSION:-latest}}
     container_name: mailox-mxwire
     restart: unless-stopped
     security_opt:
@@ -94,7 +94,7 @@ services:
 
   # 3. dovecrate — IMAP4rev2 / IMAPS / POP3S / LMTP / ManageSieve / JMAP mail store
   dovecrate:
-    image: ${DOVECRATE_IMAGE:-ghcr.io/foisalislambd/dovecrate:latest}
+    image: ${DOVECRATE_IMAGE:-ghcr.io/foisalislambd/dovecrate:${MAILOX_VERSION:-latest}}
     container_name: mailox-dovecrate
     restart: unless-stopped
     security_opt:
@@ -130,7 +130,7 @@ services:
 
   # 4. mxshield — Anti-Spam, SPF/DKIM/DMARC/ARC/BIMI, Bayes & Milter v6 engine
   mxshield:
-    image: ${MXSHIELD_IMAGE:-ghcr.io/foisalislambd/mxshield:latest}
+    image: ${MXSHIELD_IMAGE:-ghcr.io/foisalislambd/mxshield:${MAILOX_VERSION:-latest}}
     container_name: mailox-mxshield
     restart: unless-stopped
     security_opt:
@@ -156,7 +156,7 @@ services:
 
   # 5. davbay — CalDAV (RFC 4791) & CardDAV (RFC 6352) groupware engine
   davbay:
-    image: ${DAVBAY_IMAGE:-ghcr.io/foisalislambd/davbay:latest}
+    image: ${DAVBAY_IMAGE:-ghcr.io/foisalislambd/davbay:${MAILOX_VERSION:-latest}}
     container_name: mailox-davbay
     restart: unless-stopped
     security_opt:

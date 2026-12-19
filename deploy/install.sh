@@ -50,11 +50,12 @@ MAILOX_BOOTSTRAP_API_KEY=${API_KEY}
 MAILOX_TLS_ENABLED=true
 MAILOX_ACME_ENABLED=true
 
-MAILOX_IMAGE=ghcr.io/foisalislambd/mailox:latest
-MXWIRE_IMAGE=ghcr.io/foisalislambd/mxwire:latest
-DOVECRATE_IMAGE=ghcr.io/foisalislambd/dovecrate:latest
-MXSHIELD_IMAGE=ghcr.io/foisalislambd/mxshield:latest
-DAVBAY_IMAGE=ghcr.io/foisalislambd/davbay:latest
+MAILOX_VERSION=${MAILOX_VERSION:-latest}
+MAILOX_IMAGE=ghcr.io/foisalislambd/mailox:\${MAILOX_VERSION}
+MXWIRE_IMAGE=ghcr.io/foisalislambd/mxwire:\${MAILOX_VERSION}
+DOVECRATE_IMAGE=ghcr.io/foisalislambd/dovecrate:\${MAILOX_VERSION}
+MXSHIELD_IMAGE=ghcr.io/foisalislambd/mxshield:\${MAILOX_VERSION}
+DAVBAY_IMAGE=ghcr.io/foisalislambd/davbay:\${MAILOX_VERSION}
 EOF
   chmod 600 "${ENV_FILE}"
   log "Generated ${ENV_FILE} with mode 0600."

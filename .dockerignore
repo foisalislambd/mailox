@@ -1,9 +1,11 @@
 .git
 .github
 target
+dist
 deploy
 docs
 tools
+scripts
 .env
 .env.*
 *.tar.gz
@@ -12,3 +14,4 @@ PROGRESS.md
 FEATURES.tsv
 AGENTS.md
 CONTRIBUTING.md
+VERSION.md

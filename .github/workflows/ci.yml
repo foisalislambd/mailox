@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -Dwarnings
@@ -19,6 +23,20 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Verify VERSION.md matches Cargo.toml
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys, tomllib
+          raw = pathlib.Path("VERSION.md").read_text(encoding="utf-8")
+          ver = next((line.strip().lstrip("v") for line in raw.splitlines() if line.strip()), "")
+          if not re.fullmatch(r"\d+\.\d+\.\d+", ver):
+              sys.exit(f"Invalid VERSION.md value: {ver!r}")
+          cargo = tomllib.loads(pathlib.Path("Cargo.toml").read_text(encoding="utf-8"))
+          cargo_ver = cargo.get("workspace", {}).get("package", {}).get("version") or cargo.get("package", {}).get("version")
+          if cargo_ver != ver:
+              sys.exit(f"Version mismatch: VERSION.md={ver} vs Cargo.toml={cargo_ver}")
+          print(f"VERSION.md and Cargo.toml both match {ver}")
+          PY
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run Clippy
