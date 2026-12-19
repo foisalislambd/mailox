@@ -134,7 +134,7 @@ mod tests {
         assert_eq!(key.selector, "mailox");
         assert_eq!(key.algorithm, DkimAlgorithm::Ed25519);
         assert!(key.dns_txt_record.starts_with("v=DKIM1; k=ed25519; p="));
-        assert!(!key.public_key_b64.is_empty());
+        assert_ne!(key.public_key_b64.len(), 0);
         assert!(key.private_key_pem.contains("PRIVATE KEY"));
     }
 

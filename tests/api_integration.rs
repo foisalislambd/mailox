@@ -442,7 +442,7 @@ async fn domain_admin_rbac_scopes_access_and_logs_audit() {
         .await
         .unwrap();
     assert_eq!(audit.status(), StatusCode::OK);
-    assert!(!read_json(audit).await.as_array().unwrap().is_empty());
+    assert_ne!(read_json(audit).await.as_array().unwrap().len(), 0);
 }
 
 #[tokio::test]
