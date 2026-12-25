@@ -411,7 +411,18 @@ function parseAddresses(list: string[]): JmapAddress[] {
 
 /** Email/set create payload shared by send + draft-save. */
 function composeCreate(input: ComposeInput, draftsId: string): Record<string, unknown> {
-  const emailCreate = composeCreate(input, draftsId);
+  const emailCreate: Record<string, unknown> = {
+    mailboxIds: { [draftsId]: true },
+    keywords: { $draft: true },
+    to: parseAddresses(input.to),
+    subject: input.subject,
+    bodyStructure: { type: "text/plain", partId: "body" },
+    bodyValues: { body: { value: input.body } },
+  };
+  if (input.cc.length) emailCreate.cc = parseAddresses(input.cc);
+  if (input.bcc.length) emailCreate.bcc = parseAddresses(input.bcc);
+  if (input.inReplyTo) emailCreate.inReplyTo = [input.inReplyTo];
+  if (input.references?.length) emailCreate.references = input.references;
   if (input.attachments?.length) {
     emailCreate.attachments = input.attachments.map((a) => ({
       blobId: a.blobId,
@@ -437,18 +448,7 @@ export async function jmapSendEmail(
   if (!draftsId) {
     throw new Error("No Drafts mailbox exists on the server, so mail cannot be composed/sent.");
   }
-  const emailCreate: Record<string, unknown> = {
-    mailboxIds: { [draftsId]: true },
-    keywords: { $draft: true },
-    to: parseAddresses(input.to),
-    subject: input.subject,
-    bodyStructure: { type: "text/plain", partId: "body" },
-    bodyValues: { body: { value: input.body } },
-  };
-  if (input.cc.length) emailCreate.cc = parseAddresses(input.cc);
-  if (input.bcc.length) emailCreate.bcc = parseAddresses(input.bcc);
-  if (input.inReplyTo) emailCreate.inReplyTo = [input.inReplyTo];
-  if (input.references?.length) emailCreate.references = input.references;
+  const emailCreate = composeCreate(input, draftsId);
 
   const createResponses = await jmap([["Email/set", { create: { draft: emailCreate } }, "c"]]);
   const createArgs = responseFor(createResponses, "c");
