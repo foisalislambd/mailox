@@ -400,11 +400,8 @@ async fn run_server(cfg: MailoxConfig, in_memory: bool) -> Result<()> {
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let sched_handle = scheduler.spawn(shutdown_rx);
 
-    let autodiscover = AutodiscoverConfig {
-        hostname: cfg.server.hostname.clone(),
-        display_name: cfg.server.display_name.clone(),
-        ..AutodiscoverConfig::default()
-    };
+    let autodiscover =
+        AutodiscoverConfig::from_server(&cfg.server.hostname, &cfg.server.display_name);
 
     let bind_addr = cfg.server.bind_http.clone();
     let provisioner = if in_memory {
@@ -435,6 +432,20 @@ async fn run_server(cfg: MailoxConfig, in_memory: bool) -> Result<()> {
     {
         let sync_state = state.clone();
         tokio::spawn(async move {
+            // Backfill DMARC report mailboxes for domains created before
+            // auto-provisioning existed, then sync routing once.
+            if let Ok(domains) = sync_state.repo.list_domains().await {
+                for domain in domains.iter().filter(|d| d.active) {
+                    if let Some(warning) = mailox::api::routes::domains::ensure_dmarc_mailbox(
+                        &sync_state,
+                        &domain.domain,
+                    )
+                    .await
+                    {
+                        tracing::warn!(domain = %domain.domain, %warning, "dmarc mailbox backfill warning");
+                    }
+                }
+            }
             if let Err(err) = sync_state.sync_mxwire().await {
                 tracing::error!(%err, "startup mxwire sync failed");
             } else {

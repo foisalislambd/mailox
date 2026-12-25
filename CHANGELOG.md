@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.14 — queue shrink, autodiscovery, DMARC mailbox (live-test bugfix)
+
+- Mail queue view no longer lists delivered/bounced mail forever:
+  terminal queue files are filtered from `GET /api/v1/mailq` (mxwire
+  0.2.5 also deletes them after delivery/bounce and purges legacy
+  leftovers on startup), so the queue shrinks after delivery.
+- Autoconfig/autodiscover/mobileconfig now return real settings:
+  mail domain derived from the service Host / email / server hostname
+  (`mail.tufily.com` -> `tufily.com`, not the mail hostname itself),
+  panel display name with example-config placeholders replaced by a
+  domain-derived name, and `/.well-known/caldav|carddav` redirects to
+  `https://<hostname>/dav` instead of the `mail.example.com`
+  placeholder. Installer generates `mailox.toml` with real
+  hostname/domain/admin/display values; `MAILOX_DISPLAY_NAME` env
+  override added.
+- DMARC report mailbox: `dmarc@<domain>` (the published `rua=`
+  address) is auto-created and provisioned when a domain is created,
+  and backfilled for existing domains on startup, so aggregate
+  reports stop bouncing. Generated password is never stored/logged;
+  reset it in the panel to read reports.
 ## 0.2.13 — CalDAV/CardDAV public path fixed
 
 - Traefik now routes `https://<mail-host>/dav/*` and

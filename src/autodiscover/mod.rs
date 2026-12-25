@@ -16,6 +16,50 @@ pub struct AutodiscoverConfig {
     pub dav_url: String,
 }
 
+impl AutodiscoverConfig {
+    /// Build from the real server hostname/display name. The DAV URL is
+    /// derived from the hostname — never the `mail.example.com` default
+    /// (that placeholder leaked into `/.well-known/caldav` redirects).
+    pub fn from_server(hostname: &str, display_name: &str) -> Self {
+        Self {
+            hostname: hostname.to_string(),
+            display_name: resolve_display_name(display_name, hostname),
+            dav_url: format!("https://{hostname}/dav"),
+            ..Self::default()
+        }
+    }
+}
+
+/// Mail domain for a server hostname: `mail.tufily.com` -> `tufily.com`.
+/// Other hostnames are returned unchanged.
+pub fn mail_domain_from_hostname(hostname: &str) -> String {
+    let host = hostname
+        .trim()
+        .trim_end_matches('.')
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match host.strip_prefix("mail.") {
+        Some(domain) if domain.contains('.') => domain.to_string(),
+        _ => host,
+    }
+}
+
+/// Placeholder display names shipped in example configs must never reach
+/// clients; derive a real one from the mail domain instead.
+pub fn resolve_display_name(display_name: &str, hostname: &str) -> String {
+    let name = display_name.trim();
+    let placeholder = name.is_empty()
+        || name.eq_ignore_ascii_case("example mailox server")
+        || name.eq_ignore_ascii_case("example mail server");
+    if placeholder {
+        format!("{} Mail", mail_domain_from_hostname(hostname))
+    } else {
+        name.to_string()
+    }
+}
+
 impl Default for AutodiscoverConfig {
     fn default() -> Self {
         Self {
@@ -352,6 +396,25 @@ mod tests {
         let xml = thunderbird_autoconfig_xml("foisal.org", &AutodiscoverConfig::default());
         assert!(xml.contains(r#"<emailProvider id="foisal.org">"#));
         assert!(xml.contains("<socketType>SSL</socketType>"));
+    }
+
+    #[test]
+    fn from_server_derives_domain_display_and_dav_url() {
+        let cfg = AutodiscoverConfig::from_server("mail.tufily.com", "Example Mailox Server");
+        assert_eq!(cfg.hostname, "mail.tufily.com");
+        assert_eq!(cfg.display_name, "tufily.com Mail");
+        assert_eq!(cfg.dav_url, "https://mail.tufily.com/dav");
+        assert_eq!(mail_domain_from_hostname("mail.tufily.com"), "tufily.com");
+        assert_eq!(mail_domain_from_hostname("mx.other.org"), "mx.other.org");
+        assert_eq!(
+            resolve_display_name("Tufily Mail", "mail.tufily.com"),
+            "Tufily Mail"
+        );
+        let xml = thunderbird_autoconfig_xml(&mail_domain_from_hostname(&cfg.hostname), &cfg);
+        assert!(xml.contains("<domain>tufily.com</domain>"));
+        assert!(xml.contains("<displayName>tufily.com Mail</displayName>"));
+        assert!(xml.contains("<hostname>mail.tufily.com</hostname>"));
+        assert!(!xml.contains("example"));
     }
 
     #[test]

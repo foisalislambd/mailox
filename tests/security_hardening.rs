@@ -799,8 +799,18 @@ async fn domain_admin_rbac_scoping_across_resources() {
         .await
         .unwrap();
     let listed = body_json(resp).await;
-    assert_eq!(listed.as_array().unwrap().len(), 1);
-    assert_eq!(listed[0]["username"], "alice@alpha.test");
+    // alice + auto-created dmarc@alpha.test; nothing from beta.test
+    assert_eq!(listed.as_array().unwrap().len(), 2);
+    assert!(listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["username"] == "alice@alpha.test"));
+    assert!(listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m["domain"] == "alpha.test"));
     assert_eq!(
         status(
             "GET",

@@ -140,6 +140,19 @@ async fn full_admin_crud_lifecycle_works() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
 
+    // 1b. DMARC rua mailbox auto-created with the domain
+    let resp = app
+        .clone()
+        .oneshot(api_req(
+            "GET",
+            "/api/v1/mailboxes/dmarc@foisal.org",
+            "test-secret-key",
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
     // 2. Create mailbox
     let resp = app
         .clone()

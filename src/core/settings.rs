@@ -54,7 +54,11 @@ pub fn effective_settings(
 ) -> OperatorSettings {
     let get = |key: &str| stored.get(key).cloned();
     OperatorSettings {
-        display_name: get("display_name").unwrap_or_else(|| cfg.server.display_name.clone()),
+        // Example-config placeholders never surface as the real name.
+        display_name: crate::autodiscover::resolve_display_name(
+            &get("display_name").unwrap_or_else(|| cfg.server.display_name.clone()),
+            &cfg.server.hostname,
+        ),
         admin_email: get("admin_email").unwrap_or_else(|| cfg.server.admin_email.clone()),
         hostname: cfg.server.hostname.clone(),
         public_url: cfg.server.public_url.clone(),
@@ -220,11 +224,18 @@ mod tests {
 
         let cfg = MailoxConfig::default();
         let mut stored = BTreeMap::new();
-        stored.insert("display_name".to_string(), "Example Mail".to_string());
+        stored.insert("display_name".to_string(), "Acme Mail".to_string());
         stored.insert("mta_sts_mode".to_string(), "enforce".to_string());
         let eff = effective_settings(&cfg, &stored);
-        assert_eq!(eff.display_name, "Example Mail");
+        assert_eq!(eff.display_name, "Acme Mail");
         assert_eq!(eff.mta_sts_mode, "enforce");
         assert_eq!(eff.hostname, cfg.server.hostname);
+
+        // Placeholder from the example config is replaced by a derived name.
+        let mut cfg2 = MailoxConfig::default();
+        cfg2.server.hostname = "mail.tufily.com".to_string();
+        cfg2.server.display_name = "Example Mailox Server".to_string();
+        let eff2 = effective_settings(&cfg2, &BTreeMap::new());
+        assert_eq!(eff2.display_name, "tufily.com Mail");
     }
 }

@@ -213,7 +213,7 @@ after base64 encoding.
 | Binary file | 10 MiB | ✅ received, hash identical |
 | Binary file, near limit | 18.8 MB (25.4 MB raw, 96.9% of limit) | ✅ received, hash identical |
 | Oversize, `SIZE` declared | 20,000,000 B | ✅ cleanly rejected `552 5.3.4 Message size … exceeds fixed maximum 26214400` |
-| Oversize, no `SIZE` declared (raw `DATA`) | 20,000,000 B | ⚠️ connection dropped mid-`DATA` with no SMTP error — a sender cannot tell this from a network failure (bug, see Known issues) |
+| Oversize, no `SIZE` declared (raw `DATA`) | 20,000,000 B | ✅ `552 5.3.4` after the terminating dot, connection stays usable (fixed in mxwire 0.2.5; v0.2.10 dropped the connection when the message used bare-LF lines) |
 | External inbound PDF (port 25, unauthenticated) | — | ✅ greylisted `451` first, accepted on retry ~65 s later, hash identical, delivered to INBOX |
 
 ### Speed
@@ -241,20 +241,14 @@ host; small samples, not a benchmark suite.
 - Backup create/download/restore with state intact; missing-backup restore rejected.
 - App-password create/verify/delete and SMTP login; TOTP enrol/verify/reject/delete.
 - Webmail login, JMAP `Mailbox/get` + `Email/query`; autoconfig/autodiscover
-  and Apple mobileconfig endpoints respond (content issues below).
+  and Apple mobileconfig endpoints respond with real domain/hostname/settings (placeholder content fixed in 0.2.14).
 
 ## Known issues (found in testing, 2026-12-25)
 
-Found in the same live v0.2.10 testing above. We list them here instead of
-hiding them; fixes are planned and this section will shrink as they land.
-
-| Issue | Detail |
-| --- | --- |
-| **CalDAV/CardDAV public path broken** | `https://mail.example.com/dav/...` returns 404 and the webmail DAV proxy returns 401, so external calendar/contacts clients cannot sync yet; `/.well-known/caldav\|carddav` also redirect to a placeholder hostname |
-| **Mail queue list does not shrink** | Delivered messages stay listed as `active` in the queue view, so it keeps growing and cannot be trusted as-is |
-| **Autodiscovery placeholders** | Autoconfig/autodiscover still contain placeholder domain/display-name values, and the `autoconfig`/`autodiscover`/`mta-sts` service hostnames need their DNS records published |
-| **DMARC report mailbox missing** | The published DMARC record points `rua=` at a `dmarc@` mailbox that is not created automatically, so aggregate reports would bounce until you create it (or an alias) |
-| **Oversize mail without `SIZE`** | See Attachments above: dropped connection instead of a clean `552` |
+Found in the same live v0.2.10 testing above. All of the major issues
+from that pass are fixed as of v0.2.14 (recipient reload, CalDAV/CardDAV
+path, vacation/forwarding, app-password IMAP, queue shrink,
+autodiscovery placeholders, DMARC mailbox, oversize-without-SIZE 552).
 
 Smaller findings from the same pass: outbound mail still carries inbound
 `X-MxShield-*` headers and a self `Authentication-Results: … none` header
@@ -278,7 +272,7 @@ Legend: ✅ Works · 🟡 Partial · ❌ Missing · ➕ mailox ahead here.
 | IMAP / POP3 | ✅ dovecrate IMAP4rev1/rev2 (IDLE, CONDSTORE/QRESYNC, SORT/THREAD, ACL, QUOTA), POP3S | ✅ Dovecot, very mature |
 | JMAP | ➕ ✅ native (session, Mailbox/Email/Thread, blob up/download, push); webmail is built on it | ❌ no native JMAP |
 | Webmail / calendar / contacts UI | 🟡 real JMAP webmail + panel calendar/contacts; shallower than SOGo | ✅ SOGo, mature groupware UI |
-| CalDAV / CardDAV | 🟡 davbay engine works, public DAV path broken in v0.2.10 (see Known issues) | ✅ SOGo |
+| CalDAV / CardDAV | ✅ davbay engine, public `/dav` path + well-known redirect fixed in v0.2.13 | ✅ SOGo |
 | ActiveSync / EAS | ❌ missing | 🟡 available in Mailcow (off/limited by default) |
 | Antispam scoring | ✅ mxshield heuristic symbols + thresholds + quarantine; no Lua/custom rules, no per-user/domain settings | ✅ Rspamd, far larger ecosystem |
 | Bayes / greylisting / DNSBL / fuzzy | ✅ Bayes + greylisting; 🟡 DNSBL and fuzzy are basic | ✅ Rspamd modules |
@@ -332,7 +326,7 @@ and being fixed.
 
 ## Status and honest limits
 
-Current release: **0.2.10**. The core flow — panel, login, DNS guidance, provisioning, DKIM signing, anti-spam, webmail, calendar/contacts, backup/restore — is implemented and live-tested. This is not 1.0.0 yet: some Mailcow-parity rows remain partial (for example ARC/SRS call-sites, greylist daemon wiring, per-user spam settings), tracked in the audit reports under `audit/` and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
+Current release: **0.2.14**. The core flow — panel, login, DNS guidance, provisioning, DKIM signing, anti-spam, webmail, calendar/contacts, backup/restore — is implemented and live-tested. This is not 1.0.0 yet: some Mailcow-parity rows remain partial (for example ARC/SRS call-sites, greylist daemon wiring, per-user spam settings), tracked in the audit reports under `audit/` and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
 
 ## License
 

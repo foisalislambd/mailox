@@ -154,8 +154,13 @@ impl MxWireClient {
     fn parse_queue_meta(raw: &str) -> Option<QueuedMessage> {
         let mut msg: QueuedMessage = serde_json::from_str(raw).ok()?;
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) {
-            if v.get("status").and_then(|x| x.as_str()) == Some("held") {
-                msg.held = true;
+            match v.get("status").and_then(|x| x.as_str()) {
+                Some("held") => msg.held = true,
+                // Terminal states are history, not queue: delivered/bounced
+                // mail must not keep the queue view growing forever (legacy
+                // mxwire versions left these files behind).
+                Some("delivered" | "bounced") => return None,
+                _ => {}
             }
         }
         Some(msg)
@@ -574,6 +579,14 @@ mod tests {
             serde_json::to_string(&sample).expect("json"),
         )
         .expect("write");
+        // Terminal leftovers must not appear in the queue view.
+        for (id, status) in [("msg-002", "delivered"), ("msg-003", "bounced")] {
+            let mut done = sample.clone();
+            done.id = id.into();
+            let mut v = serde_json::to_value(&done).expect("value");
+            v["status"] = serde_json::Value::String(status.into());
+            fs::write(qdir.join(format!("{id}.json")), v.to_string()).expect("write done");
+        }
 
         let client = MxWireClient {
             smtp_addr: addr.to_string(),
