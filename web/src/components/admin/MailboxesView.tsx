@@ -24,7 +24,7 @@ function InfoTip({ text, label = "More info" }: { text: string; label?: string }
       </button>
       <span
         role="tooltip"
-        className="pointer-events-none absolute top-full left-0 z-30 mt-1 w-60 max-w-[75vw] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-left text-[11px] leading-relaxed font-normal whitespace-normal text-[var(--text-secondary)] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+        className="pointer-events-none absolute top-full left-0 z-30 mt-1 w-60 max-w-[calc(100vw-3rem)] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-left text-[11px] leading-relaxed font-normal whitespace-normal text-[var(--text-secondary)] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
       >
         {text}
       </span>
@@ -259,8 +259,8 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
       </div>
 
       {inspected && (
-        <div className="fixed inset-0 z-40 flex justify-end bg-black/30 backdrop-blur-[1px]" onClick={() => setInspectedName(null)}>
-          <div onClick={(e) => e.stopPropagation()} className="flex h-full w-full max-w-md flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-lg">
+        <div className="fixed inset-0 z-40 flex justify-end bg-black/30 backdrop-blur-[1px]" role="dialog" aria-modal="true" aria-label={`Mailbox ${inspected.username}`} onClick={() => setInspectedName(null)}>
+          <div onClick={(e) => e.stopPropagation()} className="flex h-dvh w-full max-w-md flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-lg">
             <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-4 sm:px-5">
               <div className="min-w-0">
                 <h2 className="font-mono text-sm font-semibold break-all text-[var(--text-primary)]">{inspected.username}</h2>
@@ -269,7 +269,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
               <button type="button" onClick={() => setInspectedName(null)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"><X className="h-4 w-4" /></button>
             </div>
 
-            <div className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-5 text-xs">
+            <div className="min-h-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto p-4 sm:p-5 text-xs">
               <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-[var(--text-primary)]">Quota</span>

@@ -30,7 +30,7 @@ function InfoTip({ text, label = "More info" }: { text: string; label?: string }
       </button>
       <span
         role="tooltip"
-        className="pointer-events-none absolute top-full left-0 z-30 mt-1 w-60 max-w-[75vw] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-left text-[11px] leading-relaxed font-normal whitespace-normal text-[var(--text-secondary)] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+        className="pointer-events-none absolute top-full left-0 z-30 mt-1 w-60 max-w-[calc(100vw-3rem)] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-left text-[11px] leading-relaxed font-normal whitespace-normal text-[var(--text-secondary)] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
       >
         {text}
       </span>
@@ -355,7 +355,7 @@ export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: M
           <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Display name" className={inputCls} />
           <label className="flex min-h-10 items-center gap-2 text-[var(--text-secondary)]">
             <input type="number" min={1} max={1000} value={quotaGb} onChange={(e) => setQuotaGb(Number(e.target.value))} className={inputCls} />
-            GB quota
+            <span className="shrink-0 whitespace-nowrap">GB quota</span>
           </label>
           <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Reset password (blank = keep)" className={inputCls} autoComplete="new-password" />
           <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[var(--text-secondary)]">
@@ -366,7 +366,7 @@ export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: M
               <input type="checkbox" checked={forcePw} onChange={(e) => setForcePw(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Force password change
             </label>
             {(Object.keys(protocols) as (keyof typeof protocols)[]).map((key) => (
-              <label key={key} className="flex items-center gap-1.5 font-mono text-[11px]">
+              <label key={key} className="flex min-h-10 items-center gap-1.5 font-mono text-[11px]">
                 <input
                   type="checkbox"
                   checked={protocols[key]}

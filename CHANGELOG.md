@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.4 — admin drawer/modal popup fix
+
+- Fixed admin edit popups (mailbox drawer, add/edit mailbox, domain and
+  alias modals) being trapped inside the page content box, clipped to
+  the table height with the backdrop covering only part of the screen.
+  Cause: the page-entry animation kept a `transform` on the page
+  wrapper, which becomes the containing block for `position: fixed`
+  descendants. The animation is now opacity-only, so drawers/modals
+  cover the full viewport again on desktop and mobile.
+- Mailbox drawer: full dynamic viewport height, no horizontal
+  overflow, dialog semantics; info tooltips stay inside small screens.
+
 ## 0.2.3 — PTR / reverse DNS in panel
 
 - DNS API + panel DNS page now include the PTR record as a first-class
