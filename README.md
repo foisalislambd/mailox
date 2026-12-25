@@ -162,6 +162,9 @@ Gmail **inbox**, while the invoice mail went to **spam** with
   from unknown senders.
 - **No prior engagement.** The recipient had never received, opened,
   replied to or saved mail from this sender before.
+- **Small mismatches that add up.** A "Billing" display name sending from a
+  `test@` address, the inline logo also marked as an attachment, and links
+  pointing at the same-day mail hostname rather than the main domain.
 
 How to avoid it on your own server (general guidance; inbox placement is
 never guaranteed by any mail server):
@@ -179,6 +182,12 @@ never guaranteed by any mail server):
   complaint rates low, never send to bought or scraped lists, and use a
   separate subdomain for bulk/marketing mail so it cannot poison your
   transactional reputation.
+- **Send invoices from a real billing address** (e.g. `billing@`) with a
+  matching display name, link to your main domain, and mark inline images
+  `inline`, not `attachment`.
+- **Do not** add `List-Unsubscribe` to transactional invoices, soften your
+  DMARC policy, or rotate IP/domain to escape spam placement — none of
+  those fix a cold reputation, and the last one resets it to zero.
 - **Watch the signals.** Publish DMARC and actually read the aggregate
   reports (create the `dmarc@` mailbox the record points at — see Known
   issues), and check Google Postmaster Tools once you send real volume.
@@ -251,7 +260,9 @@ hiding them; fixes are planned and this section will shrink as they land.
 | **DMARC report mailbox missing** | The published DMARC record points `rua=` at a `dmarc@` mailbox that is not created automatically, so aggregate reports would bounce until you create it (or an alias) |
 | **Oversize mail without `SIZE`** | See Attachments above: dropped connection instead of a clean `552` |
 
-Smaller findings from the same pass: a fresh mailbox starts with only
+Smaller findings from the same pass: outbound mail still carries inbound
+`X-MxShield-*` headers and a self `Authentication-Results: … none` header
+that should be stripped on submission; a fresh mailbox starts with only
 INBOX (no Junk/Sent/Drafts/Trash auto-created), quota usage shows 0 in
 webmail, and backup-restore applied-counts look misleading.
 
