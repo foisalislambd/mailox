@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import {
   Archive,
   ArrowLeft,
+  Download,
   FileText,
   Info,
   Inbox,
@@ -24,6 +25,7 @@ import {
 } from "lucide-react";
 import { avatarColorClass, formatBytes, getInitials } from "../../lib/format";
 import {
+  attachmentDownloadUrl,
   davListCollections,
   davQueryObjects,
   fetchWhoAmI,
@@ -36,8 +38,10 @@ import {
   jmapSendEmail,
   jmapSetKeywords,
   parseVCard,
+  uploadAttachment,
   type JmapEmail,
   type JmapMailbox,
+  type UploadedAttachment,
   type WhoAmI,
 } from "../../lib/jmapDav";
 import type { MailoxStore } from "../../lib/useMailoxData";
@@ -123,7 +127,9 @@ interface Suggestion {
 interface StagedFile {
   id: string;
   file: File;
-  progress: number; // 0-100, real FileReader progress
+  progress: number; // 0-100, real upload progress once sending starts
+  status: "staged" | "uploading" | "uploaded" | "error";
+  uploaded?: UploadedAttachment; // set after a successful upload; reused on retry
 }
 
 interface StoredDraft {
@@ -234,7 +240,7 @@ export function WebmailWorkspace({
   const [dragOver, setDragOver] = useState(false);
   const [storedDraft, setStoredDraft] = useState<StoredDraft | null>(null);
   const [autosavedAt, setAutosavedAt] = useState<number | null>(null);
-  const [pendingSend, setPendingSend] = useState<{ data: ComposeState; seconds: number } | null>(null);
+  const [pendingSend, setPendingSend] = useState<{ data: ComposeState; fileCount: number; seconds: number } | null>(null);
   const [swipe, setSwipe] = useState<{ id: string; dx: number } | null>(null);
   const identityIdRef = useRef<string | null>(null);
   const loadSeq = useRef(0);
@@ -252,7 +258,7 @@ export function WebmailWorkspace({
   const contactsLoadedRef = useRef(false);
   const pendingTimerRef = useRef<number | null>(null);
   const pendingTickRef = useRef<number | null>(null);
-  const pendingRef = useRef<ComposeState | null>(null);
+  const pendingRef = useRef<{ data: ComposeState; uploaded: UploadedAttachment[]; files: StagedFile[] } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const touchRef = useRef<{ id: string; x: number; y: number; dx: number; horizontal: boolean } | null>(null);
   const suppressClickRef = useRef(false);
@@ -462,10 +468,9 @@ export function WebmailWorkspace({
     composeFieldRefs.current[field]?.focus();
   };
 
-  // ---- attachments: staged + size-checked locally. There is no upload
-  // endpoint / attachment support in the send API yet, so sending with
-  // staged files is blocked with a plain message instead of silently
-  // dropping them (backend work needed). ----
+  // ---- attachments: staged + size-checked locally, uploaded to the
+  // mail store (POST /api/v1/webmail/upload) when sending / saving a
+  // draft, then referenced by blobId in the Email/set create. ----
   const addFiles = (files: FileList | File[]) => {
     const list = [...files];
     if (list.length === 0) return;
@@ -484,18 +489,50 @@ export function WebmailWorkspace({
     setComposeError(null);
     for (const file of list) {
       const id = `${file.name}-${file.size}-${Math.random().toString(36).slice(2, 8)}`;
-      setAttachments((prev) => [...prev, { id, file, progress: 0 }]);
-      const reader = new FileReader();
-      reader.onprogress = (ev) => {
-        if (ev.lengthComputable)
-          setAttachments((prev) =>
-            prev.map((a) => (a.id === id ? { ...a, progress: Math.round((ev.loaded / ev.total) * 100) } : a)),
-          );
-      };
-      reader.onloadend = () =>
-        setAttachments((prev) => prev.map((a) => (a.id === id ? { ...a, progress: 100 } : a)));
-      reader.readAsArrayBuffer(file);
+      setAttachments((prev) => [...prev, { id, file, progress: 0, status: "staged" }]);
     }
+  };
+
+  /**
+   * Upload every staged file that has no blob yet, showing per-file
+   * progress in compose. Already-uploaded files are reused, so a retry
+   * after a failure only uploads what is missing. Throws on the first
+   * failure; compose + files stay intact for the caller to report.
+   */
+  const uploadStaged = async (files: StagedFile[]): Promise<UploadedAttachment[]> => {
+    const done: UploadedAttachment[] = [];
+    for (const staged of files) {
+      if (staged.uploaded) {
+        done.push(staged.uploaded);
+        continue;
+      }
+      setAttachments((prev) =>
+        prev.map((a) => (a.id === staged.id ? { ...a, status: "uploading", progress: 0 } : a)),
+      );
+      try {
+        const uploaded = await uploadAttachment(staged.file, (percent) =>
+          setAttachments((prev) =>
+            prev.map((a) => (a.id === staged.id ? { ...a, progress: percent } : a)),
+          ),
+        );
+        staged.uploaded = uploaded;
+        staged.status = "uploaded";
+        staged.progress = 100;
+        setAttachments((prev) =>
+          prev.map((a) =>
+            a.id === staged.id ? { ...a, status: "uploaded", progress: 100, uploaded } : a,
+          ),
+        );
+        done.push(uploaded);
+      } catch (e) {
+        staged.status = "error";
+        setAttachments((prev) =>
+          prev.map((a) => (a.id === staged.id ? { ...a, status: "error" } : a)),
+        );
+        throw e;
+      }
+    }
+    return done;
   };
 
   // Focus the first empty field (To for new mail, body for replies) and
@@ -721,7 +758,7 @@ export function WebmailWorkspace({
   };
 
   const doSend = useCallback(
-    async (data: ComposeState) => {
+    async (data: ComposeState, uploaded: UploadedAttachment[] = [], files: StagedFile[] = []) => {
       setSending(true);
       try {
         await jmapSendEmail(
@@ -733,6 +770,7 @@ export function WebmailWorkspace({
             body: data.body,
             inReplyTo: data.inReplyTo,
             references: data.references,
+            attachments: uploaded,
           },
           mailboxByRole,
           identityIdRef.current,
@@ -745,9 +783,11 @@ export function WebmailWorkspace({
         }
         refreshMailboxes();
       } catch (e) {
-        // Never lose the message: reopen compose with everything intact.
+        // Never lose the message: reopen compose with everything intact,
+        // staged files included (uploaded blobs are reused on retry).
         notify(e instanceof Error ? e.message : "Send failed.", "error");
         openCompose(data);
+        setAttachments(files);
       } finally {
         setSending(false);
       }
@@ -766,46 +806,65 @@ export function WebmailWorkspace({
   };
 
   const flushPendingSend = () => {
-    const data = pendingRef.current;
+    const pending = pendingRef.current;
     clearPendingTimers();
     pendingRef.current = null;
     setPendingSend(null);
-    if (data) void doSendRef.current(data);
+    if (pending) void doSendRef.current(pending.data, pending.uploaded, pending.files);
   };
 
   const undoPendingSend = () => {
-    const data = pendingRef.current;
+    const pending = pendingRef.current;
     clearPendingTimers();
     pendingRef.current = null;
     setPendingSend(null);
-    if (data) openCompose(data);
+    if (pending) {
+      openCompose(pending.data);
+      setAttachments(pending.files);
+    }
   };
 
   // If the workspace unmounts during the undo window, send immediately
   // instead of silently dropping the message.
   useEffect(
     () => () => {
-      if (pendingRef.current) void doSendRef.current(pendingRef.current);
+      const pending = pendingRef.current;
+      if (pending) void doSendRef.current(pending.data, pending.uploaded, pending.files);
     },
     [],
   );
 
-  /** Send with a 5-second undo window (client-side delay). */
-  const sendCompose = () => {
+  /**
+   * Upload attachments first (per-file progress stays visible in
+   * compose; a failure keeps compose + files and sends nothing), then
+   * send with a 5-second undo window (client-side delay).
+   */
+  const sendCompose = async () => {
     if (!compose || sending) return;
     if (!validateAddresses()) return;
-    if (attachments.length > 0) {
-      setComposeError(
-        "Attachments can't be sent yet — the server has no upload support. Remove the files to send.",
-      );
-      return;
-    }
     if (!compose.subject.trim() && !window.confirm("Send without a subject?")) return;
-    if (pendingRef.current) flushPendingSend(); // never queue two silently
     const data = compose;
-    pendingRef.current = data;
-    setPendingSend({ data, seconds: 5 });
+    const files = attachments;
+    let uploaded: UploadedAttachment[] = [];
+    if (files.length > 0) {
+      setSending(true);
+      setComposeError(null);
+      try {
+        uploaded = await uploadStaged(files);
+      } catch (e) {
+        setComposeError(
+          e instanceof Error ? e.message : "Attachment upload failed. Nothing was sent.",
+        );
+        setSending(false);
+        return;
+      }
+      setSending(false);
+    }
+    if (pendingRef.current) flushPendingSend(); // never queue two silently
+    pendingRef.current = { data, uploaded, files };
+    setPendingSend({ data, fileCount: files.length, seconds: 5 });
     setCompose(null);
+    setAttachments([]);
     pendingTickRef.current = window.setInterval(
       () => setPendingSend((prev) => (prev ? { ...prev, seconds: Math.max(0, prev.seconds - 1) } : prev)),
       1000,
@@ -822,7 +881,9 @@ export function WebmailWorkspace({
       return;
     }
     setSending(true);
+    setComposeError(null);
     try {
+      const uploaded = attachments.length > 0 ? await uploadStaged(attachments) : [];
       await jmapSaveDraft(
         {
           to: splitAddresses(compose.to),
@@ -830,15 +891,20 @@ export function WebmailWorkspace({
           bcc: splitAddresses(compose.bcc),
           subject: compose.subject.trim() || "(no subject)",
           body: compose.body,
+          attachments: uploaded,
         },
         draftsId,
       );
       clearStoredDraft();
       setCompose(null);
+      setAttachments([]);
       notify("Draft saved", "success");
       refreshMailboxes();
     } catch (e) {
-      notify(e instanceof Error ? e.message : "Could not save draft.", "error");
+      // Compose + files stay open so nothing is lost.
+      const message = e instanceof Error ? e.message : "Could not save draft.";
+      setComposeError(message);
+      notify(message, "error");
     } finally {
       setSending(false);
     }
@@ -846,11 +912,18 @@ export function WebmailWorkspace({
 
   /** Close keeps the local autosave; Discard deletes it. */
   const closeCompose = () => {
+    if (sending) return;
     if (compose && composeHasContent(compose)) {
       persistDraft(compose);
-      notify("Draft saved on this device", "info");
+      notify(
+        attachments.length > 0
+          ? "Draft saved on this device (attachments are not saved with it)"
+          : "Draft saved on this device",
+        "info",
+      );
     }
     setCompose(null);
+    setAttachments([]);
   };
 
   const discardCompose = () => {
@@ -862,6 +935,7 @@ export function WebmailWorkspace({
       return;
     clearStoredDraft();
     setCompose(null);
+    setAttachments([]);
   };
 
   // Keyboard shortcuts: / search, c compose, j/k move, r reply, s star,
@@ -1546,22 +1620,54 @@ export function WebmailWorkspace({
 
             {selected.attachments.length > 0 && (
               <div className="mb-3 space-y-1.5">
-                {selected.attachments.map((att, i) => (
-                  <div
-                    key={`${att.blobId ?? att.name ?? i}`}
-                    className="flex min-h-10 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1 text-sm text-[var(--text-secondary)]"
-                  >
-                    <Paperclip className="h-4 w-4 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{att.name ?? "attachment"}</span>
-                    <span className="text-xs text-[var(--text-muted)]">{formatBytes(att.size)}</span>
-                    {i === 0 && (
-                      <InfoTip
-                        align="right"
-                        label="Download unavailable — the panel has no attachment download endpoint yet."
-                      />
-                    )}
-                  </div>
-                ))}
+                {selected.attachments.map((att, i) => {
+                  const downloadUrl = attachmentDownloadUrl(att);
+                  const isImage = att.type.toLowerCase().startsWith("image/");
+                  const previewUrl = isImage ? attachmentDownloadUrl(att, { inline: true }) : null;
+                  return (
+                    <div
+                      key={`${att.blobId ?? att.name ?? i}`}
+                      className="flex min-h-10 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1 text-sm text-[var(--text-secondary)]"
+                    >
+                      {previewUrl ? (
+                        <a
+                          href={previewUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={`Preview ${att.name ?? "image attachment"}`}
+                          className="shrink-0 rounded-md focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+                        >
+                          <img
+                            src={previewUrl}
+                            alt=""
+                            loading="lazy"
+                            className="h-10 w-10 rounded-md border border-[var(--border-hairline)] object-cover"
+                          />
+                        </a>
+                      ) : (
+                        <Paperclip aria-hidden className="h-4 w-4 shrink-0" />
+                      )}
+                      <span className="min-w-0 flex-1 truncate">{att.name ?? "attachment"}</span>
+                      <span className="text-xs text-[var(--text-muted)]">{formatBytes(att.size)}</span>
+                      {downloadUrl ? (
+                        <a
+                          href={downloadUrl}
+                          download={att.name ?? "attachment"}
+                          aria-label={`Download ${att.name ?? "attachment"}`}
+                          className="flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none sm:min-h-9"
+                        >
+                          <Download aria-hidden className="h-3.5 w-3.5" />
+                          Download
+                        </a>
+                      ) : (
+                        <InfoTip
+                          align="right"
+                          label="Download unavailable — this attachment has no blob reference from the mail store."
+                        />
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
 
@@ -1893,16 +1999,29 @@ export function WebmailWorkspace({
                     <Paperclip aria-hidden className="h-4 w-4 shrink-0" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate">{a.file.name}</span>
-                      {a.progress < 100 ? (
-                        <span
-                          role="progressbar"
-                          aria-label={`Reading ${a.file.name}`}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={a.progress}
-                          className="mt-1 block h-1 overflow-hidden rounded bg-[var(--bg-hover)]"
-                        >
-                          <span className="block h-full bg-[var(--accent)]" style={{ width: `${a.progress}%` }} />
+                      {a.status === "uploading" ? (
+                        <>
+                          <span
+                            role="progressbar"
+                            aria-label={`Uploading ${a.file.name}`}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={a.progress}
+                            className="mt-1 block h-1 overflow-hidden rounded bg-[var(--bg-hover)]"
+                          >
+                            <span className="block h-full bg-[var(--accent)] transition-[width]" style={{ width: `${a.progress}%` }} />
+                          </span>
+                          <span role="status" className="mt-0.5 block text-[11px] text-[var(--text-muted)]">
+                            Uploading… {a.progress}%
+                          </span>
+                        </>
+                      ) : a.status === "uploaded" ? (
+                        <span className="block text-[11px] text-[var(--text-muted)]">
+                          {formatBytes(a.file.size)} · uploaded
+                        </span>
+                      ) : a.status === "error" ? (
+                        <span className="block text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                          {formatBytes(a.file.size)} · upload failed, will retry on send
                         </span>
                       ) : (
                         <span className="block text-[11px] text-[var(--text-muted)]">{formatBytes(a.file.size)}</span>
@@ -1910,6 +2029,7 @@ export function WebmailWorkspace({
                     </span>
                     <button
                       type="button"
+                      disabled={sending}
                       onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}
                       aria-label={`Remove ${a.file.name}`}
                       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
@@ -1923,8 +2043,9 @@ export function WebmailWorkspace({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                disabled={sending}
                 onClick={() => fileInputRef.current?.click()}
-                className="flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+                className="flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
               >
                 <Paperclip aria-hidden className="h-3.5 w-3.5" /> Attach files
               </button>
@@ -1942,15 +2063,6 @@ export function WebmailWorkspace({
               <span className="text-[11px] text-[var(--text-muted)]">
                 or drop / paste files · max {formatBytes(MAX_ATTACH_TOTAL)}
               </span>
-              {attachments.length > 0 && (
-                <span className="flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                  Can't send attachments yet
-                  <InfoTip
-                    side="top"
-                    label="Files are checked and staged here, but the server has no upload support yet, so sending is blocked until they are removed."
-                  />
-                </span>
-              )}
               {autosavedAt && composeHasContent(compose) && (
                 <span role="status" className="ml-auto text-[11px] text-[var(--text-muted)]">
                   Draft saved{" "}
@@ -2023,6 +2135,8 @@ export function WebmailWorkspace({
           <Loader2 aria-hidden className="h-4 w-4 shrink-0 animate-spin text-[var(--text-muted)] motion-reduce:animate-none" />
           <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--text-secondary)]">
             Sending in {pendingSend.seconds}s…
+            {pendingSend.fileCount > 0 &&
+              ` (${pendingSend.fileCount} attachment${pendingSend.fileCount === 1 ? "" : "s"})`}
           </span>
           <button
             onClick={undoPendingSend}

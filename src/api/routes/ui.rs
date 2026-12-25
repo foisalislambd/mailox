@@ -5,7 +5,8 @@
 use std::path::{Component, Path, PathBuf};
 
 use axum::{
-    extract::{Path as AxumPath, State},
+    body::Body,
+    extract::{Path as AxumPath, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
     Json,
@@ -871,4 +872,304 @@ pub async fn webmail_dav_summary(
         "well_known_carddav": "/.well-known/carddav",
         "live_engines": state.config.engines.live_mode,
     })))
+}
+
+// ---------------------------------------------------------- attachments
+
+/// Per-file webmail attachment upload cap (25 MiB). The compose UI enforces
+/// the same total across staged files; this is the server-side hard limit.
+pub const WEBMAIL_UPLOAD_MAX_BYTES: usize = 25 * 1024 * 1024;
+
+/// Percent-encode one URL path segment. `:` and `@` stay literal: both are
+/// valid `pchar`s and appear in dovecrate blobIds (`{message_id}:att-N`)
+/// and account names (email addresses).
+fn encode_path_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b':' | b'@' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Filename safe for a Content-Disposition header: no path separators,
+/// quotes, or control characters; never empty.
+fn sanitize_filename(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let cleaned: String = base
+        .chars()
+        .map(|c| if c.is_control() || c == '"' { '_' } else { c })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.').trim();
+    if trimmed.is_empty() {
+        "attachment".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn content_disposition(kind: &str, filename: &str) -> String {
+    // ASCII fallback + RFC 5987 filename* for non-ASCII names.
+    let ascii: String = filename
+        .chars()
+        .map(|c| if c.is_ascii() { c } else { '_' })
+        .collect();
+    format!(
+        "{kind}; filename=\"{ascii}\"; filename*=UTF-8''{}",
+        encode_path_segment(filename)
+    )
+}
+
+/// Client for attachment transfers: the shared engine timeout (default
+/// 10 s) is too tight for a 25 MiB file on a slow link.
+fn attachment_client(state: &AppState) -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(
+            state.config.engines.request_timeout_secs.max(300),
+        ))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// Shared gate for upload/download: signed-in mailbox user, live engines,
+/// and the dovecrate JMAP service secret. Returns (mailbox, secret).
+async fn attachment_context(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(crate::core::models::Mailbox, String), Response> {
+    let user = authenticate_webmail(state, headers)
+        .await
+        .map_err(IntoResponse::into_response)?;
+    let mailbox = require_mailbox(state, &user).await?;
+    if !state.config.engines.live_mode {
+        return Err(json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "engines_not_live",
+            "mail engines are not in live mode (MAILOX_LIVE_ENGINES); webmail attachments are unavailable",
+        ));
+    }
+    let Some(secret) = &state.config.engines.dovecrate_jmap_service_secret else {
+        return Err(json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "jmap_service_secret_missing",
+            "DOVECRATE_JMAP_SERVICE_SECRET is not configured; webmail attachments cannot authenticate to dovecrate",
+        ));
+    };
+    Ok((mailbox, secret.clone()))
+}
+
+fn dovecrate_base(state: &AppState) -> &str {
+    state
+        .config
+        .engines
+        .dovecrate_jmap_url
+        .trim_end_matches('/')
+}
+
+fn attachment_too_large() -> Response {
+    json_error(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "attachment_too_large",
+        &format!(
+            "attachment exceeds the {} MiB webmail upload limit",
+            WEBMAIL_UPLOAD_MAX_BYTES / (1024 * 1024)
+        ),
+    )
+}
+
+/// `POST /api/v1/webmail/upload` — raw attachment bytes in, dovecrate blob
+/// JSON (`{blobId, size, type}`) out. The browser's Content-Type is passed
+/// through; the account is pinned to the signed-in mailbox. Cookie POSTs
+/// are CSRF-checked by the global middleware (frontend sends
+/// `X-CSRF-Token`); API-key/Bearer clients are exempt there as usual.
+pub async fn webmail_upload(State(state): State<AppState>, req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    // Authenticate before buffering up to 25 MiB of body.
+    let (mailbox, secret) = match attachment_context(&state, &parts.headers).await {
+        Ok(ctx) => ctx,
+        Err(resp) => return resp,
+    };
+    if let Some(len) = parts
+        .headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<usize>().ok())
+    {
+        if len > WEBMAIL_UPLOAD_MAX_BYTES {
+            return attachment_too_large();
+        }
+    }
+    let bytes = match axum::body::to_bytes(body, WEBMAIL_UPLOAD_MAX_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(_) => return attachment_too_large(),
+    };
+    let content_type = parts
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+
+    let url = format!(
+        "{}/jmap/upload/{}/",
+        dovecrate_base(&state),
+        encode_path_segment(&mailbox.username)
+    );
+    let request = attachment_client(&state)
+        .post(&url)
+        .bearer_auth(&secret)
+        .header("X-Dovecrate-Account", &mailbox.username)
+        .header(header::CONTENT_TYPE, content_type)
+        .body(bytes.to_vec());
+    match request.send().await {
+        Ok(resp) => {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            if status == StatusCode::PAYLOAD_TOO_LARGE {
+                return attachment_too_large();
+            }
+            if !status.is_success() {
+                return json_error(
+                    StatusCode::BAD_GATEWAY,
+                    "upload_engine_error",
+                    &format!(
+                        "dovecrate upload returned HTTP {status}: {}",
+                        text.chars().take(300).collect::<String>()
+                    ),
+                );
+            }
+            match serde_json::from_str::<Value>(&text) {
+                // Pass dovecrate's success status through (JMAP upload: 201).
+                Ok(json) if json.get("blobId").is_some() => (status, Json(json)).into_response(),
+                _ => json_error(
+                    StatusCode::BAD_GATEWAY,
+                    "upload_engine_error",
+                    "dovecrate upload returned an unexpected response (no blobId)",
+                ),
+            }
+        }
+        Err(e) => json_error(
+            StatusCode::BAD_GATEWAY,
+            "upload_engine_unreachable",
+            &format!("dovecrate upload unreachable at {url}: {e}"),
+        ),
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct DownloadQuery {
+    /// `?inline=1` renders image attachments in the reader (thumbnail /
+    /// preview). Inline is honoured for `image/*` only; anything else is
+    /// forced to download so an HTML attachment can never run on the
+    /// panel origin.
+    inline: Option<String>,
+}
+
+/// `GET /api/v1/webmail/download/{blob_id}/{name}` — stream one attachment
+/// of the signed-in mailbox back from dovecrate. `blob_id` is the JMAP
+/// blobId (`{message_id}:att-N` for received mail, or an uploaded blob).
+pub async fn webmail_download(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath((blob_id, name)): AxumPath<(String, String)>,
+    Query(query): Query<DownloadQuery>,
+) -> Response {
+    let (mailbox, secret) = match attachment_context(&state, &headers).await {
+        Ok(ctx) => ctx,
+        Err(resp) => return resp,
+    };
+    if blob_id.is_empty() || blob_id.contains(['/', '\\']) || blob_id.chars().any(char::is_control)
+    {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "bad_blob_id",
+            "invalid attachment blobId",
+        );
+    }
+    let filename = sanitize_filename(&name);
+    let url = format!(
+        "{}/jmap/download/{}/{}/{}",
+        dovecrate_base(&state),
+        encode_path_segment(&mailbox.username),
+        encode_path_segment(&blob_id),
+        encode_path_segment(&filename)
+    );
+    let request = attachment_client(&state)
+        .get(&url)
+        .bearer_auth(&secret)
+        .header("X-Dovecrate-Account", &mailbox.username);
+    let resp = match request.send().await {
+        Ok(resp) => resp,
+        Err(e) => {
+            return json_error(
+                StatusCode::BAD_GATEWAY,
+                "download_engine_unreachable",
+                &format!("dovecrate download unreachable at {url}: {e}"),
+            )
+        }
+    };
+    let status = resp.status();
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        if status == StatusCode::NOT_FOUND {
+            return json_error(
+                StatusCode::NOT_FOUND,
+                "attachment_not_found",
+                "attachment not found in this mailbox",
+            );
+        }
+        return json_error(
+            StatusCode::BAD_GATEWAY,
+            "download_engine_error",
+            &format!(
+                "dovecrate download returned HTTP {status}: {}",
+                text.chars().take(300).collect::<String>()
+            ),
+        );
+    }
+    let content_type = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let content_length = resp.content_length();
+    let want_inline = matches!(query.inline.as_deref(), Some("1") | Some("true"));
+    let disposition_kind = if want_inline && content_type.to_ascii_lowercase().starts_with("image/")
+    {
+        "inline"
+    } else {
+        "attachment"
+    };
+
+    let mut builder = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, &content_type)
+        .header(
+            header::CONTENT_DISPOSITION,
+            content_disposition(disposition_kind, &filename),
+        )
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CONTENT_SECURITY_POLICY, "sandbox")
+        .header(header::CACHE_CONTROL, "private, no-store");
+    if let Some(len) = content_length {
+        builder = builder.header(header::CONTENT_LENGTH, len);
+    }
+    match builder.body(Body::from_stream(resp.bytes_stream())) {
+        Ok(resp) => resp,
+        Err(_) => json_error(
+            StatusCode::BAD_GATEWAY,
+            "download_engine_error",
+            "could not stream attachment from dovecrate",
+        ),
+    }
 }

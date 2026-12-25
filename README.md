@@ -200,6 +200,12 @@ score and all-pass authentication above are the parts mailox controls.
 
 ### Attachments
 
+Webmail compose uploads attachments to the mail store and sends them
+with the message (drag/drop/paste or file picker, per-file upload
+progress; 25 MiB total per message, 25 MiB max per file). Received
+attachments download from the reader, with inline preview for images.
+Drafts saved from compose keep their attachments too.
+
 Self-sent and fetched back over IMAP; every received file was
 SHA-256-identical to what was sent. The effective size limit is a 25 MiB
 raw message (`SIZE 26214400`), i.e. about 18.7 MB of binary attachment
@@ -327,7 +333,7 @@ and being fixed.
 
 ## Status and honest limits
 
-Current release: **0.2.15**. The core flow — panel, login, DNS guidance, provisioning, DKIM signing, anti-spam, webmail, calendar/contacts, backup/restore — is implemented and live-tested. This is not 1.0.0 yet: some Mailcow-parity rows remain partial (for example ARC/SRS call-sites, greylist daemon wiring, per-user spam settings), tracked in the audit reports under `audit/` and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
+Current release: **0.2.16**. The core flow — panel, login, DNS guidance, provisioning, DKIM signing, anti-spam, webmail, calendar/contacts, backup/restore — is implemented and live-tested. This is not 1.0.0 yet: some Mailcow-parity rows remain partial (for example ARC/SRS call-sites, greylist daemon wiring, per-user spam settings), tracked in the audit reports under `audit/` and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
 
 ## License
 

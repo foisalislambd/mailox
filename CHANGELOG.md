@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.16 — webmail attachments
+
+- Webmail attachment sending works end to end: compose uploads staged
+  files (picker / drag-drop / paste, per-file progress, 25 MiB total)
+  via `POST /api/v1/webmail/upload` to the mail store's JMAP blob
+  upload, then references them by blobId in the sent message and in
+  saved drafts. Upload failures keep the compose open with files
+  intact; nothing is silently dropped.
+- Received attachments download from the reader via
+  `GET /api/v1/webmail/download/{blobId}/{name}` (streamed, sanitized
+  filename, `nosniff`); image attachments get an inline preview.
+  Inline rendering is restricted to `image/*` so an HTML attachment
+  can never run on the panel origin.
+- Server limits: 25 MiB per uploaded file (413 JSON over the limit);
+  the upload route is the only API route allowed a body over 1 MiB.
+  Upload/download require a signed-in mailbox and live engines, and
+  are pinned to that mailbox's account in the mail store.
+
 ## 0.2.15 — easy-to-use panel wave
 
 - Admin **Login as user**: super-admin opens a mailbox's webmail in one
@@ -17,9 +35,6 @@
 - Webmail: recipient autocomplete, draft autosave/resume, 5-second
   undo-send, search filter chips, swipe actions; calendar quick-add
   ("Dentist tomorrow 3pm"), contacts quick-add and vCard import.
-- Known deferred: webmail attachment *sending* UI is present but the
-  backend blob-upload route is not wired yet, so sending with an
-  attachment is honestly blocked instead of silently dropping files.
 
 ## 0.2.14 — queue shrink, autodiscovery, DMARC mailbox (live-test bugfix)
 
