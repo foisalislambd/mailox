@@ -366,6 +366,98 @@ impl Provisioner {
         Ok(())
     }
 
+    /// Upsert an app-password hash into dovecrate's `app_passwords`
+    /// table so IMAP/POP3/Sieve/JMAP accept it. SMTP already works:
+    /// mxwire verifies app passwords against the mailox DB directly,
+    /// but dovecrate has its own database and never saw them — that
+    /// asymmetry was the "app password works on SMTP, fails IMAP"
+    /// bug. Only the Argon2id PHC hash is copied, never plaintext.
+    pub async fn sync_app_password(
+        &self,
+        id: Uuid,
+        email: &str,
+        password_hash: &str,
+        protocols: &[String],
+        active: bool,
+    ) -> Result<()> {
+        let email = normalize_email(email)?;
+        validate_phc(password_hash)?;
+        let Some(pool) = self.pool()? else {
+            tracing::warn!(email = %email, "provisioning disabled: skipping app-password sync");
+            return Ok(());
+        };
+        // dovecrate migration 0004 owns this table; create-if-absent
+        // keeps sync working if mailox deploys before dovecrate.
+        sqlx::raw_sql(
+            "CREATE TABLE IF NOT EXISTS app_passwords (\
+                 id UUID PRIMARY KEY,\
+                 account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,\
+                 password_hash TEXT NOT NULL,\
+                 protocols TEXT[] NOT NULL DEFAULT ARRAY['imap','pop3','dav'],\
+                 active BOOLEAN NOT NULL DEFAULT TRUE,\
+                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\
+                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+        )
+        .execute(pool)
+        .await
+        .map_err(|e| db_err("ensure dovecrate app_passwords table", &email, &e))?;
+        let account: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM accounts WHERE email = $1")
+            .bind(&email)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| db_err("look up dovecrate account for app password", &email, &e))?;
+        let Some((account_id,)) = account else {
+            return Err(MailoxError::NotFound(format!(
+                "dovecrate account {email} does not exist; cannot sync app password"
+            )));
+        };
+        let protocols: Vec<String> = protocols
+            .iter()
+            .map(|p| p.trim().to_ascii_lowercase())
+            .collect();
+        sqlx::query(
+            "INSERT INTO app_passwords (id, account_id, password_hash, protocols, active) \
+             VALUES ($1, $2, $3, $4, $5) \
+             ON CONFLICT (id) DO UPDATE SET \
+                 account_id = EXCLUDED.account_id, \
+                 password_hash = EXCLUDED.password_hash, \
+                 protocols = EXCLUDED.protocols, \
+                 active = EXCLUDED.active, \
+                 updated_at = NOW()",
+        )
+        .bind(id)
+        .bind(account_id)
+        .bind(password_hash)
+        .bind(&protocols)
+        .bind(active)
+        .execute(pool)
+        .await
+        .map_err(|e| db_err("upsert dovecrate app password", &email, &e))?;
+        Ok(())
+    }
+
+    /// Remove an app password from dovecrate. Idempotent; a missing
+    /// table (dovecrate not yet upgraded, nothing ever synced) is Ok.
+    pub async fn delete_app_password(&self, id: Uuid) -> Result<()> {
+        let Some(pool) = self.pool()? else {
+            tracing::warn!("provisioning disabled: skipping app-password delete sync");
+            return Ok(());
+        };
+        let table: Option<(bool,)> =
+            sqlx::query_as("SELECT to_regclass('public.app_passwords') IS NOT NULL")
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| db_err("check dovecrate app_passwords table", "", &e))?;
+        if table.is_some_and(|(exists,)| exists) {
+            sqlx::query("DELETE FROM app_passwords WHERE id = $1")
+                .bind(id)
+                .execute(pool)
+                .await
+                .map_err(|e| db_err("delete dovecrate app password", "", &e))?;
+        }
+        Ok(())
+    }
+
     /// Enable/disable a dovecrate account without touching its password.
     /// Errors with `NotFound` if the account does not exist.
     pub async fn set_active(&self, email: &str, active: bool) -> Result<()> {

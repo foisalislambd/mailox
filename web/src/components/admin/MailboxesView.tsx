@@ -132,7 +132,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
       const res = await mailoxApi.createAppPassword({
         mailbox_username: inspected.username,
         label: appPwLabel.trim(),
-        protocols: ["imap", "smtp", "dav"],
+        protocols: ["imap", "pop3", "smtp", "dav"],
       });
       // Refresh the real list so the new entry carries its server id.
       try {

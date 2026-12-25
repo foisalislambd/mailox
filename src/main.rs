@@ -428,7 +428,10 @@ async fn run_server(cfg: MailoxConfig, in_memory: bool) -> Result<()> {
     };
 
     // Startup reconcile: regenerate mxwire routing/DKIM from DB state so
-    // existing domains/mailboxes/DKIM keys are provisioned after upgrades.
+    // existing domains/mailboxes/DKIM keys are provisioned after upgrades,
+    // and re-push Sieve scripts (vacation/forwarding) + app-password
+    // hashes into dovecrate. Retried: dovecrate may still be running
+    // its migrations when mailox starts.
     {
         let sync_state = state.clone();
         tokio::spawn(async move {
@@ -436,6 +439,18 @@ async fn run_server(cfg: MailoxConfig, in_memory: bool) -> Result<()> {
                 tracing::error!(%err, "startup mxwire sync failed");
             } else {
                 tracing::info!("startup mxwire sync complete");
+            }
+            for attempt in 1..=12 {
+                let sieve = sync_state.sync_sieve_all().await;
+                let app_pw = sync_state.sync_app_passwords_all().await;
+                tracing::info!(attempt, sieve, app_pw, "startup dovecrate reconcile");
+                // sync_*_all are best-effort counts; a shortfall can
+                // just mean dovecrate was not up yet. Re-running is
+                // idempotent, so retry a few times then stop.
+                if attempt >= 3 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
             }
         });
     }

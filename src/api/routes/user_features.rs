@@ -7,9 +7,11 @@
 //!   (`AppState::sync_sieve`). A live push failure fails the request
 //!   (the DB row is kept so the admin can retry); dev/disabled mode
 //!   reports `sieve_sync.pushed = false` instead of faking success.
-//! - Forwarding and domain aliases take effect through the regenerated
-//!   `mxwire.toml` routing (`AppState::sync_mxwire`); a sync failure
-//!   fails the request loudly for the same reason.
+//! - Forwarding renders as Sieve `redirect` (+`keep` for keep-copy)
+//!   in the same script and dovecrate executes it at LMTP delivery,
+//!   submitting via mxwire's trusted relay; domain aliases take
+//!   effect through the regenerated `mxwire.toml` routing
+//!   (`AppState::sync_mxwire`). Sync failures fail loudly.
 //! - Temporary aliases are aliases with `expires_at`; routing sync
 //!   purges and stops routing them once expired.
 
@@ -66,6 +68,7 @@ pub struct VacationResponse {
 #[derive(Debug, Serialize)]
 pub struct ForwardingResponse {
     pub forwarding: Option<MailboxForwarding>,
+    pub sieve_sync: SieveSyncView,
 }
 
 async fn require_mailbox(
@@ -386,9 +389,13 @@ pub async fn upsert_forwarding(
             },
         )
         .await?;
+    // Sieve redirect is the live mechanism; routing sync also runs
+    // so any legacy mxwire forwarding alias is removed.
+    let outcome = push_sieve(&admin, &state, &email, "forwarding.upsert").await?;
     sync_routing(&admin, &state, "forwarding.upsert", &email).await?;
     Ok(Json(ForwardingResponse {
         forwarding: Some(saved),
+        sieve_sync: SieveSyncView::from(&outcome),
     }))
 }
 
@@ -403,8 +410,12 @@ pub async fn delete_forwarding(
     if !deleted {
         return Err(MailoxError::NotFound(format!("no forwarding for '{email}'")).into());
     }
+    let outcome = push_sieve(&admin, &state, &email, "forwarding.delete").await?;
     sync_routing(&admin, &state, "forwarding.delete", &email).await?;
-    Ok(Json(ForwardingResponse { forwarding: None }))
+    Ok(Json(ForwardingResponse {
+        forwarding: None,
+        sieve_sync: SieveSyncView::from(&outcome),
+    }))
 }
 
 // ---------------------------------------------------------- domain alias

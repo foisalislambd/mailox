@@ -243,6 +243,20 @@ for f in "${INSTALL_DIR}/config/mxwire.toml.template" "${INSTALL_DIR}/config/mxw
     chmod 600 "${f}"
   fi
 done
+# Upgrade backfill: Sieve vacation replies + forwarding redirects are
+# submitted by dovecrate over the Docker internal network; mxwire must
+# relay-authorize that network (trusted_relay_networks, Postfix
+# mynetworks). Insert into [server] after the sender-policy flags.
+for f in "${INSTALL_DIR}/config/mxwire.toml.template" "${INSTALL_DIR}/config/mxwire.toml"; do
+  if [[ -f "${f}" ]] && ! grep -q '^trusted_relay_networks' "${f}"; then
+    log "Backfilling trusted_relay_networks into ${f}."
+    sed -i '/^reject_unauthenticated_local_sender/a trusted_relay_networks = ["172.16.0.0/12"]' "${f}"
+    if ! grep -q '^trusted_relay_networks' "${f}"; then
+      sed -i '/^enforce_sender_login_match/a trusted_relay_networks = ["172.16.0.0/12"]' "${f}"
+    fi
+    chmod 600 "${f}"
+  fi
+done
 touch "${INSTALL_DIR}/config/.restart-engines"
 # cert-sync flag: the sidecar touches this file after installing a new
 # Let's Encrypt certificate into the certs volume; the

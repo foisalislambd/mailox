@@ -13,6 +13,10 @@ bare_newline_policy = "reject"
 # unauthenticated mail claiming a local domain is rejected.
 enforce_sender_login_match = true
 reject_unauthenticated_local_sender = true
+# Docker internal network may relay without AUTH (Postfix mynetworks):
+# dovecrate submits Sieve vacation replies + forwarding redirects here.
+# Only networks unreachable from the internet belong in this list.
+trusted_relay_networks = ["172.16.0.0/12"]
 
 [tls]
 cert_path = "/etc/mailox/certs/fullchain.pem"

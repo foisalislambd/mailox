@@ -284,6 +284,10 @@ pub async fn restore_backup(
             .await
             .map_err(|e| MailoxError::Internal(format!("restore task: {e}")))??;
     let applied = apply_snapshot(state.repo.as_ref(), snapshot).await;
+    // Restored vacation/forwarding/app-passwords must reach dovecrate.
+    let sieve = state.sync_sieve_all().await;
+    let app_pw = state.sync_app_passwords_all().await;
+    tracing::info!(sieve, app_pw, "restore dovecrate reconcile");
     let _ = state
         .repo
         .append_audit_log(AuditLogEntry {
