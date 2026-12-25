@@ -7,5 +7,6 @@ pub mod autodiscover;
 pub mod core;
 pub mod db;
 pub mod guard;
+pub mod platform;
 pub mod scheduler;
 pub mod tls;

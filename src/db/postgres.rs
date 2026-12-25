@@ -1,14 +1,18 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::core::{
     config::DatabaseConfig,
     models::{
         validate_domain_name, validate_local_part, AdminRole, AdminUser, Alias, ApiKey,
-        AppPassword, AuditLogEntry, BccMap, BccType, CreateAlias, CreateDomain, CreateMailbox,
-        DkimAlgorithm, DkimKey, Domain, ForwardingHost, Mailbox, MtaStsMode, MtaStsPolicy,
+        AppPassword, AuditLogEntry, BccMap, BccType, CreateAlias, CreateDomain,
+        CreateDomainAlias, CreateMailbox, CreateSieveFilter, DkimAlgorithm, DkimKey, Domain,
+        DomainAlias, ForwardingHost, Mailbox, MailboxForwarding, MtaStsMode, MtaStsPolicy,
         OAuth2AuthCode, OAuth2Client, OAuth2Token, QuarantineItem, RateLimitRule, RecipientMap,
-        RelayHost, Session, SpamPolicy, SpamPolicyKind, TlsPolicy, TlsPolicyMode, TotpEnrollment,
-        TransportMap, WebAuthnCredential,
+        RelayHost, Session, SieveFilter, SpamPolicy, SpamPolicyKind, TlsPolicy, TlsPolicyMode,
+        TotpEnrollment, TransportMap, UpdateAlias, UpdateDomain, UpdateDomainAlias,
+        UpdateMailbox, UpdateSieveFilter, UpsertForwarding, UpsertVacation, VacationSettings,
+        WebAuthnCredential,
     },
     MailoxError, Result,
 };
@@ -65,6 +69,20 @@ fn map_db_err(err: sqlx::Error) -> MailoxError {
     MailoxError::Database(err.to_string())
 }
 
+fn row_to_api_key(row: &sqlx::postgres::PgRow) -> ApiKey {
+    ApiKey {
+        id: row.get("id"),
+        label: row.get("label"),
+        key_hash: row.get("key_hash"),
+        owner_username: row.get("owner_username"),
+        read_only: row.get("read_only"),
+        active: row.get("active"),
+        created_at: row.get("created_at"),
+        expires_at: row.get("expires_at"),
+        last_used_at: row.try_get("last_used_at").ok().flatten(),
+    }
+}
+
 fn row_to_domain(row: &sqlx::postgres::PgRow) -> Domain {
     Domain {
         domain: row.get("domain"),
@@ -110,7 +128,60 @@ fn row_to_alias(row: &sqlx::postgres::PgRow) -> Alias {
         domain: row.get("domain"),
         active: row.get("active"),
         is_catch_all: row.get("is_catch_all"),
+        expires_at: row.try_get("expires_at").ok().flatten(),
         created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
+    }
+}
+
+fn row_to_domain_alias(row: &sqlx::postgres::PgRow) -> DomainAlias {
+    DomainAlias {
+        alias_domain: row.get("alias_domain"),
+        target_domain: row.get("target_domain"),
+        active: row.get("active"),
+        created_at: row.get("created_at"),
+        updated_at: row.try_get("updated_at").ok(),
+    }
+}
+
+fn row_to_sieve_filter(row: &sqlx::postgres::PgRow) -> SieveFilter {
+    SieveFilter {
+        id: row.get("id"),
+        mailbox_username: row.get("mailbox_username"),
+        name: row.get("name"),
+        priority: row.get("priority"),
+        active: row.get("active"),
+        match_field: row.get("match_field"),
+        match_header: row.get("match_header"),
+        match_type: row.get("match_type"),
+        match_value: row.get("match_value"),
+        action_type: row.get("action_type"),
+        action_value: row.get("action_value"),
+        stop: row.get("stop"),
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
+    }
+}
+
+fn row_to_vacation(row: &sqlx::postgres::PgRow) -> VacationSettings {
+    VacationSettings {
+        mailbox_username: row.get("mailbox_username"),
+        active: row.get("active"),
+        subject: row.get("subject"),
+        body: row.get("body"),
+        start_at: row.get("start_at"),
+        end_at: row.get("end_at"),
+        interval_days: row.get("interval_days"),
+        updated_at: row.get("updated_at"),
+    }
+}
+
+fn row_to_forwarding(row: &sqlx::postgres::PgRow) -> MailboxForwarding {
+    MailboxForwarding {
+        mailbox_username: row.get("mailbox_username"),
+        destinations: row.get("destinations"),
+        keep_copy: row.get("keep_copy"),
+        active: row.get("active"),
         updated_at: row.get("updated_at"),
     }
 }
@@ -249,6 +320,115 @@ impl MailoxRepository for PgRepository {
         Ok(row_to_domain(&row))
     }
 
+    async fn update_domain(&self, domain: &str, input: UpdateDomain) -> Result<Option<Domain>> {
+        let key = validate_domain_name(domain)?;
+        let row = sqlx::query(
+            "UPDATE domains SET
+                description = COALESCE($2, description),
+                max_aliases = COALESCE($3, max_aliases),
+                max_mailboxes = COALESCE($4, max_mailboxes),
+                default_mailbox_quota_bytes = COALESCE($5, default_mailbox_quota_bytes),
+                max_domain_quota_bytes = COALESCE($6, max_domain_quota_bytes),
+                backup_mx = COALESCE($7, backup_mx),
+                relay_all_recipients = COALESCE($8, relay_all_recipients),
+                active = COALESCE($9, active),
+                updated_at = NOW()
+             WHERE domain = $1 RETURNING *",
+        )
+        .bind(&key)
+        .bind(&input.description)
+        .bind(input.max_aliases.map(|v| v.max(0)))
+        .bind(input.max_mailboxes.map(|v| v.max(0)))
+        .bind(input.default_mailbox_quota_bytes.map(|v| v.max(0)))
+        .bind(input.max_domain_quota_bytes.map(|v| v.max(0)))
+        .bind(input.backup_mx)
+        .bind(input.relay_all_recipients)
+        .bind(input.active)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(row.as_ref().map(row_to_domain))
+    }
+
+    async fn list_domain_aliases(&self) -> Result<Vec<DomainAlias>> {
+        let rows = sqlx::query("SELECT * FROM domain_aliases ORDER BY alias_domain")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        Ok(rows.iter().map(row_to_domain_alias).collect())
+    }
+
+    async fn create_domain_alias(&self, input: CreateDomainAlias) -> Result<DomainAlias> {
+        let alias_domain = validate_domain_name(&input.alias_domain)?;
+        let target_domain = validate_domain_name(&input.target_domain)?;
+        if alias_domain == target_domain {
+            return Err(MailoxError::Validation(
+                "alias domain must differ from target domain".into(),
+            ));
+        }
+        // An alias domain must not shadow a real hosted domain.
+        if self.get_domain(&alias_domain).await?.is_some() {
+            return Err(MailoxError::Conflict(format!(
+                "domain '{alias_domain}' already exists as a hosted domain"
+            )));
+        }
+        let row = sqlx::query(
+            "INSERT INTO domain_aliases (alias_domain, target_domain, active)
+             VALUES ($1, $2, $3) RETURNING *",
+        )
+        .bind(&alias_domain)
+        .bind(&target_domain)
+        .bind(input.active)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(row_to_domain_alias(&row))
+    }
+
+    async fn update_domain_alias(
+        &self,
+        alias_domain: &str,
+        input: UpdateDomainAlias,
+    ) -> Result<Option<DomainAlias>> {
+        let key = validate_domain_name(alias_domain)?;
+        let target = match &input.target_domain {
+            Some(t) => {
+                let t = validate_domain_name(t)?;
+                if t == key {
+                    return Err(MailoxError::Validation(
+                        "alias domain must differ from target domain".into(),
+                    ));
+                }
+                Some(t)
+            }
+            None => None,
+        };
+        let row = sqlx::query(
+            "UPDATE domain_aliases SET
+                target_domain = COALESCE($2, target_domain),
+                active = COALESCE($3, active),
+                updated_at = NOW()
+             WHERE alias_domain = $1 RETURNING *",
+        )
+        .bind(&key)
+        .bind(&target)
+        .bind(input.active)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(row.as_ref().map(row_to_domain_alias))
+    }
+
+    async fn delete_domain_alias(&self, alias_domain: &str) -> Result<bool> {
+        let key = alias_domain.trim().to_ascii_lowercase();
+        let res = sqlx::query("DELETE FROM domain_aliases WHERE alias_domain = $1")
+            .bind(&key)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        Ok(res.rows_affected() > 0)
+    }
+
     async fn delete_domain(&self, domain: &str) -> Result<bool> {
         let key = domain.trim().to_ascii_lowercase();
         let res = sqlx::query("DELETE FROM domains WHERE domain = $1")
@@ -330,6 +510,51 @@ impl MailoxRepository for PgRepository {
         Ok(res.rows_affected() > 0)
     }
 
+    async fn update_mailbox_password(&self, email: &str, password_hash: &str) -> Result<bool> {
+        let key = email.trim().to_ascii_lowercase();
+        let res = sqlx::query(
+            "UPDATE mailboxes SET password_hash = $2, force_pw_update = FALSE, updated_at = NOW() WHERE username = $1",
+        )
+        .bind(&key)
+        .bind(password_hash)
+        .execute(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn update_mailbox(&self, email: &str, input: UpdateMailbox) -> Result<Option<Mailbox>> {
+        let key = email.trim().to_ascii_lowercase();
+        let row = sqlx::query(
+            "UPDATE mailboxes SET
+                display_name = COALESCE($2, display_name),
+                quota_bytes = COALESCE($3, quota_bytes),
+                active = COALESCE($4, active),
+                force_pw_update = COALESCE($5, force_pw_update),
+                imap_access = COALESCE($6, imap_access),
+                pop3_access = COALESCE($7, pop3_access),
+                smtp_access = COALESCE($8, smtp_access),
+                sieve_access = COALESCE($9, sieve_access),
+                dav_access = COALESCE($10, dav_access),
+                updated_at = NOW()
+             WHERE username = $1 RETURNING *",
+        )
+        .bind(&key)
+        .bind(&input.display_name)
+        .bind(input.quota_bytes.map(|v| v.max(0)))
+        .bind(input.active)
+        .bind(input.force_pw_update)
+        .bind(input.imap_access)
+        .bind(input.pop3_access)
+        .bind(input.smtp_access)
+        .bind(input.sieve_access)
+        .bind(input.dav_access)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(row.as_ref().map(row_to_mailbox))
+    }
+
     async fn list_aliases(&self, domain: Option<&str>) -> Result<Vec<Alias>> {
         let rows = if let Some(d) = domain {
             sqlx::query("SELECT * FROM aliases WHERE domain = $1 ORDER BY address")
@@ -362,8 +587,8 @@ impl MailoxRepository for PgRepository {
         }
         let is_catch_all = address.starts_with('@');
         let row = sqlx::query(
-            "INSERT INTO aliases (address, goto, domain, active, is_catch_all)
-             VALUES ($1, $2, $3, $4, $5)
+            "INSERT INTO aliases (address, goto, domain, active, is_catch_all, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6)
              RETURNING *",
         )
         .bind(&address)
@@ -371,15 +596,265 @@ impl MailoxRepository for PgRepository {
         .bind(&domain)
         .bind(input.active)
         .bind(is_catch_all)
+        .bind(input.expires_at)
         .fetch_one(&self.pool)
         .await
         .map_err(map_db_err)?;
         Ok(row_to_alias(&row))
     }
 
+    async fn update_alias(&self, id: Uuid, input: UpdateAlias) -> Result<Option<Alias>> {
+        if let Some(goto) = &input.goto {
+            if goto.is_empty() {
+                return Err(MailoxError::Validation(
+                    "alias 'goto' must have at least one target".into(),
+                ));
+            }
+        }
+        // expires_at is tri-state: absent = keep, null = clear, value = set.
+        let (set_expires, expires_value) = match input.expires_at {
+            Some(v) => (true, v),
+            None => (false, None),
+        };
+        let row = sqlx::query(
+            "UPDATE aliases SET
+                goto = COALESCE($2, goto),
+                active = COALESCE($3, active),
+                expires_at = CASE WHEN $4 THEN $5 ELSE expires_at END,
+                updated_at = NOW()
+             WHERE id = $1 RETURNING *",
+        )
+        .bind(id)
+        .bind(&input.goto)
+        .bind(input.active)
+        .bind(set_expires)
+        .bind(expires_value)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(row.as_ref().map(row_to_alias))
+    }
+
     async fn delete_alias(&self, id: Uuid) -> Result<bool> {
         let res = sqlx::query("DELETE FROM aliases WHERE id = $1")
             .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn purge_expired_aliases(&self, now: DateTime<Utc>) -> Result<u64> {
+        let res = sqlx::query(
+            "DELETE FROM aliases WHERE expires_at IS NOT NULL AND expires_at <= $1",
+        )
+        .bind(now)
+        .execute(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(res.rows_affected())
+    }
+
+    async fn list_sieve_filters(&self, mailbox: &str) -> Result<Vec<SieveFilter>> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        let rows = sqlx::query(
+            "SELECT * FROM sieve_filters WHERE mailbox_username = $1
+             ORDER BY priority, created_at",
+        )
+        .bind(&key)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(rows.iter().map(row_to_sieve_filter).collect())
+    }
+
+    async fn create_sieve_filter(
+        &self,
+        mailbox: &str,
+        input: CreateSieveFilter,
+    ) -> Result<SieveFilter> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        let row = sqlx::query(
+            "INSERT INTO sieve_filters (mailbox_username, name, priority, active,
+                match_field, match_header, match_type, match_value,
+                action_type, action_value, stop)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *",
+        )
+        .bind(&key)
+        .bind(&input.name)
+        .bind(input.priority)
+        .bind(input.active)
+        .bind(&input.match_field)
+        .bind(&input.match_header)
+        .bind(&input.match_type)
+        .bind(&input.match_value)
+        .bind(&input.action_type)
+        .bind(&input.action_value)
+        .bind(input.stop)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(row_to_sieve_filter(&row))
+    }
+
+    async fn update_sieve_filter(
+        &self,
+        mailbox: &str,
+        id: Uuid,
+        input: UpdateSieveFilter,
+    ) -> Result<Option<SieveFilter>> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        // Merge in Rust so tri-state header/value fields stay simple.
+        let existing = self
+            .list_sieve_filters(&key)
+            .await?
+            .into_iter()
+            .find(|f| f.id == id);
+        let Some(mut f) = existing else {
+            return Ok(None);
+        };
+        if let Some(v) = input.name { f.name = v; }
+        if let Some(v) = input.priority { f.priority = v; }
+        if let Some(v) = input.active { f.active = v; }
+        if let Some(v) = input.match_field { f.match_field = v; }
+        if let Some(v) = input.match_header { f.match_header = v; }
+        if let Some(v) = input.match_type { f.match_type = v; }
+        if let Some(v) = input.match_value { f.match_value = v; }
+        if let Some(v) = input.action_type { f.action_type = v; }
+        if let Some(v) = input.action_value { f.action_value = v; }
+        if let Some(v) = input.stop { f.stop = v; }
+        let row = sqlx::query(
+            "UPDATE sieve_filters SET name=$3, priority=$4, active=$5,
+                match_field=$6, match_header=$7, match_type=$8, match_value=$9,
+                action_type=$10, action_value=$11, stop=$12, updated_at=NOW()
+             WHERE id=$1 AND mailbox_username=$2 RETURNING *",
+        )
+        .bind(id)
+        .bind(&key)
+        .bind(&f.name)
+        .bind(f.priority)
+        .bind(f.active)
+        .bind(&f.match_field)
+        .bind(&f.match_header)
+        .bind(&f.match_type)
+        .bind(&f.match_value)
+        .bind(&f.action_type)
+        .bind(&f.action_value)
+        .bind(f.stop)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(row.as_ref().map(row_to_sieve_filter))
+    }
+
+    async fn delete_sieve_filter(&self, mailbox: &str, id: Uuid) -> Result<bool> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        let res =
+            sqlx::query("DELETE FROM sieve_filters WHERE id = $1 AND mailbox_username = $2")
+                .bind(id)
+                .bind(&key)
+                .execute(&self.pool)
+                .await
+                .map_err(map_db_err)?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn get_vacation(&self, mailbox: &str) -> Result<Option<VacationSettings>> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        let row = sqlx::query("SELECT * FROM vacation_settings WHERE mailbox_username = $1")
+            .bind(&key)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        Ok(row.as_ref().map(row_to_vacation))
+    }
+
+    async fn upsert_vacation(
+        &self,
+        mailbox: &str,
+        input: UpsertVacation,
+    ) -> Result<VacationSettings> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        let row = sqlx::query(
+            "INSERT INTO vacation_settings (mailbox_username, active, subject, body,
+                start_at, end_at, interval_days)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)
+             ON CONFLICT (mailbox_username) DO UPDATE SET
+                active=EXCLUDED.active, subject=EXCLUDED.subject, body=EXCLUDED.body,
+                start_at=EXCLUDED.start_at, end_at=EXCLUDED.end_at,
+                interval_days=EXCLUDED.interval_days, updated_at=NOW()
+             RETURNING *",
+        )
+        .bind(&key)
+        .bind(input.active)
+        .bind(&input.subject)
+        .bind(&input.body)
+        .bind(input.start_at)
+        .bind(input.end_at)
+        .bind(input.interval_days)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(row_to_vacation(&row))
+    }
+
+    async fn delete_vacation(&self, mailbox: &str) -> Result<bool> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        let res = sqlx::query("DELETE FROM vacation_settings WHERE mailbox_username = $1")
+            .bind(&key)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn get_forwarding(&self, mailbox: &str) -> Result<Option<MailboxForwarding>> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        let row = sqlx::query("SELECT * FROM mailbox_forwarding WHERE mailbox_username = $1")
+            .bind(&key)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        Ok(row.as_ref().map(row_to_forwarding))
+    }
+
+    async fn list_forwarding(&self) -> Result<Vec<MailboxForwarding>> {
+        let rows =
+            sqlx::query("SELECT * FROM mailbox_forwarding ORDER BY mailbox_username")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(map_db_err)?;
+        Ok(rows.iter().map(row_to_forwarding).collect())
+    }
+
+    async fn upsert_forwarding(
+        &self,
+        mailbox: &str,
+        input: UpsertForwarding,
+    ) -> Result<MailboxForwarding> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        let row = sqlx::query(
+            "INSERT INTO mailbox_forwarding (mailbox_username, destinations, keep_copy, active)
+             VALUES ($1,$2,$3,$4)
+             ON CONFLICT (mailbox_username) DO UPDATE SET
+                destinations=EXCLUDED.destinations, keep_copy=EXCLUDED.keep_copy,
+                active=EXCLUDED.active, updated_at=NOW()
+             RETURNING *",
+        )
+        .bind(&key)
+        .bind(&input.destinations)
+        .bind(input.keep_copy)
+        .bind(input.active)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(row_to_forwarding(&row))
+    }
+
+    async fn delete_forwarding(&self, mailbox: &str) -> Result<bool> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        let res = sqlx::query("DELETE FROM mailbox_forwarding WHERE mailbox_username = $1")
+            .bind(&key)
             .execute(&self.pool)
             .await
             .map_err(map_db_err)?;
@@ -571,16 +1046,7 @@ impl MailoxRepository for PgRepository {
         .fetch_one(&self.pool)
         .await
         .map_err(map_db_err)?;
-        Ok(ApiKey {
-            id: row.get("id"),
-            label: row.get("label"),
-            key_hash: row.get("key_hash"),
-            owner_username: row.get("owner_username"),
-            read_only: row.get("read_only"),
-            active: row.get("active"),
-            created_at: row.get("created_at"),
-            expires_at: row.get("expires_at"),
-        })
+        Ok(row_to_api_key(&row))
     }
 
     async fn find_api_key_by_hash(&self, key_hash: &str) -> Result<Option<ApiKey>> {
@@ -589,16 +1055,67 @@ impl MailoxRepository for PgRepository {
             .fetch_optional(&self.pool)
             .await
             .map_err(map_db_err)?;
-        Ok(row.map(|r| ApiKey {
-            id: r.get("id"),
-            label: r.get("label"),
-            key_hash: r.get("key_hash"),
-            owner_username: r.get("owner_username"),
-            read_only: r.get("read_only"),
-            active: r.get("active"),
-            created_at: r.get("created_at"),
-            expires_at: r.get("expires_at"),
-        }))
+        Ok(row.as_ref().map(row_to_api_key))
+    }
+
+    async fn list_api_keys(&self) -> Result<Vec<ApiKey>> {
+        let rows = sqlx::query("SELECT * FROM api_keys ORDER BY created_at ASC")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        Ok(rows.iter().map(row_to_api_key).collect())
+    }
+
+    async fn delete_api_key(&self, id: Uuid) -> Result<bool> {
+        let res = sqlx::query("DELETE FROM api_keys WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn set_api_key_active(&self, id: Uuid, active: bool) -> Result<bool> {
+        let res = sqlx::query("UPDATE api_keys SET active = $2 WHERE id = $1")
+            .bind(id)
+            .bind(active)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn touch_api_key_last_used(&self, id: Uuid) -> Result<()> {
+        sqlx::query("UPDATE api_keys SET last_used_at = NOW() WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        Ok(())
+    }
+
+    async fn list_settings(&self) -> Result<BTreeMap<String, String>> {
+        let rows = sqlx::query("SELECT key, value FROM settings")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get::<String, _>("key"), r.get::<String, _>("value")))
+            .collect())
+    }
+
+    async fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, NOW())
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
+        )
+        .bind(key)
+        .bind(value)
+        .execute(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(())
     }
 
     async fn save_session(&self, session: Session) -> Result<Session> {
@@ -639,6 +1156,15 @@ impl MailoxRepository for PgRepository {
             created_at: r.get("created_at"),
             expires_at: r.get("expires_at"),
         }))
+    }
+
+    async fn delete_session_by_hash(&self, token_hash: &str) -> Result<bool> {
+        let res = sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
+            .bind(token_hash)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        Ok(res.rows_affected() > 0)
     }
 
     async fn purge_expired_sessions(&self, now: DateTime<Utc>) -> Result<u64> {

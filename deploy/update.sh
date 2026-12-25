@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Mailox upgrade: backup first, pull pinned release images, restart,
+# health-check, and print rollback instructions on failure.
+# Usage:
+#   MAILOX_VERSION=v0.2.0 ./deploy/update.sh
+#   ./deploy/update.sh            # uses MAILOX_VERSION from /opt/mailox/.env
+set -euo pipefail
+
+INSTALL_DIR="${MAILOX_INSTALL_DIR:-/opt/mailox}"
+ENV_FILE="${MAILOX_ENV_FILE:-${INSTALL_DIR}/.env}"
+COMPOSE_DIR="${MAILOX_COMPOSE_DIR:-$(pwd)}"
+
+log() { printf '[mailox-update] %s\n' "$*"; }
+err() { printf '[mailox-update] ERROR: %s\n' "$*" >&2; exit 1; }
+
+command -v docker >/dev/null 2>&1 || err "docker is required"
+[[ -f "${ENV_FILE}" ]] || err "env file not found: ${ENV_FILE} (run deploy/install.sh first)"
+[[ -f "${COMPOSE_DIR}/docker-compose.yml" ]] || err "docker-compose.yml not found in ${COMPOSE_DIR}"
+
+# shellcheck disable=SC1090
+set -a; . "${ENV_FILE}"; set +a
+TARGET_VERSION="${MAILOX_VERSION:-latest}"
+log "Upgrading Mailox to ${TARGET_VERSION} (install dir: ${INSTALL_DIR})"
+
+compose() {
+  docker compose --env-file "${ENV_FILE}" \
+    -f "${COMPOSE_DIR}/docker-compose.yml" \
+    -f "${COMPOSE_DIR}/docker-compose.prod.yml" "$@"
+}
+
+# 1. Pre-upgrade backup through the running mailox container (complete:
+#    state + certs + mail + DAV + config). Abort the upgrade if it fails.
+log "Creating pre-upgrade backup..."
+if compose ps --status running --services 2>/dev/null | grep -qx mailox; then
+  compose exec -T mailox /usr/local/bin/mailox backup \
+    --output "/var/lib/mailox/backups/mailox-backup-pre-upgrade-$(date -u +%Y%m%d-%H%M%S).tar.gz" \
+    || err "pre-upgrade backup failed; upgrade aborted"
+else
+  log "WARNING: mailox container not running; skipping pre-upgrade backup"
+fi
+
+# 2. Pin the target version in .env (idempotent) and pull images.
+if grep -q '^MAILOX_VERSION=' "${ENV_FILE}"; then
+  sed -i.bak "s|^MAILOX_VERSION=.*|MAILOX_VERSION=${TARGET_VERSION}|" "${ENV_FILE}"
+  rm -f "${ENV_FILE}.bak"
+else
+  echo "MAILOX_VERSION=${TARGET_VERSION}" >> "${ENV_FILE}"
+fi
+chmod 600 "${ENV_FILE}"
+
+log "Pulling images for ${TARGET_VERSION}..."
+compose pull
+
+# 3. Restart the stack (migrations run automatically on mailox start).
+log "Restarting stack..."
+compose up -d --remove-orphans
+
+# 4. Health check: panel healthz through the container.
+log "Waiting for mailox health..."
+for attempt in $(seq 1 30); do
+  if compose exec -T mailox curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+    log "Mailox ${TARGET_VERSION} is healthy."
+    compose ps
+    exit 0
+  fi
+  sleep 2
+done
+
+err "mailox did not become healthy after upgrade. Rollback: set MAILOX_VERSION to the previous release in ${ENV_FILE}, then re-run this script; restore the pre-upgrade backup from the panel (System > Backups) or 'mailox restore --input <archive>' if data was damaged."

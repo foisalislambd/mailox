@@ -11,7 +11,7 @@ pub mod state;
 use axum::{
     extract::DefaultBodyLimit,
     middleware as axum_mw,
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
     Router,
 };
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
@@ -23,13 +23,22 @@ pub fn build_router(state: AppState) -> Router {
     let api_v1 = Router::new()
         .route("/health", get(routes::health::api_health))
         .route("/csrf-token", get(middleware::csrf_token_handler))
+        .route("/auth/login", post(routes::auth_login::login))
+        .route("/auth/logout", post(routes::auth_login::logout))
+        .route("/auth/me", get(routes::auth_login::me))
+        .route(
+            "/auth/change-password",
+            post(routes::auth_login::change_password),
+        )
         .route(
             "/domains",
             get(routes::domains::list_domains).post(routes::domains::create_domain),
         )
         .route(
             "/domains/{domain}",
-            get(routes::domains::get_domain).delete(routes::domains::delete_domain),
+            get(routes::domains::get_domain)
+                .patch(routes::domains::update_domain)
+                .delete(routes::domains::delete_domain),
         )
         .route(
             "/mailboxes",
@@ -37,19 +46,69 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/mailboxes/{email}",
-            get(routes::mailboxes::get_mailbox).delete(routes::mailboxes::delete_mailbox),
+            get(routes::mailboxes::get_mailbox)
+                .patch(routes::mailboxes::update_mailbox)
+                .delete(routes::mailboxes::delete_mailbox),
         )
         .route(
             "/aliases",
             get(routes::aliases::list_aliases).post(routes::aliases::create_alias),
         )
-        .route("/aliases/{id}", delete(routes::aliases::delete_alias))
+        .route(
+            "/aliases/{id}",
+            patch(routes::aliases::update_alias).delete(routes::aliases::delete_alias),
+        )
+        .route(
+            "/aliases/temp",
+            post(routes::user_features::create_temp_alias),
+        )
+        .route(
+            "/domain-aliases",
+            get(routes::user_features::list_domain_aliases)
+                .post(routes::user_features::create_domain_alias),
+        )
+        .route(
+            "/domain-aliases/{alias_domain}",
+            patch(routes::user_features::update_domain_alias)
+                .delete(routes::user_features::delete_domain_alias),
+        )
+        .route(
+            "/mailboxes/{email}/sieve-filters",
+            get(routes::user_features::list_sieve_filters)
+                .post(routes::user_features::create_sieve_filter),
+        )
+        .route(
+            "/mailboxes/{email}/sieve-filters/{id}",
+            patch(routes::user_features::update_sieve_filter)
+                .delete(routes::user_features::delete_sieve_filter),
+        )
+        .route(
+            "/mailboxes/{email}/sieve-script",
+            post(routes::user_features::get_sieve_script),
+        )
+        .route(
+            "/mailboxes/{email}/vacation",
+            get(routes::user_features::get_vacation)
+                .put(routes::user_features::upsert_vacation)
+                .delete(routes::user_features::delete_vacation),
+        )
+        .route(
+            "/mailboxes/{email}/forwarding",
+            get(routes::user_features::get_forwarding)
+                .put(routes::user_features::upsert_forwarding)
+                .delete(routes::user_features::delete_forwarding),
+        )
         .route("/dkim/{domain}", get(routes::dkim::list_dkim_keys))
         .route(
             "/dkim/{domain}/generate",
             post(routes::dkim::generate_dkim_key),
         )
         .route("/dkim/{domain}/rotate", post(routes::dkim::rotate_dkim_key))
+        .route(
+            "/domains/{domain}/dns",
+            get(routes::dns::domain_dns_records),
+        )
+        .route("/dns/{domain}", get(routes::dns::domain_dns_records))
         .route("/quarantine", get(routes::quarantine::list_quarantine))
         .route(
             "/quarantine/digest",
@@ -76,7 +135,33 @@ pub fn build_router(state: AppState) -> Router {
             "/domain-admins/{username}",
             delete(routes::rbac::delete_domain_admin),
         )
-        .route("/api-keys", post(routes::rbac::create_api_key))
+        .route(
+            "/api-keys",
+            get(routes::platform::list_api_keys).post(routes::rbac::create_api_key),
+        )
+        .route("/api-keys/{id}", delete(routes::platform::delete_api_key))
+        .route(
+            "/api-keys/{id}/active",
+            post(routes::platform::set_api_key_active),
+        )
+        .route(
+            "/settings",
+            get(routes::platform::get_settings).put(routes::platform::update_settings),
+        )
+        .route("/version", get(routes::platform::get_version))
+        .route("/version/check", post(routes::platform::post_update_check))
+        .route(
+            "/backups",
+            get(routes::platform::list_backups).post(routes::platform::create_backup),
+        )
+        .route("/backups/restore", post(routes::platform::restore_backup))
+        .route("/backups/{name}", get(routes::platform::download_backup))
+        .route("/guard/check", post(routes::platform::guard_check))
+        .route(
+            "/guard/report-failure",
+            post(routes::platform::guard_report_failure),
+        )
+        .route("/guard/ratelimit", post(routes::platform::guard_ratelimit))
         .route("/audit-logs", get(routes::rbac::list_audit_logs))
         .route(
             "/app-passwords",
@@ -193,6 +278,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/mailq", get(routes::mailq::list_queue))
         .route("/mailq/flush", post(routes::mailq::flush_queue))
         .route("/mailq/{id}", delete(routes::mailq::delete_queue_item))
+        .route("/mailq/{id}/retry", post(routes::mailq::retry_queue_item))
+        .route("/mailq/{id}/hold", post(routes::mailq::hold_queue_item))
+        .route(
+            "/mailq/{id}/release",
+            post(routes::mailq::release_queue_item),
+        )
         .route("/tls/reload", post(routes::mailq::reload_tls_certs))
         .route("/webmail/jmap", post(routes::ui::webmail_jmap_proxy))
         .route("/webmail/dav/summary", get(routes::ui::webmail_dav_summary))
@@ -230,6 +321,23 @@ pub fn build_router(state: AppState) -> Router {
             "/.well-known/autoconfig/mail/config-v1.1.xml",
             get(routes::autodiscover::thunderbird_autoconfig),
         )
+        .route(
+            "/mail/config-v1.1.xml",
+            get(routes::autodiscover::thunderbird_autoconfig),
+        )
+        .route(
+            "/autodiscover/autodiscover.json",
+            get(routes::autodiscover::outlook_autodiscover_json),
+        )
+        .route(
+            "/.well-known/caldav",
+            get(routes::autodiscover::dav_well_known),
+        )
+        .route(
+            "/.well-known/carddav",
+            get(routes::autodiscover::dav_well_known),
+        )
+        .route("/tls-rpt/report", post(routes::platform::tls_rpt_report))
         .route(
             "/mobileconfig",
             get(routes::autodiscover::apple_mobileconfig),

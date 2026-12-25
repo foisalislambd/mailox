@@ -7,7 +7,9 @@ import {
   Inbox,
   KeyRound,
   Lock,
+  LogOut,
   Mail,
+  Network,
   PanelLeftClose,
   PanelLeftOpen,
   Route,
@@ -26,6 +28,7 @@ export type AdminSection =
   | "quarantine"
   | "logs"
   | "domains"
+  | "dns"
   | "mailboxes"
   | "aliases"
   | "routing"
@@ -38,6 +41,7 @@ interface AdminLayoutProps {
   section: AdminSection;
   onNavigate: (path: string) => void;
   onOpenPalette: () => void;
+  onSignOut?: () => void;
   store: MailoxStore;
   children: React.ReactNode;
 }
@@ -48,6 +52,7 @@ const SECTION_META: Record<AdminSection, { group: string; title: string }> = {
   quarantine: { group: "Monitor", title: "Quarantine" },
   logs: { group: "Monitor", title: "Logs" },
   domains: { group: "Directory", title: "Domains" },
+  dns: { group: "Directory", title: "DNS Records" },
   mailboxes: { group: "Directory", title: "Mailboxes" },
   aliases: { group: "Directory", title: "Aliases" },
   routing: { group: "Security", title: "Routing" },
@@ -61,6 +66,7 @@ export function AdminLayout({
   section,
   onNavigate,
   onOpenPalette,
+  onSignOut,
   store,
   children,
 }: AdminLayoutProps) {
@@ -95,6 +101,7 @@ export function AdminLayout({
       label: "Directory",
       items: [
         { id: "domains", label: "Domains", icon: Globe },
+        { id: "dns", label: "DNS Records", icon: Network },
         { id: "mailboxes", label: "Mailboxes", icon: Users },
         { id: "aliases", label: "Aliases", icon: Route },
       ],
@@ -133,7 +140,7 @@ export function AdminLayout({
                 Mailox Console
               </div>
               <div className="truncate font-mono text-[11px] text-[var(--text-muted)]">
-                mail.foisal.org
+                {window.location.hostname}
               </div>
             </div>
           )}
@@ -201,13 +208,49 @@ export function AdminLayout({
         {/* Footer status */}
         <div className="border-t border-[var(--border-hairline)] p-2.5">
           {!collapsed ? (
-            <div className="flex items-center gap-2 rounded-lg bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)]">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              <span>{store.liveConnected ? "API Live" : "Cluster Healthy"}</span>
+            <div className="space-y-1">
+              {store.currentUser && (
+                <div className="truncate px-2.5 text-xs font-medium text-[var(--text-primary)]">
+                  {store.currentUser.username}
+                </div>
+              )}
+              <div className="flex items-center gap-2 rounded-lg bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    store.liveConnected
+                      ? "bg-emerald-500"
+                      : store.loading
+                        ? "animate-pulse bg-amber-500"
+                        : "bg-rose-500"
+                  }`}
+                />
+                <span>
+                  {store.liveConnected
+                    ? "API connected"
+                    : store.loading
+                      ? "Connecting…"
+                      : "API not connected"}
+                </span>
+              </div>
             </div>
           ) : (
             <div className="flex justify-center py-1">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" title="Cluster Healthy" />
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  store.liveConnected
+                    ? "bg-emerald-500"
+                    : store.loading
+                      ? "animate-pulse bg-amber-500"
+                      : "bg-rose-500"
+                }`}
+                title={
+                  store.liveConnected
+                    ? "API connected"
+                    : store.loading
+                      ? "Connecting…"
+                      : "API not connected"
+                }
+              />
             </div>
           )}
         </div>
@@ -246,11 +289,46 @@ export function AdminLayout({
               <Mail className="h-3.5 w-3.5 text-[var(--accent)]" />
               Webmail
             </button>
+
+            {onSignOut && (
+              <button
+                type="button"
+                onClick={onSignOut}
+                title={store.currentUser ? `Sign out (${store.currentUser.username})` : "Sign out"}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1 text-xs font-semibold text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+              >
+                <LogOut className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+                Sign out
+              </button>
+            )}
           </div>
         </header>
 
         {/* Scrollable Workspace Content */}
-        <main className="flex-1 overflow-y-auto p-6">{children}</main>
+        <main className="flex-1 overflow-y-auto p-6">
+          {store.loadError && (
+            <div
+              role="alert"
+              className="mx-auto mb-4 flex max-w-[1320px] items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-[13px] font-medium text-rose-700 dark:text-rose-300"
+            >
+              <span className="min-w-0">{store.loadError}</span>
+              <button
+                type="button"
+                onClick={() => void store.refreshLive()}
+                disabled={store.loading}
+                className="shrink-0 rounded-lg border border-rose-500/40 px-2.5 py-1 text-xs font-semibold hover:bg-rose-500/10 disabled:opacity-60"
+              >
+                {store.loading ? "Retrying…" : "Retry"}
+              </button>
+            </div>
+          )}
+          {store.loading && !store.loadError && (
+            <div className="mx-auto mb-4 max-w-[1320px] text-xs font-medium text-[var(--text-muted)]">
+              Loading live data…
+            </div>
+          )}
+          {children}
+        </main>
       </div>
     </div>
   );

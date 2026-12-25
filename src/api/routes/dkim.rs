@@ -65,6 +65,9 @@ pub async fn generate_dkim_key(
     admin.require_domain_access(&domain)?;
     let key = core_generate_dkim_key(&domain, &payload.selector, payload.algorithm)?;
     let saved = state.repo.save_dkim_key(key).await?;
+    if let Err(err) = state.sync_mxwire().await {
+        tracing::error!(domain = %saved.domain, %err, "mxwire DKIM sync after generate failed");
+    }
     let _ = state
         .repo
         .append_audit_log(AuditLogEntry {
@@ -91,6 +94,9 @@ pub async fn rotate_dkim_key(
     let selector = next_rotation_selector(&payload.selector_prefix);
     let key = core_generate_dkim_key(&domain, &selector, payload.algorithm)?;
     let active_key = state.repo.save_dkim_key(key).await?;
+    if let Err(err) = state.sync_mxwire().await {
+        tracing::error!(domain = %active_key.domain, %err, "mxwire DKIM sync after rotate failed");
+    }
     let _ = state
         .repo
         .append_audit_log(AuditLogEntry {

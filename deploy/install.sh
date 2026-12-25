@@ -19,8 +19,10 @@ if ! command -v docker >/dev/null 2>&1; then
 fi
 
 log "Creating runtime directories under ${INSTALL_DIR}..."
-mkdir -p "${INSTALL_DIR}"/{config,data,certs,backups}
+mkdir -p "${INSTALL_DIR}"/{config,data,certs,backups} "${INSTALL_DIR}/config/dkim"
 chmod 750 "${INSTALL_DIR}" "${INSTALL_DIR}"/{config,data,certs,backups}
+# DKIM private keys exported by mailox provisioning live here (0600 files).
+chmod 700 "${INSTALL_DIR}/config/dkim"
 
 ENV_FILE="${INSTALL_DIR}/.env"
 if [[ -f "${ENV_FILE}" ]]; then
@@ -29,7 +31,11 @@ else
   log "Generating cryptographically random secrets in ${ENV_FILE}..."
   PG_PASS="$(openssl rand -hex 24)"
   VALKEY_PASS="$(openssl rand -hex 24)"
+  ADMIN_PASS="$(openssl rand -base64 18 | tr -d '/+=')"
   API_KEY="mx_$(openssl rand -hex 32)"
+  JMAP_SECRET="$(openssl rand -hex 32)"
+  DAVBAY_TOKEN="$(openssl rand -hex 32)"
+  MXSHIELD_TOKEN="$(openssl rand -hex 32)"
 
   umask 077
   cat > "${ENV_FILE}" <<EOF
@@ -38,6 +44,10 @@ MAILOX_HOSTNAME=${HOSTNAME}
 MAILOX_DOMAIN=${DOMAIN}
 MAILOX_PUBLIC_URL=${PUBLIC_URL}
 MAILOX_ADMIN_EMAIL=${ADMIN_EMAIL}
+MAILOX_ADMIN_PASSWORD=${ADMIN_PASS}
+# Public IPv4 of this server, shown on the DNS records page. Fill in
+# manually (no external lookup during install); blank hides the A record.
+MAILOX_PUBLIC_IP=${MAILOX_PUBLIC_IP:-}
 RUST_LOG=info
 
 POSTGRES_DB=mailox
@@ -46,6 +56,13 @@ POSTGRES_PASSWORD=${PG_PASS}
 
 VALKEY_PASSWORD=${VALKEY_PASS}
 MAILOX_BOOTSTRAP_API_KEY=${API_KEY}
+
+# Engine service secrets (shared mailox <-> engine; never printed).
+DOVECRATE_JMAP_SERVICE_SECRET=${JMAP_SECRET}
+DAVBAY_SERVICE_TOKEN=${DAVBAY_TOKEN}
+MXSHIELD_API_TOKEN=${MXSHIELD_TOKEN}
+# Set true only when running the clamav compose profile.
+MXSHIELD_CLAMAV_ENABLED=false
 
 MAILOX_TLS_ENABLED=true
 MAILOX_ACME_ENABLED=true
@@ -67,6 +84,206 @@ if [[ ! -f "${CONFIG_FILE}" && -f "./mailox.example.toml" ]]; then
   chmod 640 "${CONFIG_FILE}"
   log "Copied starter configuration to ${CONFIG_FILE}."
 fi
+
+# --- Engine + proxy configs ----------------------------------------------
+# Panel access is https://<HOSTNAME> (Mailcow/Coolify style): Traefik owns
+# 80/443, Host-routes to mailox, auto-issues Let's Encrypt via HTTP-01 and
+# redirects HTTP->HTTPS. dovecrate/mxwire do not read compose env for
+# binds/TLS/routing, so their config files are generated here too.
+# Ensure MAILOX_PUBLIC_IP exists in pre-existing .env files too.
+if ! grep -q '^MAILOX_PUBLIC_IP=' "${ENV_FILE}"; then
+  {
+    echo "# Public IPv4 of this server, shown on the DNS records page (fill in manually)."
+    echo "MAILOX_PUBLIC_IP="
+  } >> "${ENV_FILE}"
+fi
+# Backfill engine service secrets for pre-existing .env files (upgrades).
+for var in DOVECRATE_JMAP_SERVICE_SECRET DAVBAY_SERVICE_TOKEN MXSHIELD_API_TOKEN; do
+  if ! grep -q "^${var}=.\+" "${ENV_FILE}"; then
+    log "Generating missing ${var} in ${ENV_FILE} (value not printed)."
+    umask 077
+    printf '%s=%s\n' "${var}" "$(openssl rand -hex 32)" >> "${ENV_FILE}"
+  fi
+done
+if ! grep -q '^MXSHIELD_CLAMAV_ENABLED=' "${ENV_FILE}"; then
+  echo "MXSHIELD_CLAMAV_ENABLED=false" >> "${ENV_FILE}"
+fi
+chmod 600 "${ENV_FILE}"
+# shellcheck disable=SC1090
+set -a; . "${ENV_FILE}"; set +a
+mkdir -p "${INSTALL_DIR}/config/tls" "${INSTALL_DIR}/config/proxy" "${INSTALL_DIR}/config/dkim"
+chmod 700 "${INSTALL_DIR}/config/dkim"
+if [[ ! -f "${INSTALL_DIR}/config/tls/fullchain.pem" ]]; then
+  log "Generating self-signed mail TLS certificate for ${HOSTNAME}..."
+  openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+    -keyout "${INSTALL_DIR}/config/tls/privkey.pem" \
+    -out "${INSTALL_DIR}/config/tls/fullchain.pem" \
+    -subj "/CN=${HOSTNAME}" -addext "subjectAltName=DNS:${HOSTNAME}" 2>/dev/null
+  chmod 600 "${INSTALL_DIR}/config/tls/privkey.pem"
+fi
+if [[ ! -f "${INSTALL_DIR}/config/dovecrate.toml" ]]; then
+  umask 077
+  sed -e "s/mail\.example\.com/${HOSTNAME}/g" \
+      -e "s|postgres://mailox:CHANGE_ME@|postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@|" \
+      ./deploy/dovecrate.example.toml > "${INSTALL_DIR}/config/dovecrate.toml"
+  chmod 600 "${INSTALL_DIR}/config/dovecrate.toml"
+fi
+if [[ ! -f "${INSTALL_DIR}/config/mxwire.toml" ]]; then
+  umask 077
+  sed -e "s/mail\.example\.com/${HOSTNAME}/g" \
+      -e "s/example\.com/${DOMAIN}/g" \
+      -e "s|postgres://mailox:CHANGE_ME@|postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@|" \
+      -e "s/MXSHIELD_API_TOKEN_PLACEHOLDER/${MXSHIELD_API_TOKEN}/g" \
+      ./deploy/mxwire.example.toml > "${INSTALL_DIR}/config/mxwire.toml"
+  chmod 600 "${INSTALL_DIR}/config/mxwire.toml"
+fi
+cat > "${INSTALL_DIR}/config/proxy/traefik.yml" <<EOF2
+entryPoints:
+  web:
+    address: ":80"
+    forwardedHeaders:
+      trustedIPs:
+        - "127.0.0.1/32"
+        - "172.16.0.0/12"
+  websecure:
+    address: ":443"
+    forwardedHeaders:
+      trustedIPs:
+        - "127.0.0.1/32"
+        - "172.16.0.0/12"
+ping:
+  entryPoint: web
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml
+    watch: true
+certificatesResolvers:
+  letsencrypt:
+    acme:
+      email: ${ADMIN_EMAIL}
+      storage: /letsencrypt/acme.json
+      httpChallenge:
+        entryPoint: web
+log:
+  level: INFO
+EOF2
+cat > "${INSTALL_DIR}/config/proxy/dynamic.yml" <<EOF2
+http:
+  routers:
+    mailox-https:
+      rule: "Host(\`${HOSTNAME}\`)"
+      entryPoints: ["websecure"]
+      service: mailox
+      tls:
+        certResolver: letsencrypt
+    mailox-redirect:
+      rule: "Host(\`${HOSTNAME}\`)"
+      entryPoints: ["web"]
+      service: mailox
+      middlewares: ["https-redirect"]
+    mailox-fallback:
+      rule: "PathPrefix(\`/\`)"
+      entryPoints: ["web"]
+      service: mailox
+      priority: 1
+    # MTA-STS / autoconfig / autodiscover service hosts for any hosted
+    # domain (DNS CNAMEs point here; LE issues per-host certs via HTTP-01).
+    mailox-services-https:
+      rule: 'HostRegexp(\`^(mta-sts|autoconfig|autodiscover)\..+\`)'
+      entryPoints: ["websecure"]
+      service: mailox
+      tls:
+        certResolver: letsencrypt
+    mailox-services-redirect:
+      rule: 'HostRegexp(\`^(mta-sts|autoconfig|autodiscover)\..+\`)'
+      entryPoints: ["web"]
+      service: mailox
+      middlewares: ["https-redirect"]
+  middlewares:
+    https-redirect:
+      redirectScheme:
+        scheme: https
+        permanent: true
+  services:
+    mailox:
+      loadBalancer:
+        servers:
+          - url: "http://mailox:8080"
+EOF2
+# --- Provisioning sync (mxwire config regeneration + restart watcher) ---
+# Mailox regenerates mxwire.toml from mxwire.toml.template (preserving
+# non-managed sections), exports DKIM keys into config/dkim, and touches
+# config/.restart-engines; a host systemd path unit then restarts
+# mxwire+dovecrate. Mailox itself gets no docker socket.
+if [[ ! -f "${INSTALL_DIR}/config/mxwire.toml.template" && -f "${INSTALL_DIR}/config/mxwire.toml" ]]; then
+  cp "${INSTALL_DIR}/config/mxwire.toml" "${INSTALL_DIR}/config/mxwire.toml.template"
+  chmod 600 "${INSTALL_DIR}/config/mxwire.toml.template"
+  log "Copied generated mxwire.toml to mxwire.toml.template for provisioning renders."
+fi
+# Upgrade backfill: pre-wave2 configs have no [mxshield] hook. Append it to
+# the template (provisioning preserves it) and to the live file. Sender
+# enforcement flags default to true in mxwire itself.
+for f in "${INSTALL_DIR}/config/mxwire.toml.template" "${INSTALL_DIR}/config/mxwire.toml"; do
+  if [[ -f "${f}" ]] && ! grep -q '^\[mxshield\]' "${f}"; then
+    log "Backfilling [mxshield] hook into ${f} (token not printed)."
+    {
+      printf '\n[mxshield]\nbase_url = "http://mxshield:11333"\ntimeout_secs = 10\nfail_open = true\n'
+      printf 'api_token = "%s"\n' "${MXSHIELD_API_TOKEN}"
+    } >> "${f}"
+    chmod 600 "${f}"
+  fi
+done
+touch "${INSTALL_DIR}/config/.restart-engines"
+# The mailox container runs as uid/gid 10001 and must write the config dir
+# (mxwire.toml rename, DKIM keys, restart file) and read the template.
+# Backup reads the whole config dir as uid 10001; proxy/tls must be readable
+# by it too (Traefik runs as root and still reads them).
+chown -R 10001:10001 "${INSTALL_DIR}/config" 2>/dev/null || true
+chmod 750 "${INSTALL_DIR}/config/proxy" "${INSTALL_DIR}/config/tls" 2>/dev/null || true
+if chown 10001:10001 "${INSTALL_DIR}/config" "${INSTALL_DIR}/config/dkim" \
+     "${INSTALL_DIR}/config/.restart-engines" 2>/dev/null; then
+  chown 10001:10001 "${INSTALL_DIR}/config/mxwire.toml" \
+    "${INSTALL_DIR}/config/mxwire.toml.template" 2>/dev/null || true
+else
+  log "WARNING: could not chown ${INSTALL_DIR}/config to uid 10001 (not root?);"
+  log "         mailox provisioning cannot write mxwire.toml/DKIM keys until fixed:"
+  log "         chown -R 10001:10001 ${INSTALL_DIR}/config"
+fi
+chmod 600 "${INSTALL_DIR}/config/.restart-engines"
+
+# Postgres init scripts are bind-mounted read-only and read by the
+# postgres user (uid 70) on first boot; a 2770 checkout dir makes fresh
+# installs fail with "can't open /docker-entrypoint-initdb.d".
+if [[ -d ./deploy/postgres-init ]]; then
+  chmod 755 ./deploy/postgres-init 2>/dev/null || true
+  chmod 644 ./deploy/postgres-init/*.sql 2>/dev/null || true
+fi
+COMPOSE_DIR="${MAILOX_COMPOSE_DIR:-$(pwd)}"
+if [[ -f ./deploy/restart-engines.sh ]]; then
+  cp ./deploy/restart-engines.sh "${INSTALL_DIR}/restart-engines.sh"
+  chmod 750 "${INSTALL_DIR}/restart-engines.sh"
+fi
+if command -v systemctl >/dev/null 2>&1 && [[ -d /etc/systemd/system && -w /etc/systemd/system ]]; then
+  for unit in mailox-engine-restart.path mailox-engine-restart.service; do
+    sed -e "s|/opt/mailox-src|${COMPOSE_DIR}|g" \
+        -e "s|/opt/mailox|${INSTALL_DIR}|g" \
+        "./deploy/systemd/${unit}" > "/etc/systemd/system/${unit}"
+  done
+  systemctl daemon-reload
+  if systemctl enable --now mailox-engine-restart.path >/dev/null 2>&1; then
+    log "Installed + enabled mailox-engine-restart.path (compose dir: ${COMPOSE_DIR})."
+  else
+    log "WARNING: installed mailox-engine-restart units but enabling failed;"
+    log "         run: systemctl enable --now mailox-engine-restart.path"
+  fi
+else
+  log "NOTE: systemd not available/writable — engine restart watcher not installed."
+  log "      After provisioning changes, restart manually:"
+  log "      docker compose --env-file ${ENV_FILE} -f docker-compose.yml restart mxwire dovecrate"
+  log "      (or install deploy/systemd/mailox-engine-restart.{path,service} yourself)"
+fi
+
+log "Panel: https://${HOSTNAME} (DNS A record -> this server; certificate is automatic)."
 
 cat <<EOF
 

@@ -1,3 +1,6 @@
+//! Fail2ban ban management. Bans are global (per-IP, not per-domain), so
+//! they are SuperAdmin-only; domain admins have no ban scope to enforce.
+
 use std::net::IpAddr;
 
 use crate::core::{models::BanEntry, MailoxError};
@@ -32,9 +35,10 @@ fn default_duration() -> u64 {
 }
 
 pub async fn list_bans(
-    _admin: AuthenticatedAdmin,
+    admin: AuthenticatedAdmin,
     State(state): State<AppState>,
 ) -> ApiResult<Json<Vec<BanEntry>>> {
+    admin.require_super_admin_role()?;
     let bans = state.guard.list_bans().await?;
     Ok(Json(bans))
 }
@@ -44,9 +48,7 @@ pub async fn create_ban(
     State(state): State<AppState>,
     Json(payload): Json<CreateBanRequest>,
 ) -> ApiResult<(StatusCode, Json<BanEntry>)> {
-    if admin.read_only {
-        return Err(MailoxError::Forbidden("read-only API key".into()).into());
-    }
+    admin.require_super_admin()?;
     let entry = state
         .guard
         .ban_ip(
@@ -64,9 +66,7 @@ pub async fn delete_ban(
     State(state): State<AppState>,
     Path(ip): Path<IpAddr>,
 ) -> ApiResult<StatusCode> {
-    if admin.read_only {
-        return Err(MailoxError::Forbidden("read-only API key".into()).into());
-    }
+    admin.require_super_admin()?;
     let removed = state.guard.unban_ip(ip).await?;
     if !removed {
         return Err(MailoxError::NotFound(format!("no active ban for '{ip}'")).into());

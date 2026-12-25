@@ -1,0 +1,537 @@
+import { useCallback, useEffect, useState } from "react";
+import { Filter, Forward, Hourglass, Plane, Trash2 } from "lucide-react";
+import { mailoxApi } from "../../lib/api";
+import type { MailoxStore } from "../../lib/useMailoxData";
+import type {
+  Mailbox,
+  MailboxForwarding,
+  SieveActionType,
+  SieveFilter,
+  SieveMatchField,
+  SieveMatchType,
+  VacationSettings,
+} from "../../types/api";
+
+function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+const inputCls =
+  "w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]";
+const btnCls =
+  "rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50";
+const cardCls = "rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4";
+
+function toLocalInput(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/**
+ * Per-mailbox user features in the mailbox drawer: edit (quota / active /
+ * protocols / password reset), forwarding, vacation/auto-reply, Sieve
+ * filters, and temporary alias creation. Everything is wired to the real
+ * API; sieve/vacation saves report whether the script was actually
+ * pushed to dovecrate (ManageSieve) or only stored.
+ */
+export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: MailoxStore }) {
+  const email = mailbox.username;
+  const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Edit mailbox
+  const [displayName, setDisplayName] = useState(mailbox.display_name);
+  const [quotaGb, setQuotaGb] = useState(Math.max(1, Math.round(mailbox.quota_bytes / 1024 ** 3)));
+  const [active, setActive] = useState(mailbox.active);
+  const [forcePw, setForcePw] = useState(mailbox.force_pw_update);
+  const [protocols, setProtocols] = useState({
+    imap_access: mailbox.imap_access,
+    pop3_access: mailbox.pop3_access,
+    smtp_access: mailbox.smtp_access,
+    sieve_access: mailbox.sieve_access,
+    dav_access: mailbox.dav_access,
+  });
+  const [newPassword, setNewPassword] = useState("");
+
+  // Forwarding
+  const [forwarding, setForwarding] = useState<MailboxForwarding | null>(null);
+  const [fwdDest, setFwdDest] = useState("");
+  const [fwdKeep, setFwdKeep] = useState(true);
+  const [fwdActive, setFwdActive] = useState(true);
+
+  // Vacation
+  const [vacation, setVacation] = useState<VacationSettings | null>(null);
+  const [vacActive, setVacActive] = useState(true);
+  const [vacSubject, setVacSubject] = useState("");
+  const [vacBody, setVacBody] = useState("");
+  const [vacStart, setVacStart] = useState("");
+  const [vacEnd, setVacEnd] = useState("");
+  const [vacInterval, setVacInterval] = useState(1);
+
+  // Sieve filters
+  const [filters, setFilters] = useState<SieveFilter[]>([]);
+  const [fName, setFName] = useState("");
+  const [fField, setFField] = useState<SieveMatchField>("from");
+  const [fHeader, setFHeader] = useState("");
+  const [fType, setFType] = useState<SieveMatchType>("contains");
+  const [fValue, setFValue] = useState("");
+  const [fAction, setFAction] = useState<SieveActionType>("fileinto");
+  const [fActionValue, setFActionValue] = useState("");
+  const [script, setScript] = useState<string | null>(null);
+
+  // Temporary alias
+  const [tempTtl, setTempTtl] = useState(24);
+  const [tempPrefix, setTempPrefix] = useState("temp");
+
+  const load = useCallback(async () => {
+    setLoaded(false);
+    setLoadError(null);
+    try {
+      const [fwd, vac, filts] = await Promise.all([
+        mailoxApi.getForwarding(email),
+        mailoxApi.getVacation(email),
+        mailoxApi.listSieveFilters(email),
+      ]);
+      setForwarding(fwd);
+      if (fwd) {
+        setFwdDest(fwd.destinations.join(", "));
+        setFwdKeep(fwd.keep_copy);
+        setFwdActive(fwd.active);
+      }
+      setVacation(vac);
+      if (vac) {
+        setVacActive(vac.active);
+        setVacSubject(vac.subject);
+        setVacBody(vac.body);
+        setVacStart(toLocalInput(vac.start_at));
+        setVacEnd(toLocalInput(vac.end_at));
+        setVacInterval(vac.interval_days);
+      }
+      setFilters(filts);
+      setLoaded(true);
+    } catch (err) {
+      setLoadError(errMsg(err));
+    }
+  }, [email]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const syncNote = (pushed: boolean, detail: string) =>
+    pushed ? "Script pushed to dovecrate." : `Stored in DB only: ${detail}`;
+
+  const saveMailbox = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const updated = await mailoxApi.updateMailbox(email, {
+        display_name: displayName.trim(),
+        quota_bytes: Math.max(1, quotaGb) * 1024 ** 3,
+        active,
+        force_pw_update: forcePw,
+        ...protocols,
+        ...(newPassword ? { password: newPassword } : {}),
+      });
+      store.setMailboxes((prev) =>
+        prev.map((m) => (m.username === updated.username ? updated : m))
+      );
+      setNewPassword("");
+      store.notify(`Updated mailbox ${email}`, "success");
+    } catch (err) {
+      store.notify(`Failed to update mailbox: ${errMsg(err)}`, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveForwarding = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const destinations = fwdDest.split(",").map((s) => s.trim()).filter(Boolean);
+      const res = await mailoxApi.upsertForwarding(email, {
+        destinations,
+        keep_copy: fwdKeep,
+        active: fwdActive,
+      });
+      setForwarding(res.forwarding);
+      store.notify(`Forwarding saved for ${email} (routing re-synced)`, "success");
+    } catch (err) {
+      store.notify(`Failed to save forwarding: ${errMsg(err)}`, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeForwarding = async () => {
+    if (!window.confirm(`Remove forwarding for ${email}?`)) return;
+    try {
+      await mailoxApi.deleteForwarding(email);
+      setForwarding(null);
+      setFwdDest("");
+      store.notify(`Forwarding removed for ${email}`, "info");
+    } catch (err) {
+      store.notify(`Failed to remove forwarding: ${errMsg(err)}`, "error");
+    }
+  };
+
+  const saveVacation = async () => {
+    if (busy || !vacBody.trim()) return;
+    setBusy(true);
+    try {
+      const res = await mailoxApi.upsertVacation(email, {
+        active: vacActive,
+        subject: vacSubject.trim(),
+        body: vacBody,
+        start_at: vacStart ? new Date(vacStart).toISOString() : null,
+        end_at: vacEnd ? new Date(vacEnd).toISOString() : null,
+        interval_days: Math.max(1, vacInterval),
+      });
+      setVacation(res.vacation);
+      store.notify(
+        `Vacation saved for ${email}. ${syncNote(res.sieve_sync.pushed, res.sieve_sync.detail)}`,
+        res.sieve_sync.pushed ? "success" : "info"
+      );
+    } catch (err) {
+      store.notify(`Failed to save vacation: ${errMsg(err)}`, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeVacation = async () => {
+    if (!window.confirm(`Remove vacation/auto-reply for ${email}?`)) return;
+    try {
+      const res = await mailoxApi.deleteVacation(email);
+      setVacation(null);
+      setVacBody("");
+      setVacSubject("");
+      store.notify(
+        `Vacation removed. ${syncNote(res.sieve_sync.pushed, res.sieve_sync.detail)}`,
+        "info"
+      );
+    } catch (err) {
+      store.notify(`Failed to remove vacation: ${errMsg(err)}`, "error");
+    }
+  };
+
+  const addFilter = async () => {
+    if (busy || !fName.trim() || !fValue.trim()) return;
+    setBusy(true);
+    try {
+      const res = await mailoxApi.createSieveFilter(email, {
+        name: fName.trim(),
+        priority: 100,
+        active: true,
+        match_field: fField,
+        match_header: fField === "header" ? fHeader.trim() : null,
+        match_type: fType,
+        match_value: fValue,
+        action_type: fAction,
+        action_value: ["fileinto", "redirect", "reject"].includes(fAction)
+          ? fActionValue.trim()
+          : null,
+        stop: true,
+      });
+      setFilters((prev) => [...prev, res.filter]);
+      setFName("");
+      setFValue("");
+      setFActionValue("");
+      store.notify(
+        `Filter created. ${syncNote(res.sieve_sync.pushed, res.sieve_sync.detail)}`,
+        res.sieve_sync.pushed ? "success" : "info"
+      );
+    } catch (err) {
+      store.notify(`Failed to create filter: ${errMsg(err)}`, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleFilter = async (f: SieveFilter) => {
+    try {
+      const res = await mailoxApi.updateSieveFilter(email, f.id, { active: !f.active });
+      setFilters((prev) => prev.map((x) => (x.id === f.id ? res.filter : x)));
+      store.notify(
+        `Filter ${res.filter.active ? "enabled" : "disabled"}. ${syncNote(res.sieve_sync.pushed, res.sieve_sync.detail)}`,
+        "info"
+      );
+    } catch (err) {
+      store.notify(`Failed to update filter: ${errMsg(err)}`, "error");
+    }
+  };
+
+  const removeFilter = async (f: SieveFilter) => {
+    if (!window.confirm(`Delete filter “${f.name}”?`)) return;
+    try {
+      const sync = await mailoxApi.deleteSieveFilter(email, f.id);
+      setFilters((prev) => prev.filter((x) => x.id !== f.id));
+      store.notify(`Filter deleted. ${syncNote(sync.pushed, sync.detail)}`, "info");
+    } catch (err) {
+      store.notify(`Failed to delete filter: ${errMsg(err)}`, "error");
+    }
+  };
+
+  const showScript = async () => {
+    try {
+      const res = await mailoxApi.syncSieveScript(email);
+      setScript(res.script);
+      store.notify(syncNote(res.pushed, res.detail), res.pushed ? "success" : "info");
+    } catch (err) {
+      store.notify(`Sieve sync failed: ${errMsg(err)}`, "error");
+    }
+  };
+
+  const createTemp = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const created = await mailoxApi.createTempAlias({
+        mailbox: email,
+        ttl_hours: Math.max(1, tempTtl),
+        prefix: tempPrefix.trim() || "temp",
+      });
+      store.setAliases((prev) => [created, ...prev.filter((a) => a.id !== created.id)]);
+      store.notify(
+        `Temporary address ${created.address} (expires ${created.expires_at ?? ""})`,
+        "success"
+      );
+    } catch (err) {
+      store.notify(`Failed to create temporary address: ${errMsg(err)}`, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loadError) {
+    return (
+      <div className={cardCls}>
+        <div className="text-xs text-rose-700 dark:text-rose-400">
+          Failed to load mailbox features: {loadError}
+        </div>
+        <button type="button" onClick={() => void load()} className={`${btnCls} mt-2`}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+  if (!loaded) {
+    return <div className={`${cardCls} text-xs text-[var(--text-muted)]`}>Loading mailbox features…</div>;
+  }
+
+  return (
+    <>
+      {/* Edit mailbox */}
+      <div className={cardCls}>
+        <div className="mb-2 font-semibold text-[var(--text-primary)]">Edit Mailbox</div>
+        <div className="space-y-2">
+          <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Display name" className={inputCls} />
+          <label className="flex items-center gap-2 text-[var(--text-secondary)]">
+            <input type="number" min={1} max={1000} value={quotaGb} onChange={(e) => setQuotaGb(Number(e.target.value))} className={inputCls} />
+            GB quota
+          </label>
+          <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Reset password (leave blank to keep)" className={inputCls} autoComplete="new-password" />
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[var(--text-secondary)]">
+            <label className="flex items-center gap-1.5">
+              <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} className="accent-[var(--accent)]" /> Active
+            </label>
+            <label className="flex items-center gap-1.5">
+              <input type="checkbox" checked={forcePw} onChange={(e) => setForcePw(e.target.checked)} className="accent-[var(--accent)]" /> Force password change
+            </label>
+            {(Object.keys(protocols) as (keyof typeof protocols)[]).map((key) => (
+              <label key={key} className="flex items-center gap-1.5 font-mono text-[11px]">
+                <input
+                  type="checkbox"
+                  checked={protocols[key]}
+                  onChange={(e) => setProtocols((p) => ({ ...p, [key]: e.target.checked }))}
+                  className="accent-[var(--accent)]"
+                />
+                {key.replace("_access", "").toUpperCase()}
+              </label>
+            ))}
+          </div>
+          <p className="text-[11px] text-[var(--text-muted)]">
+            Quota, active and password are pushed to the mail store. Sieve toggle gates
+            filters/vacation here; other protocol toggles are stored but the engine has no
+            per-protocol account flags yet.
+          </p>
+          <button type="button" onClick={() => void saveMailbox()} disabled={busy} className={btnCls}>
+            {busy ? "Saving…" : "Save Mailbox"}
+          </button>
+        </div>
+      </div>
+
+      {/* Forwarding */}
+      <div className={cardCls}>
+        <div className="mb-2 flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+          <Forward className="h-3.5 w-3.5 text-[var(--accent)]" /> Forwarding
+        </div>
+        <div className="space-y-2">
+          <input value={fwdDest} onChange={(e) => setFwdDest(e.target.value)} placeholder="Destination(s), comma-separated" className={`${inputCls} font-mono`} />
+          <div className="flex flex-wrap gap-x-4 text-[var(--text-secondary)]">
+            <label className="flex items-center gap-1.5">
+              <input type="checkbox" checked={fwdKeep} onChange={(e) => setFwdKeep(e.target.checked)} className="accent-[var(--accent)]" /> Keep a copy in this mailbox
+            </label>
+            <label className="flex items-center gap-1.5">
+              <input type="checkbox" checked={fwdActive} onChange={(e) => setFwdActive(e.target.checked)} className="accent-[var(--accent)]" /> Active
+            </label>
+          </div>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => void saveForwarding()} disabled={busy} className={btnCls}>Save Forwarding</button>
+            {forwarding && (
+              <button type="button" onClick={() => void removeForwarding()} className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)]">Remove</button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Vacation */}
+      <div className={cardCls}>
+        <div className="mb-2 flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+          <Plane className="h-3.5 w-3.5 text-[var(--accent)]" /> Vacation / Auto-Reply
+        </div>
+        <div className="space-y-2">
+          <input value={vacSubject} onChange={(e) => setVacSubject(e.target.value)} placeholder="Subject (optional)" className={inputCls} />
+          <textarea value={vacBody} onChange={(e) => setVacBody(e.target.value)} placeholder="Auto-reply message" rows={4} className={inputCls} />
+          <div className="grid grid-cols-2 gap-2">
+            <label className="text-[var(--text-secondary)]">
+              From
+              <input type="datetime-local" value={vacStart} onChange={(e) => setVacStart(e.target.value)} className={inputCls} />
+            </label>
+            <label className="text-[var(--text-secondary)]">
+              Until
+              <input type="datetime-local" value={vacEnd} onChange={(e) => setVacEnd(e.target.value)} className={inputCls} />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-4 text-[var(--text-secondary)]">
+            <label className="flex items-center gap-1.5">
+              <input type="checkbox" checked={vacActive} onChange={(e) => setVacActive(e.target.checked)} className="accent-[var(--accent)]" /> Active
+            </label>
+            <label className="flex items-center gap-1.5">
+              Reply at most every
+              <input type="number" min={1} max={365} value={vacInterval} onChange={(e) => setVacInterval(Number(e.target.value))} className="w-16 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-1 text-xs outline-none focus:border-[var(--accent)]" />
+              day(s) per sender
+            </label>
+          </div>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => void saveVacation()} disabled={busy || !vacBody.trim()} className={btnCls}>Save Vacation</button>
+            {vacation && (
+              <button type="button" onClick={() => void removeVacation()} className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)]">Remove</button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Sieve filters */}
+      <div className={cardCls}>
+        <div className="mb-2 flex items-center justify-between">
+          <span className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+            <Filter className="h-3.5 w-3.5 text-[var(--accent)]" /> Sieve Filters
+          </span>
+          <button type="button" onClick={() => void showScript()} className="text-[11px] font-medium text-[var(--accent-text)]">
+            View / re-push script
+          </button>
+        </div>
+        <div className="space-y-1.5">
+          {filters.length === 0 ? (
+            <div className="text-[11px] text-[var(--text-muted)]">No filters for this mailbox.</div>
+          ) : (
+            filters.map((f) => (
+              <div key={f.id} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2">
+                <div className="min-w-0">
+                  <div className="font-medium text-[var(--text-primary)]">
+                    {f.name} {!f.active && <span className="text-[var(--text-muted)]">(disabled)</span>}
+                  </div>
+                  <div className="font-mono text-[10px] break-all text-[var(--text-muted)]">
+                    if {f.match_field} {f.match_type} “{f.match_value}” → {f.action_type}
+                    {f.action_value ? ` ${f.action_value}` : ""}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button type="button" onClick={() => void toggleFilter(f)} className="rounded border border-[var(--border-strong)] px-2 py-1 text-[11px] text-[var(--text-secondary)]">
+                    {f.active ? "Disable" : "Enable"}
+                  </button>
+                  <button type="button" onClick={() => void removeFilter(f)} className="rounded p-1 text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600" title="Delete filter">
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+        <div className="mt-3 space-y-2 border-t border-[var(--border-hairline)] pt-3">
+          <input value={fName} onChange={(e) => setFName(e.target.value)} placeholder="Filter name" className={inputCls} />
+          <div className="grid grid-cols-3 gap-2">
+            <select value={fField} onChange={(e) => setFField(e.target.value as SieveMatchField)} className={inputCls}>
+              <option value="from">From</option>
+              <option value="to">To</option>
+              <option value="cc">Cc</option>
+              <option value="subject">Subject</option>
+              <option value="header">Header</option>
+              <option value="body">Body</option>
+            </select>
+            <select value={fType} onChange={(e) => setFType(e.target.value as SieveMatchType)} className={inputCls}>
+              <option value="contains">contains</option>
+              <option value="is">is</option>
+              <option value="matches">matches</option>
+              <option value="not_contains">does not contain</option>
+            </select>
+            <select value={fAction} onChange={(e) => setFAction(e.target.value as SieveActionType)} className={inputCls}>
+              <option value="fileinto">Move to folder</option>
+              <option value="redirect">Redirect to</option>
+              <option value="discard">Discard</option>
+              <option value="reject">Reject</option>
+              <option value="keep">Keep</option>
+            </select>
+          </div>
+          {fField === "header" && (
+            <input value={fHeader} onChange={(e) => setFHeader(e.target.value)} placeholder="Header name, e.g. X-Campaign" className={`${inputCls} font-mono`} />
+          )}
+          <input value={fValue} onChange={(e) => setFValue(e.target.value)} placeholder="Match value" className={inputCls} />
+          {["fileinto", "redirect", "reject"].includes(fAction) && (
+            <input
+              value={fActionValue}
+              onChange={(e) => setFActionValue(e.target.value)}
+              placeholder={fAction === "fileinto" ? "Folder, e.g. News" : fAction === "redirect" ? "Destination address" : "Reject reason"}
+              className={inputCls}
+            />
+          )}
+          <button type="button" onClick={() => void addFilter()} disabled={busy || !fName.trim() || !fValue.trim()} className={btnCls}>
+            Add Filter
+          </button>
+        </div>
+        {script !== null && (
+          <pre className="mt-3 max-h-64 overflow-auto rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 font-mono text-[10.5px] whitespace-pre-wrap text-[var(--text-secondary)]">
+            {script}
+          </pre>
+        )}
+      </div>
+
+      {/* Temporary alias */}
+      <div className={cardCls}>
+        <div className="mb-2 flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+          <Hourglass className="h-3.5 w-3.5 text-[var(--accent)]" /> Temporary Address
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input value={tempPrefix} onChange={(e) => setTempPrefix(e.target.value)} placeholder="prefix" className="w-28 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-xs outline-none focus:border-[var(--accent)]" />
+          <label className="flex items-center gap-1.5 text-[var(--text-secondary)]">
+            for
+            <input type="number" min={1} max={8760} value={tempTtl} onChange={(e) => setTempTtl(Number(e.target.value))} className="w-20 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs outline-none focus:border-[var(--accent)]" />
+            hour(s)
+          </label>
+          <button type="button" onClick={() => void createTemp()} disabled={busy} className={btnCls}>
+            Create Temporary Address
+          </button>
+        </div>
+        <p className="mt-2 text-[11px] text-[var(--text-muted)]">
+          Delivers to this mailbox, then stops routing and is deleted after expiry.
+        </p>
+      </div>
+    </>
+  );
+}

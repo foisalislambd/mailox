@@ -17,12 +17,9 @@ services:
     tmpfs:
       - /tmp:size=64m,noexec,nosuid
     environment:
-      MAILOX_TLS_ENABLED: ${MAILOX_TLS_ENABLED:-true}
-      MAILOX_ACME_ENABLED: ${MAILOX_ACME_ENABLED:-true}
+      MAILOX_TLS_ENABLED: ${MAILOX_TLS_ENABLED:-false}
+      MAILOX_ACME_ENABLED: ${MAILOX_ACME_ENABLED:-false}
       RUST_LOG: ${RUST_LOG:-info}
-    ports:
-      - "80:8080"
-      - "443:8443"
     logging: *prod-logging
     deploy:
       resources:
@@ -89,3 +86,11 @@ services:
         limits:
           cpus: "2.0"
           memory: 3G
+
+  proxy:
+    logging: *prod-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M

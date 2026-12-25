@@ -4,8 +4,9 @@ use crate::core::{
     models::{TotpEnrollment, WebAuthnCredential},
     totp::{
         build_otpauth_uri, generate_recovery_codes, generate_totp_secret,
-        generate_webauthn_challenge, verify_totp, verify_webauthn_ed25519_assertion,
+        generate_webauthn_challenge, verify_totp,
     },
+    webauthn::{b64url_decode, verify_assertion, verify_registration},
     MailoxError,
 };
 use axum::{extract::State, http::StatusCode, Json};
@@ -49,18 +50,48 @@ pub struct WebAuthnStartRequest {
     pub username: String,
 }
 
+/// Standard `PublicKeyCredentialCreationOptions` / `...RequestOptions`
+/// payload for `navigator.credentials.create/get` (challenge and IDs are
+/// base64url; the browser converts them to ArrayBuffers).
 #[derive(Debug, Serialize)]
-pub struct WebAuthnChallengeResponse {
+pub struct WebAuthnOptionsResponse {
     pub username: String,
     pub rp_id: String,
+    pub rp_name: String,
     pub challenge: String,
+    pub user_id: String,
+    pub user_name: String,
+    pub pub_key_cred_params: Vec<PubKeyCredParam>,
+    pub exclude_credentials: Vec<CredentialDescriptor>,
+    pub allow_credentials: Vec<CredentialDescriptor>,
+    pub user_verification: String,
+    pub attestation: String,
+    pub timeout_ms: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PubKeyCredParam {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub alg: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CredentialDescriptor {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub id: String,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct WebAuthnRegisterFinishRequest {
     pub username: String,
+    /// Credential ID from `credential.id` (base64url).
     pub credential_id: String,
-    pub public_key_b64: String,
+    /// `response.clientDataJSON` (base64url).
+    pub client_data_json: String,
+    /// `response.attestationObject` (base64url).
+    pub attestation_object: String,
     #[serde(default)]
     pub label: String,
 }
@@ -69,14 +100,18 @@ pub struct WebAuthnRegisterFinishRequest {
 pub struct WebAuthnAuthFinishRequest {
     pub username: String,
     pub credential_id: String,
-    pub signature_b64: String,
-    pub sign_count: u32,
+    pub client_data_json: String,
+    /// `response.authenticatorData` (base64url).
+    pub authenticator_data: String,
+    /// `response.signature` (base64url).
+    pub signature: String,
 }
 
 #[derive(Debug, Serialize)]
 pub struct WebAuthnAuthFinishResponse {
     pub verified: bool,
     pub sign_count: u32,
+    pub user_verified: bool,
 }
 
 pub async fn totp_enroll(
@@ -143,21 +178,115 @@ pub async fn totp_delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+fn allowed_origins(state: &AppState) -> Vec<String> {
+    let mut origins = vec![state
+        .config
+        .server
+        .public_url
+        .trim_end_matches('/')
+        .to_string()];
+    // Local development origins (browsers treat localhost as secure context).
+    origins.push("http://localhost:8080".into());
+    origins.push("http://127.0.0.1:8080".into());
+    origins
+}
+
+fn options_response(
+    state: &AppState,
+    username: &str,
+    challenge: String,
+    existing: Vec<CredentialDescriptor>,
+    for_registration: bool,
+) -> WebAuthnOptionsResponse {
+    WebAuthnOptionsResponse {
+        username: username.to_string(),
+        rp_id: state.config.server.hostname.clone(),
+        rp_name: state.config.server.display_name.clone(),
+        challenge,
+        user_id: crate::core::webauthn::b64url_encode(username.as_bytes()),
+        user_name: username.to_string(),
+        pub_key_cred_params: vec![
+            PubKeyCredParam {
+                kind: "public-key".into(),
+                alg: -7,
+            },
+            PubKeyCredParam {
+                kind: "public-key".into(),
+                alg: -8,
+            },
+            PubKeyCredParam {
+                kind: "public-key".into(),
+                alg: -257,
+            },
+        ],
+        exclude_credentials: if for_registration {
+            existing.clone()
+        } else {
+            Vec::new()
+        },
+        allow_credentials: if for_registration {
+            Vec::new()
+        } else {
+            existing
+        },
+        user_verification: "preferred".into(),
+        attestation: "none".into(),
+        timeout_ms: 60_000,
+    }
+}
+
+async fn credential_descriptors(state: &AppState, username: &str) -> Vec<CredentialDescriptor> {
+    state
+        .repo
+        .list_webauthn_credentials(username)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| CredentialDescriptor {
+            kind: "public-key".into(),
+            id: c.credential_id,
+        })
+        .collect()
+}
+
+fn take_challenge(
+    state: &AppState,
+    username: &str,
+    kind: &str,
+) -> Result<String, crate::api::error::ApiError> {
+    let key = format!("{kind}:{username}");
+    state
+        .webauthn_challenges
+        .write()
+        .ok()
+        .and_then(|mut g| g.remove(&key))
+        .ok_or_else(|| {
+            MailoxError::Validation(format!("no pending WebAuthn {kind} challenge")).into()
+        })
+}
+
+fn store_challenge(state: &AppState, username: &str, kind: &str, challenge: &str) {
+    if let Ok(mut guard) = state.webauthn_challenges.write() {
+        guard.insert(format!("{kind}:{username}"), challenge.to_string());
+    }
+}
+
 pub async fn webauthn_register_start(
     admin: AuthenticatedAdmin,
     State(state): State<AppState>,
     Json(payload): Json<WebAuthnStartRequest>,
-) -> ApiResult<Json<WebAuthnChallengeResponse>> {
+) -> ApiResult<Json<WebAuthnOptionsResponse>> {
     admin.require_write()?;
     let challenge = generate_webauthn_challenge();
-    if let Ok(mut guard) = state.webauthn_challenges.write() {
-        guard.insert(payload.username.clone(), challenge.clone());
-    }
-    Ok(Json(WebAuthnChallengeResponse {
-        username: payload.username,
-        rp_id: state.config.server.hostname.clone(),
+    store_challenge(&state, &payload.username, "register", &challenge);
+    let existing = credential_descriptors(&state, &payload.username).await;
+    Ok(Json(options_response(
+        &state,
+        &payload.username,
         challenge,
-    }))
+        existing,
+        true,
+    )))
 }
 
 pub async fn webauthn_register_finish(
@@ -166,24 +295,29 @@ pub async fn webauthn_register_finish(
     Json(payload): Json<WebAuthnRegisterFinishRequest>,
 ) -> ApiResult<(StatusCode, Json<WebAuthnCredential>)> {
     admin.require_write()?;
-    let had_challenge = state
-        .webauthn_challenges
-        .write()
-        .ok()
-        .and_then(|mut g| g.remove(&payload.username))
-        .is_some();
-    if !had_challenge {
-        return Err(
-            MailoxError::Validation("no pending WebAuthn registration challenge".into()).into(),
-        );
+    let challenge = take_challenge(&state, &payload.username, "register")?;
+    let outcome = verify_registration(
+        &b64url_decode(&payload.attestation_object)?,
+        &b64url_decode(&payload.client_data_json)?,
+        &challenge,
+        &state.config.server.hostname,
+        &allowed_origins(&state),
+        false,
+    )?;
+    if outcome.credential_id_b64 != payload.credential_id.trim() {
+        return Err(MailoxError::Validation(
+            "credential_id does not match attested credential".into(),
+        )
+        .into());
     }
     let cred = WebAuthnCredential {
         id: Uuid::new_v4(),
         username: payload.username,
-        credential_id: payload.credential_id,
-        public_key_b64: payload.public_key_b64,
+        credential_id: outcome.credential_id_b64,
+        // COSE public key CBOR (base64url) — real WebAuthn key material.
+        public_key_b64: outcome.cose_public_key_b64,
         label: payload.label,
-        sign_count: 0,
+        sign_count: outcome.sign_count,
         created_at: Utc::now(),
     };
     let saved = state.repo.save_webauthn_credential(cred).await?;
@@ -194,16 +328,17 @@ pub async fn webauthn_auth_start(
     _admin: AuthenticatedAdmin,
     State(state): State<AppState>,
     Json(payload): Json<WebAuthnStartRequest>,
-) -> ApiResult<Json<WebAuthnChallengeResponse>> {
+) -> ApiResult<Json<WebAuthnOptionsResponse>> {
     let challenge = generate_webauthn_challenge();
-    if let Ok(mut guard) = state.webauthn_challenges.write() {
-        guard.insert(payload.username.clone(), challenge.clone());
-    }
-    Ok(Json(WebAuthnChallengeResponse {
-        username: payload.username,
-        rp_id: state.config.server.hostname.clone(),
+    store_challenge(&state, &payload.username, "auth", &challenge);
+    let existing = credential_descriptors(&state, &payload.username).await;
+    Ok(Json(options_response(
+        &state,
+        &payload.username,
         challenge,
-    }))
+        existing,
+        false,
+    )))
 }
 
 pub async fn webauthn_auth_finish(
@@ -211,36 +346,33 @@ pub async fn webauthn_auth_finish(
     State(state): State<AppState>,
     Json(payload): Json<WebAuthnAuthFinishRequest>,
 ) -> ApiResult<Json<WebAuthnAuthFinishResponse>> {
-    let challenge = state
-        .webauthn_challenges
-        .write()
-        .ok()
-        .and_then(|mut g| g.remove(&payload.username))
-        .ok_or_else(|| MailoxError::Validation("no pending WebAuthn auth challenge".into()))?;
+    let challenge = take_challenge(&state, &payload.username, "auth")?;
     let creds = state
         .repo
         .list_webauthn_credentials(&payload.username)
         .await?;
     let cred = creds
         .into_iter()
-        .find(|c| c.credential_id == payload.credential_id)
+        .find(|c| c.credential_id == payload.credential_id.trim())
         .ok_or_else(|| MailoxError::NotFound("WebAuthn credential not found".into()))?;
-
-    let valid = verify_webauthn_ed25519_assertion(
+    let outcome = verify_assertion(
         &cred.public_key_b64,
+        &b64url_decode(&payload.authenticator_data)?,
+        &b64url_decode(&payload.client_data_json)?,
+        &b64url_decode(&payload.signature)?,
         &challenge,
-        &payload.signature_b64,
+        &state.config.server.hostname,
+        &allowed_origins(&state),
         cred.sign_count,
-        payload.sign_count,
+        false,
     )?;
-    if valid {
-        let _ = state
-            .repo
-            .update_webauthn_sign_count(&cred.credential_id, payload.sign_count)
-            .await;
-    }
+    let _ = state
+        .repo
+        .update_webauthn_sign_count(&cred.credential_id, outcome.sign_count)
+        .await;
     Ok(Json(WebAuthnAuthFinishResponse {
-        verified: valid,
-        sign_count: payload.sign_count,
+        verified: true,
+        sign_count: outcome.sign_count,
+        user_verified: outcome.user_verified,
     }))
 }

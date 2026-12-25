@@ -1,6 +1,8 @@
 import type {
   AdminUser,
   Alias,
+  ApiKeyInfo,
+  BackupListItem,
   AppPassword,
   AuditLogEntry,
   BanEntry,
@@ -9,12 +11,23 @@ import type {
   CreateAliasRequest,
   CreateDomainRequest,
   CreateMailboxRequest,
+  CurrentUser,
+  DomainAlias,
+  MailboxForwarding,
+  SieveFilter,
+  SieveSync,
+  UpdateDomainRequest,
+  UpdateMailboxRequest,
+  VacationSettings,
   DkimAlgorithm,
   DkimKey,
+  DnsRecordsResponse,
   Domain,
   ForwardingHost,
+  LoginResponse,
   Mailbox,
   OAuth2Client,
+  OperatorSettings,
   PrometheusSummary,
   QuarantineItem,
   QueuedMessage,
@@ -24,6 +37,7 @@ import type {
   TlsPolicy,
   TlsPolicyMode,
   TransportMap,
+  UpdateStatus,
   WatchdogReport,
 } from "../types/api";
 
@@ -54,7 +68,7 @@ export function setStoredApiKey(key: string): void {
 export async function ensureCsrfToken(): Promise<string> {
   if (cachedCsrfToken) return cachedCsrfToken;
   try {
-    const res = await fetch("/api/v1/csrf-token", { credentials: "same-origin" });
+    const res = await fetch("/api/v1/csrf-token", { credentials: "include" });
     if (res.ok) {
       const data = (await res.json()) as { csrf_token?: string };
       if (data.csrf_token) {
@@ -74,10 +88,12 @@ async function apiRequest<T>(
     method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
     body?: unknown;
     apiKey?: string;
+    /** Do not send the stored API key (fresh credential login/logout). */
+    skipApiKey?: boolean;
   } = {}
 ): Promise<T> {
   const method = options.method ?? "GET";
-  const key = options.apiKey ?? getStoredApiKey();
+  const key = options.skipApiKey ? "" : options.apiKey ?? getStoredApiKey();
   const headers: Record<string, string> = {
     Accept: "application/json",
   };
@@ -97,32 +113,39 @@ async function apiRequest<T>(
   const res = await fetch(path, {
     method,
     headers,
-    credentials: "same-origin",
+    credentials: "include",
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
 
-  if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
+  const text = await res.text();
+  let data: unknown = undefined;
+  if (text) {
     try {
-      const errJson = (await res.json()) as { error?: string; message?: string };
-      msg = errJson.error ?? errJson.message ?? msg;
+      data = JSON.parse(text);
     } catch {
-      // ignore non-json error
+      data = undefined;
     }
-    throw new Error(msg);
   }
-
-  if (res.status === 204) {
-    return undefined as T;
+  if (!res.ok) {
+    const errJson = (data ?? {}) as { error?: string; message?: string };
+    const plain = text.trim();
+    const msg = errJson.error ?? errJson.message ?? (plain.length <= 200 ? plain : "");
+    const err = new Error(msg || `HTTP ${res.status}`) as Error & { status: number };
+    err.status = res.status;
+    throw err;
   }
-  return (await res.json()) as T;
+  return data as T;
 }
 
 export const mailoxApi = {
   // Health & Metrics
   getHealth: () => apiRequest<WatchdogReport>("/api/v1/health"),
   getMetrics: async (): Promise<PrometheusSummary> => {
-    const res = await fetch("/metrics", { credentials: "same-origin" });
+    const key = getStoredApiKey();
+    const res = await fetch("/metrics", {
+      credentials: "include",
+      headers: key ? { "X-API-Key": key } : undefined,
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const text = await res.text();
     const parseMetric = (prefix: string): number => {
@@ -145,12 +168,53 @@ export const mailoxApi = {
     };
   },
 
+  // Auth (session cookie; API key still works as secondary credential)
+  login: async (body: { username: string; password: string; totp_code?: string }) => {
+    const res = await apiRequest<LoginResponse>("/api/v1/auth/login", {
+      method: "POST",
+      body,
+      skipApiKey: true,
+    });
+    cachedCsrfToken = null;
+    return res;
+  },
+  logout: async () => {
+    try {
+      await apiRequest<unknown>("/api/v1/auth/logout", { method: "POST", skipApiKey: true });
+    } finally {
+      cachedCsrfToken = null;
+    }
+  },
+  me: () => apiRequest<CurrentUser>("/api/v1/auth/me"),
+  changePassword: (body: { current_password: string; new_password: string }) =>
+    apiRequest<unknown>("/api/v1/auth/change-password", { method: "POST", body }),
+
+  // DNS records for a domain (expected records + live verification status)
+  getDomainDns: (domain: string) =>
+    apiRequest<DnsRecordsResponse>(`/api/v1/domains/${encodeURIComponent(domain)}/dns`),
+
   // Domains
   listDomains: () => apiRequest<Domain[]>("/api/v1/domains"),
   createDomain: (body: CreateDomainRequest) =>
     apiRequest<Domain>("/api/v1/domains", { method: "POST", body }),
   deleteDomain: (domain: string) =>
     apiRequest<void>(`/api/v1/domains/${encodeURIComponent(domain)}`, { method: "DELETE" }),
+  updateDomain: (domain: string, body: UpdateDomainRequest) =>
+    apiRequest<Domain>(`/api/v1/domains/${encodeURIComponent(domain)}`, { method: "PATCH", body }),
+
+  // Domain aliases
+  listDomainAliases: () => apiRequest<DomainAlias[]>("/api/v1/domain-aliases"),
+  createDomainAlias: (body: { alias_domain: string; target_domain: string; active?: boolean }) =>
+    apiRequest<DomainAlias>("/api/v1/domain-aliases", { method: "POST", body }),
+  updateDomainAlias: (aliasDomain: string, body: { target_domain?: string; active?: boolean }) =>
+    apiRequest<DomainAlias>(`/api/v1/domain-aliases/${encodeURIComponent(aliasDomain)}`, {
+      method: "PATCH",
+      body,
+    }),
+  deleteDomainAlias: (aliasDomain: string) =>
+    apiRequest<void>(`/api/v1/domain-aliases/${encodeURIComponent(aliasDomain)}`, {
+      method: "DELETE",
+    }),
 
   // Mailboxes
   listMailboxes: (domain?: string) =>
@@ -161,6 +225,63 @@ export const mailoxApi = {
     apiRequest<Mailbox>("/api/v1/mailboxes", { method: "POST", body }),
   deleteMailbox: (email: string) =>
     apiRequest<void>(`/api/v1/mailboxes/${encodeURIComponent(email)}`, { method: "DELETE" }),
+  updateMailbox: (email: string, body: UpdateMailboxRequest) =>
+    apiRequest<Mailbox>(`/api/v1/mailboxes/${encodeURIComponent(email)}`, {
+      method: "PATCH",
+      body,
+    }),
+
+  // Sieve filters / vacation / forwarding (per mailbox)
+  listSieveFilters: (email: string) =>
+    apiRequest<SieveFilter[]>(`/api/v1/mailboxes/${encodeURIComponent(email)}/sieve-filters`),
+  createSieveFilter: (email: string, body: Record<string, unknown>) =>
+    apiRequest<{ filter: SieveFilter; sieve_sync: SieveSync }>(
+      `/api/v1/mailboxes/${encodeURIComponent(email)}/sieve-filters`,
+      { method: "POST", body }
+    ),
+  updateSieveFilter: (email: string, id: string, body: Record<string, unknown>) =>
+    apiRequest<{ filter: SieveFilter; sieve_sync: SieveSync }>(
+      `/api/v1/mailboxes/${encodeURIComponent(email)}/sieve-filters/${encodeURIComponent(id)}`,
+      { method: "PATCH", body }
+    ),
+  deleteSieveFilter: (email: string, id: string) =>
+    apiRequest<SieveSync>(
+      `/api/v1/mailboxes/${encodeURIComponent(email)}/sieve-filters/${encodeURIComponent(id)}`,
+      { method: "DELETE" }
+    ),
+  syncSieveScript: (email: string) =>
+    apiRequest<{ mailbox: string; script: string; pushed: boolean; detail: string }>(
+      `/api/v1/mailboxes/${encodeURIComponent(email)}/sieve-script`,
+      { method: "POST" }
+    ),
+  getVacation: (email: string) =>
+    apiRequest<VacationSettings | null>(`/api/v1/mailboxes/${encodeURIComponent(email)}/vacation`),
+  upsertVacation: (email: string, body: Record<string, unknown>) =>
+    apiRequest<{ vacation: VacationSettings | null; sieve_sync: SieveSync }>(
+      `/api/v1/mailboxes/${encodeURIComponent(email)}/vacation`,
+      { method: "PUT", body }
+    ),
+  deleteVacation: (email: string) =>
+    apiRequest<{ vacation: null; sieve_sync: SieveSync }>(
+      `/api/v1/mailboxes/${encodeURIComponent(email)}/vacation`,
+      { method: "DELETE" }
+    ),
+  getForwarding: (email: string) =>
+    apiRequest<MailboxForwarding | null>(
+      `/api/v1/mailboxes/${encodeURIComponent(email)}/forwarding`
+    ),
+  upsertForwarding: (
+    email: string,
+    body: { destinations: string[]; keep_copy: boolean; active: boolean }
+  ) =>
+    apiRequest<{ forwarding: MailboxForwarding | null }>(
+      `/api/v1/mailboxes/${encodeURIComponent(email)}/forwarding`,
+      { method: "PUT", body }
+    ),
+  deleteForwarding: (email: string) =>
+    apiRequest<{ forwarding: null }>(`/api/v1/mailboxes/${encodeURIComponent(email)}/forwarding`, {
+      method: "DELETE",
+    }),
 
   // Aliases
   listAliases: () => apiRequest<Alias[]>("/api/v1/aliases"),
@@ -168,6 +289,13 @@ export const mailoxApi = {
     apiRequest<Alias>("/api/v1/aliases", { method: "POST", body }),
   deleteAlias: (id: string) =>
     apiRequest<void>(`/api/v1/aliases/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  updateAlias: (
+    id: string,
+    body: { goto?: string[]; active?: boolean; expires_at?: string | null }
+  ) =>
+    apiRequest<Alias>(`/api/v1/aliases/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+  createTempAlias: (body: { mailbox: string; ttl_hours: number; prefix?: string }) =>
+    apiRequest<Alias>("/api/v1/aliases/temp", { method: "POST", body }),
 
   // DKIM
   listDkimKeys: (domain: string) =>
@@ -199,6 +327,21 @@ export const mailoxApi = {
   flushMailQueue: () => apiRequest<{ flushed_count: number }>("/api/v1/mailq/flush", { method: "POST" }),
   deleteMailQueueItem: (id: string) =>
     apiRequest<void>(`/api/v1/mailq/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  retryMailQueueItem: (id: string) =>
+    apiRequest<{ id: string; action: string; queue_state: string }>(
+      `/api/v1/mailq/${encodeURIComponent(id)}/retry`,
+      { method: "POST" }
+    ),
+  holdMailQueueItem: (id: string) =>
+    apiRequest<{ id: string; action: string; queue_state: string }>(
+      `/api/v1/mailq/${encodeURIComponent(id)}/hold`,
+      { method: "POST" }
+    ),
+  releaseMailQueueItem: (id: string) =>
+    apiRequest<{ id: string; action: string; queue_state: string }>(
+      `/api/v1/mailq/${encodeURIComponent(id)}/release`,
+      { method: "POST" }
+    ),
   reloadTls: () => apiRequest<{ loaded_domains: string[] }>("/api/v1/tls/reload", { method: "POST" }),
 
   // Bans
@@ -281,6 +424,45 @@ export const mailoxApi = {
     apiRequest<void>(`/api/v1/oauth2/clients/${encodeURIComponent(clientId)}`, { method: "DELETE" }),
 
   listAuditLogs: (limit = 50) => apiRequest<AuditLogEntry[]>(`/api/v1/audit-logs?limit=${limit}`),
+
+  // Platform: settings, version/update, backups, API keys
+  getSettings: () => apiRequest<OperatorSettings>("/api/v1/settings"),
+  updateSettings: (settings: Record<string, string>) =>
+    apiRequest<OperatorSettings>("/api/v1/settings", { method: "PUT", body: { settings } }),
+  getVersion: () => apiRequest<{ version: string; hostname: string }>("/api/v1/version"),
+  checkUpdate: () => apiRequest<UpdateStatus>("/api/v1/version/check", { method: "POST" }),
+  listBackups: () => apiRequest<BackupListItem[]>("/api/v1/backups"),
+  createBackup: () =>
+    apiRequest<{ name: string; file_count: number; total_bytes: number; encrypted: boolean }>(
+      "/api/v1/backups",
+      { method: "POST" }
+    ),
+  restoreBackup: (name: string, passphrase?: string) =>
+    apiRequest<unknown>("/api/v1/backups/restore", {
+      method: "POST",
+      body: { name, passphrase: passphrase || undefined },
+    }),
+  downloadBackup: async (name: string): Promise<void> => {
+    const key = getStoredApiKey();
+    const res = await fetch(`/api/v1/backups/${encodeURIComponent(name)}`, {
+      credentials: "include",
+      headers: key ? { "X-API-Key": key } : undefined,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+  listApiKeys: () => apiRequest<ApiKeyInfo[]>("/api/v1/api-keys"),
+  createApiKey: (body: { label: string; owner_username: string; read_only: boolean; expires_in_days?: number }) =>
+    apiRequest<{ id: string; plaintext_key: string }>("/api/v1/api-keys", { method: "POST", body }),
+  deleteApiKey: (id: string) => apiRequest<void>(`/api/v1/api-keys/${id}`, { method: "DELETE" }),
+  setApiKeyActive: (id: string, active: boolean) =>
+    apiRequest<void>(`/api/v1/api-keys/${id}/active`, { method: "POST", body: { active } }),
 
   // Webmail JMAP & DAV
   webmailJmap: (payload: unknown) =>

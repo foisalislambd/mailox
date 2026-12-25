@@ -48,10 +48,15 @@ pub async fn outlook_autodiscover_get(
 
 pub async fn thunderbird_autoconfig(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(q): Query<AutoconfigQuery>,
 ) -> impl IntoResponse {
-    let domain = q
-        .domain
+    let host_domain = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|h| crate::autodiscover::extract_service_domain(h, "autoconfig"));
+    let domain = host_domain
+        .or(q.domain)
         .or_else(|| {
             q.emailaddress
                 .as_deref()
@@ -139,10 +144,12 @@ pub async fn mta_sts_policy(
     }
 
     if let Ok(Some(_)) = state.repo.get_domain(&domain).await {
+        let stored = state.repo.list_settings().await.unwrap_or_default();
+        let settings = crate::core::settings::effective_settings(&state.config, &stored);
         let body = crate::autodiscover::mta_sts_policy_txt(
-            &state.config.mta_sts.default_mode,
+            &settings.mta_sts_mode,
             std::slice::from_ref(&state.config.server.hostname),
-            state.config.mta_sts.default_max_age,
+            settings.mta_sts_max_age,
         );
         return (
             StatusCode::OK,
@@ -155,5 +162,29 @@ pub async fn mta_sts_policy(
         StatusCode::NOT_FOUND,
         [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
         format!("no MTA-STS policy found for '{domain}'"),
+    )
+}
+
+/// Outlook modern autodiscover JSON endpoint.
+pub async fn outlook_autodiscover_json(
+    State(state): State<AppState>,
+    Query(q): Query<AutoconfigQuery>,
+) -> impl IntoResponse {
+    let email = q
+        .emailaddress
+        .unwrap_or_else(|| format!("user@{}", state.config.server.hostname));
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
+        crate::autodiscover::outlook_autodiscover_json(&email, &state.autodiscover),
+    )
+}
+
+/// RFC 6764 CalDAV/CardDAV discovery: redirect to the DAV service root.
+pub async fn dav_well_known(State(state): State<AppState>) -> impl IntoResponse {
+    (
+        StatusCode::MOVED_PERMANENTLY,
+        [(header::LOCATION, state.autodiscover.dav_url.clone())],
+        "",
     )
 }

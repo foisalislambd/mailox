@@ -51,6 +51,7 @@ fn test_state() -> AppState {
         sni_resolver: Arc::new(DynamicSniResolver::new()),
         oidc_keys: Arc::new(OidcKeyMaterial::generate()),
         webauthn_challenges: Arc::new(RwLock::new(HashMap::new())),
+        provisioner: mailox::core::provisioning::Provisioner::disabled(),
         engines,
         watchdog,
         metrics,
@@ -546,7 +547,40 @@ async fn two_factor_totp_and_webauthn_lifecycle_works() {
         .unwrap();
     assert_eq!(read_json(verify).await["verified"], true);
 
-    // WebAuthn register + auth assertion
+    // WebAuthn register + auth: real ceremony (none attestation, Ed25519
+    // COSE key, signed authenticatorData||SHA256(clientDataJSON)).
+    fn cbor_head(major: u8, arg: u64) -> Vec<u8> {
+        if arg < 24 {
+            vec![(major << 5) | arg as u8]
+        } else {
+            vec![(major << 5) | 24, arg as u8]
+        }
+    }
+    fn cbor_int(v: i64) -> Vec<u8> {
+        if v >= 0 {
+            cbor_head(0, v as u64)
+        } else {
+            cbor_head(1, (-1 - v) as u64)
+        }
+    }
+    fn cbor_bytes(b: &[u8]) -> Vec<u8> {
+        let mut v = cbor_head(2, b.len() as u64);
+        v.extend_from_slice(b);
+        v
+    }
+    fn cbor_text(t: &str) -> Vec<u8> {
+        let mut v = cbor_head(3, t.len() as u64);
+        v.extend_from_slice(t.as_bytes());
+        v
+    }
+    fn cbor_map(entries: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
+        let mut v = cbor_head(5, entries.len() as u64);
+        for (k, val) in entries {
+            v.extend_from_slice(k);
+            v.extend_from_slice(val);
+        }
+        v
+    }
     let reg_start = app
         .clone()
         .oneshot(api_req(
@@ -558,9 +592,34 @@ async fn two_factor_totp_and_webauthn_lifecycle_works() {
         .await
         .unwrap();
     assert_eq!(reg_start.status(), StatusCode::OK);
+    let reg_challenge = read_json(reg_start).await["challenge"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     let sk = SigningKey::generate(&mut OsRng);
-    let pk_b64 = B64URL.encode(sk.verifying_key().to_bytes());
+    let cose = cbor_map(&[
+        (cbor_int(1), cbor_int(1)),
+        (cbor_int(3), cbor_int(-8)),
+        (cbor_int(-1), cbor_int(6)),
+        (cbor_int(-2), cbor_bytes(&sk.verifying_key().to_bytes())),
+    ]);
+    let cred_id = [7u8; 16];
+    let mut auth_data = Sha256::digest(b"mail.example.com").to_vec();
+    auth_data.push(0x41 | 0x04);
+    auth_data.extend_from_slice(&0u32.to_be_bytes());
+    auth_data.extend_from_slice(&[0u8; 16]);
+    auth_data.extend_from_slice(&(cred_id.len() as u16).to_be_bytes());
+    auth_data.extend_from_slice(&cred_id);
+    auth_data.extend_from_slice(&cose);
+    let att_obj = cbor_map(&[
+        (cbor_text("fmt"), cbor_text("none")),
+        (cbor_text("attStmt"), cbor_map(&[])),
+        (cbor_text("authData"), cbor_bytes(&auth_data)),
+    ]);
+    let client_data = format!(
+        "{{\"type\":\"webauthn.create\",\"challenge\":\"{reg_challenge}\",\"origin\":\"https://mail.example.com\",\"crossOrigin\":false}}"
+    );
     let reg_fin = app
         .clone()
         .oneshot(api_req(
@@ -569,8 +628,9 @@ async fn two_factor_totp_and_webauthn_lifecycle_works() {
             "test-secret-key",
             Some(json!({
                 "username": "alice@example.com",
-                "credential_id": "cred-1",
-                "public_key_b64": pk_b64,
+                "credential_id": B64URL.encode(cred_id),
+                "client_data_json": B64URL.encode(client_data.as_bytes()),
+                "attestation_object": B64URL.encode(&att_obj),
                 "label": "YubiKey 5"
             })),
         ))
@@ -592,7 +652,15 @@ async fn two_factor_totp_and_webauthn_lifecycle_works() {
         .as_str()
         .unwrap()
         .to_string();
-    let sig_b64 = B64URL.encode(sk.sign(challenge.as_bytes()).to_bytes());
+    let client_data2 = format!(
+        "{{\"type\":\"webauthn.get\",\"challenge\":\"{challenge}\",\"origin\":\"https://mail.example.com\",\"crossOrigin\":false}}"
+    );
+    let mut auth_data2 = Sha256::digest(b"mail.example.com").to_vec();
+    auth_data2.push(0x01 | 0x04);
+    auth_data2.extend_from_slice(&1u32.to_be_bytes());
+    let mut signed = auth_data2.clone();
+    signed.extend_from_slice(&Sha256::digest(client_data2.as_bytes()));
+    let sig_b64 = B64URL.encode(sk.sign(&signed).to_bytes());
 
     let auth_fin = app
         .oneshot(api_req(
@@ -601,9 +669,10 @@ async fn two_factor_totp_and_webauthn_lifecycle_works() {
             "test-secret-key",
             Some(json!({
                 "username": "alice@example.com",
-                "credential_id": "cred-1",
-                "signature_b64": sig_b64,
-                "sign_count": 1
+                "credential_id": B64URL.encode(cred_id),
+                "client_data_json": B64URL.encode(client_data2.as_bytes()),
+                "authenticator_data": B64URL.encode(&auth_data2),
+                "signature": sig_b64
             })),
         ))
         .await
@@ -666,6 +735,60 @@ async fn oauth2_pkce_oidc_discovery_jwks_and_userinfo_work() {
         .to_string();
     let client_secret = cli_json["client_secret"].as_str().unwrap().to_string();
 
+    // Authorize requires an authenticated identity: create the mailbox and
+    // log in as alice so the session (not the request body) names the user.
+    for (uri, body) in [
+        ("/api/v1/domains", json!({ "domain": "example.com" })),
+        (
+            "/api/v1/mailboxes",
+            json!({
+                "local_part": "alice",
+                "domain": "example.com",
+                "display_name": "Alice",
+                "password": "alice-password-123"
+            }),
+        ),
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(api_req("POST", uri, "test-secret-key", Some(body)))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED, "setup POST {uri}");
+    }
+    let login = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/auth/login")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "username": "alice@example.com",
+                        "password": "alice-password-123"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login.status(), StatusCode::OK);
+    let session_token = login
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .trim()
+        .strip_prefix("mailox_session=")
+        .unwrap()
+        .to_string();
+
     // Authorize with PKCE S256
     let verifier = "pkce-verifier-with-sufficient-entropy-0123456789abcdef";
     let challenge = B64URL.encode(Sha256::digest(verifier.as_bytes()));
@@ -676,6 +799,7 @@ async fn oauth2_pkce_oidc_discovery_jwks_and_userinfo_work() {
                 .method("POST")
                 .uri("/oauth2/authorize")
                 .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {session_token}"))
                 .body(Body::from(
                     json!({
                         "client_id": client_id,
@@ -1028,11 +1152,9 @@ async fn admin_console_and_webmail_jmap_dav_ui_work() {
         ))
         .await
         .unwrap();
-    assert_eq!(jmap.status(), StatusCode::OK);
-    assert_eq!(
-        read_json(jmap).await["methodResponses"][0][0],
-        "Mailbox/get"
-    );
+    // Bootstrap admin has no mailbox: webmail must honestly refuse (403)
+    // instead of returning canned JMAP data.
+    assert_eq!(jmap.status(), StatusCode::FORBIDDEN);
 
     let dav = app
         .oneshot(api_req(

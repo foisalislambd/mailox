@@ -63,6 +63,7 @@ async fn live_postgres_migrations_and_repository_crud() {
             goto: vec![mb.username.clone()],
             domain: domain_name.clone(),
             active: true,
+            expires_at: None,
         })
         .await
         .unwrap();

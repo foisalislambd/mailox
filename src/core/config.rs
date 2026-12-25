@@ -29,6 +29,16 @@ pub struct ServerConfig {
     pub bind_https: String,
     pub public_url: String,
     pub admin_email: String,
+    /// Public IPv4 of this server, shown in the DNS records page (A record).
+    pub public_ip: Option<String>,
+    /// CIDRs of reverse proxies (Traefik) whose X-Forwarded-For header is
+    /// trusted for the real client IP. Direct peers outside these CIDRs
+    /// cannot spoof their IP via forwarded headers.
+    pub trusted_proxy_cidrs: Vec<String>,
+    /// First-boot super-admin password (env MAILOX_ADMIN_PASSWORD); seeds
+    /// an admin account named by admin_email when no admins exist.
+    #[serde(skip_serializing)]
+    pub admin_password: Option<String>,
     pub bootstrap_api_key: Option<String>,
 }
 
@@ -41,6 +51,14 @@ impl Default for ServerConfig {
             bind_https: "0.0.0.0:8443".to_string(),
             public_url: "https://mail.example.com".to_string(),
             admin_email: "postmaster@example.com".to_string(),
+            public_ip: None,
+            trusted_proxy_cidrs: vec![
+                "127.0.0.1/32".to_string(),
+                "::1/128".to_string(),
+                // Docker bridge networks (Traefik container peer address).
+                "172.16.0.0/12".to_string(),
+            ],
+            admin_password: None,
             bootstrap_api_key: None,
         }
     }
@@ -144,9 +162,44 @@ pub struct EnginesConfig {
     pub dovecrate_lmtp_addr: String,
     pub dovecrate_imap_addr: String,
     pub dovecrate_jmap_url: String,
+    /// dovecrate ManageSieve listener (`MAILOX_DOVECRATE_MANAGESIEVE_ADDR`),
+    /// used to push per-mailbox Sieve scripts (filters + vacation).
+    pub dovecrate_managesieve_addr: String,
     pub mxshield_http_url: String,
     pub davbay_http_url: String,
     pub request_timeout_secs: u64,
+    /// Postgres URL of dovecrate's own database, for account provisioning
+    /// sync (`MAILOX_DOVECRATE_DATABASE_URL`). `None` disables account sync
+    /// (operations then error clearly instead of silently succeeding).
+    #[serde(skip_serializing)]
+    pub dovecrate_database_url: Option<String>,
+    /// Template mailox regenerates `mxwire.toml` from
+    /// (`MAILOX_MXWIRE_TEMPLATE_PATH`).
+    pub mxwire_template_path: PathBuf,
+    /// Generated mxwire config mailox writes (`MAILOX_MXWIRE_CONFIG_PATH`).
+    pub mxwire_config_path: PathBuf,
+    /// File mailox touches to ask the host watcher to restart the engines
+    /// (`MAILOX_ENGINE_RESTART_FILE`).
+    pub engine_restart_file: PathBuf,
+    /// Directory mailox exports DKIM private keys into (`MAILOX_DKIM_DIR`).
+    pub dkim_dir: PathBuf,
+    /// DKIM directory as mxwire sees it inside its container, used for the
+    /// rendered `[dkim] key_path` (`MAILOX_MXWIRE_DKIM_DIR`).
+    pub mxwire_dkim_dir: PathBuf,
+    /// Shared secret for dovecrate JMAP service auth
+    /// (`DOVECRATE_JMAP_SERVICE_SECRET` / `MAILOX_DOVECRATE_JMAP_SERVICE_SECRET`):
+    /// mailox sends `Authorization: Bearer <secret>` + `X-Dovecrate-Account`
+    /// instead of mailbox passwords. Must match dovecrate's env.
+    #[serde(skip_serializing)]
+    pub dovecrate_jmap_service_secret: Option<String>,
+    /// davbay admin service token (`DAVBAY_SERVICE_TOKEN` / `SERVICE_TOKEN`
+    /// / `MAILOX_DAVBAY_SERVICE_TOKEN`) for `POST /admin/principals`.
+    #[serde(skip_serializing)]
+    pub davbay_service_token: Option<String>,
+    /// mxshield API token (`MXSHIELD_API_TOKEN` / `MAILOX_MXSHIELD_API_TOKEN`)
+    /// sent as Bearer on scan/learn calls when set.
+    #[serde(skip_serializing)]
+    pub mxshield_api_token: Option<String>,
 }
 
 impl Default for EnginesConfig {
@@ -163,9 +216,19 @@ impl Default for EnginesConfig {
             dovecrate_lmtp_addr: "127.0.0.1:2424".into(),
             dovecrate_imap_addr: "127.0.0.1:1143".into(),
             dovecrate_jmap_url: "http://127.0.0.1:8081".into(),
+            dovecrate_managesieve_addr: "127.0.0.1:4190".into(),
             mxshield_http_url: "http://127.0.0.1:11333".into(),
             davbay_http_url: "http://127.0.0.1:8082".into(),
             request_timeout_secs: 10,
+            dovecrate_database_url: None,
+            mxwire_template_path: PathBuf::from("/opt/mailox/config/mxwire.toml.template"),
+            mxwire_config_path: PathBuf::from("/opt/mailox/config/mxwire.toml"),
+            engine_restart_file: PathBuf::from("/opt/mailox/config/.restart-engines"),
+            dkim_dir: PathBuf::from("/opt/mailox/config/dkim"),
+            mxwire_dkim_dir: PathBuf::from("/etc/mxwire/dkim"),
+            dovecrate_jmap_service_secret: None,
+            davbay_service_token: None,
+            mxshield_api_token: None,
         }
     }
 }
@@ -314,6 +377,21 @@ pub struct MaintenanceConfig {
     pub quarantine_digest_enabled: bool,
     pub backup_dir: PathBuf,
     pub backup_enabled: bool,
+    /// Keep at most this many scheduled/manual archives in backup_dir (0 = keep all).
+    pub backup_retention_count: usize,
+    /// Minimum hours between scheduled backups.
+    pub backup_interval_hours: u64,
+    /// Optional passphrase encrypting backup archives (env MAILOX_BACKUP_PASSPHRASE).
+    #[serde(skip_serializing)]
+    pub backup_passphrase: Option<String>,
+    /// Mail store data dir included in backups (dovecrate maildir volume).
+    pub backup_mail_dir: Option<PathBuf>,
+    /// DAV data dir included in backups (davbay volume).
+    pub backup_dav_dir: Option<PathBuf>,
+    /// Config dir included in backups (engine configs, DKIM keys, proxy).
+    pub backup_config_dir: Option<PathBuf>,
+    /// Release-check endpoint for update checks (GitHub releases API shape).
+    pub update_check_url: String,
 }
 
 impl Default for MaintenanceConfig {
@@ -324,6 +402,14 @@ impl Default for MaintenanceConfig {
             quarantine_digest_enabled: true,
             backup_dir: PathBuf::from("./data/backups"),
             backup_enabled: false,
+            backup_retention_count: 7,
+            backup_interval_hours: 24,
+            backup_passphrase: None,
+            backup_mail_dir: None,
+            backup_dav_dir: None,
+            backup_config_dir: None,
+            update_check_url: "https://api.github.com/repos/foisalislambd/mailox/releases/latest"
+                .to_string(),
         }
     }
 }
@@ -376,6 +462,21 @@ impl MailoxConfig {
                 self.server.bind_http = v;
             }
         }
+        if let Ok(v) = std::env::var("MAILOX_ADMIN_EMAIL") {
+            if !v.is_empty() {
+                self.server.admin_email = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_ADMIN_PASSWORD") {
+            if !v.is_empty() {
+                self.server.admin_password = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_PUBLIC_IP") {
+            if !v.is_empty() {
+                self.server.public_ip = Some(v);
+            }
+        }
         if let Ok(v) = std::env::var("MAILOX_PUBLIC_URL") {
             if !v.is_empty() {
                 self.server.public_url = v;
@@ -411,6 +512,11 @@ impl MailoxConfig {
                 self.engines.dovecrate_jmap_url = v;
             }
         }
+        if let Ok(v) = std::env::var("MAILOX_DOVECRATE_MANAGESIEVE_ADDR") {
+            if !v.is_empty() {
+                self.engines.dovecrate_managesieve_addr = v;
+            }
+        }
         if let Ok(v) = std::env::var("MAILOX_MXSHIELD_HTTP_URL") {
             if !v.is_empty() {
                 self.engines.mxshield_http_url = v;
@@ -421,8 +527,123 @@ impl MailoxConfig {
                 self.engines.davbay_http_url = v;
             }
         }
-        if let Ok(v) = std::env::var("MAILOX_LIVE_ENGINES") {
+        if let Ok(v) = std::env::var("MAILOX_LIVE_ENGINES")
+            .or_else(|_| std::env::var("MAILOX_ENGINES_LIVE_MODE"))
+        {
             self.engines.live_mode = matches!(v.as_str(), "1" | "true" | "TRUE" | "yes");
+        }
+        if let Ok(v) = std::env::var("MAILOX_DOVECRATE_DATABASE_URL") {
+            if !v.is_empty() {
+                self.engines.dovecrate_database_url = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_MXWIRE_QUEUE_DIR") {
+            if !v.is_empty() {
+                self.engines.mxwire_queue_dir = PathBuf::from(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_MXWIRE_CONFIG_DIR") {
+            if !v.is_empty() {
+                self.engines.mxwire_config_dir = PathBuf::from(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_MXWIRE_TEMPLATE_PATH") {
+            if !v.is_empty() {
+                self.engines.mxwire_template_path = PathBuf::from(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_MXWIRE_CONFIG_PATH") {
+            if !v.is_empty() {
+                self.engines.mxwire_config_path = PathBuf::from(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_ENGINE_RESTART_FILE") {
+            if !v.is_empty() {
+                self.engines.engine_restart_file = PathBuf::from(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_DKIM_DIR") {
+            if !v.is_empty() {
+                self.engines.dkim_dir = PathBuf::from(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_MXWIRE_DKIM_DIR") {
+            if !v.is_empty() {
+                self.engines.mxwire_dkim_dir = PathBuf::from(v);
+            }
+        }
+        // Engine service secrets: accept the engine-native env names so one
+        // compose .env value feeds both mailox and the engine container.
+        for (names, slot) in [
+            (
+                ["MAILOX_DOVECRATE_JMAP_SERVICE_SECRET", "DOVECRATE_JMAP_SERVICE_SECRET"],
+                &mut self.engines.dovecrate_jmap_service_secret,
+            ),
+            (
+                ["MAILOX_DAVBAY_SERVICE_TOKEN", "DAVBAY_SERVICE_TOKEN"],
+                &mut self.engines.davbay_service_token,
+            ),
+            (
+                ["MAILOX_MXSHIELD_API_TOKEN", "MXSHIELD_API_TOKEN"],
+                &mut self.engines.mxshield_api_token,
+            ),
+        ] {
+            for name in names {
+                if let Ok(v) = std::env::var(name) {
+                    if !v.trim().is_empty() {
+                        *slot = Some(v);
+                        break;
+                    }
+                }
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_TRUSTED_PROXIES") {
+            let cidrs: Vec<String> = v
+                .split(',')
+                .map(|c| c.trim().to_string())
+                .filter(|c| !c.is_empty())
+                .collect();
+            if !cidrs.is_empty() {
+                self.server.trusted_proxy_cidrs = cidrs;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_BACKUP_PASSPHRASE") {
+            if !v.is_empty() {
+                self.maintenance.backup_passphrase = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_BACKUP_ENABLED") {
+            self.maintenance.backup_enabled = matches!(v.as_str(), "1" | "true" | "TRUE" | "yes");
+        }
+        if let Ok(v) = std::env::var("MAILOX_BACKUP_DIR") {
+            if !v.is_empty() {
+                self.maintenance.backup_dir = PathBuf::from(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_BACKUP_RETENTION") {
+            if let Ok(n) = v.parse() {
+                self.maintenance.backup_retention_count = n;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_BACKUP_MAIL_DIR") {
+            if !v.is_empty() {
+                self.maintenance.backup_mail_dir = Some(PathBuf::from(v));
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_BACKUP_DAV_DIR") {
+            if !v.is_empty() {
+                self.maintenance.backup_dav_dir = Some(PathBuf::from(v));
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_BACKUP_CONFIG_DIR") {
+            if !v.is_empty() {
+                self.maintenance.backup_config_dir = Some(PathBuf::from(v));
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_UPDATE_CHECK_URL") {
+            if !v.is_empty() {
+                self.maintenance.update_check_url = v;
+            }
         }
     }
 

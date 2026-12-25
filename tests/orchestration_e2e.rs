@@ -5,7 +5,6 @@ use std::sync::{
 };
 
 use axum::{
-    extract::Path,
     http::{Method, StatusCode},
     routing::{any, get, post},
     Json, Router,
@@ -145,8 +144,17 @@ async fn full_multi_engine_orchestration_e2e() {
         )
         .route(
             "/jmap",
-            post(|Json(_body): Json<Value>| async {
-                Json(json!({ "methodResponses": [["Mailbox/get", { "list": [] }, "c1"]] }))
+            post(|Json(body): Json<Value>| async move {
+                let method = body["methodCalls"][0][0]
+                    .as_str()
+                    .unwrap_or("Mailbox/get")
+                    .to_string();
+                let result = if method.ends_with("/set") {
+                    json!({ "created": { "inbox": { "id": "inbox-1" } }, "notCreated": {} })
+                } else {
+                    json!({ "list": [] })
+                };
+                Json(json!({ "methodResponses": [[method, result, "c1"]] }))
             }),
         );
     tokio::spawn(async move {
@@ -207,18 +215,32 @@ async fn full_multi_engine_orchestration_e2e() {
     let davbay_router = Router::new()
         .route("/health", get(|| async { (StatusCode::OK, "ok") }))
         .route(
-            "/dav/principals/{user}/",
-            any(move |method: Method, Path(user): Path<String>| {
+            "/admin/principals",
+            post(move |headers: axum::http::HeaderMap, Json(payload): Json<Value>| {
                 let dp_ref = dp_ref.clone();
                 async move {
-                    if method.as_str() == "MKCOL" {
-                        dp_ref.lock().unwrap().push(user);
-                        StatusCode::CREATED
-                    } else if method == Method::DELETE {
-                        StatusCode::NO_CONTENT
-                    } else {
-                        StatusCode::OK
+                    // Wave-2 davbay contract: service token + Argon2 PHC copy.
+                    assert_eq!(
+                        headers.get("x-service-token").and_then(|v| v.to_str().ok()),
+                        Some("e2e-davbay-token")
+                    );
+                    assert!(payload["password_hash"]
+                        .as_str()
+                        .is_some_and(|h| h.starts_with("$argon2")));
+                    if let Some(user) = payload["username"].as_str() {
+                        dp_ref.lock().unwrap().push(user.to_string());
                     }
+                    StatusCode::CREATED
+                }
+            }),
+        )
+        .route(
+            "/dav/principals/{user}/",
+            any(|method: Method| async move {
+                if method == Method::DELETE {
+                    StatusCode::NO_CONTENT
+                } else {
+                    StatusCode::OK
                 }
             }),
         );
@@ -257,6 +279,7 @@ async fn full_multi_engine_orchestration_e2e() {
     cfg.engines.dovecrate_jmap_url = format!("http://{jmap_addr}");
     cfg.engines.mxshield_http_url = format!("http://{mxshield_addr}");
     cfg.engines.davbay_http_url = format!("http://{davbay_addr}");
+    cfg.engines.davbay_service_token = Some("e2e-davbay-token".into());
 
     let repo = Arc::new(InMemoryRepository::new());
     let guard = Arc::new(
@@ -279,6 +302,7 @@ async fn full_multi_engine_orchestration_e2e() {
         sni_resolver: Arc::new(DynamicSniResolver::new()),
         oidc_keys: Arc::new(OidcKeyMaterial::generate()),
         webauthn_challenges: Arc::new(RwLock::new(HashMap::new())),
+        provisioner: mailox::core::provisioning::Provisioner::disabled(),
         engines: engines.clone(),
         watchdog: watchdog.clone(),
         metrics: metrics.clone(),
@@ -334,7 +358,7 @@ async fn full_multi_engine_orchestration_e2e() {
         .unwrap()
         .contains("v=DKIM1"));
 
-    // Step C: Mailbox provisioning -> triggers davbay MKCOL principal creation
+    // Step C: Mailbox provisioning -> triggers davbay POST /admin/principals
     let mb_resp = http
         .post(format!("{base}/api/v1/mailboxes"))
         .header("x-api-key", "e2e-master-key")

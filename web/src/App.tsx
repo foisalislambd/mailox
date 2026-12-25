@@ -7,6 +7,7 @@ import { AdminLayout, type AdminSection } from "./components/admin/AdminLayout";
 import { AliasesView } from "./components/admin/AliasesView";
 import { AntiSpamView } from "./components/admin/AntiSpamView";
 import { DomainsView } from "./components/admin/DomainsView";
+import DnsView from "./components/admin/DnsView";
 import { LogsView } from "./components/admin/LogsView";
 import { MailboxesView } from "./components/admin/MailboxesView";
 import { OverviewView } from "./components/admin/OverviewView";
@@ -19,6 +20,8 @@ import { CalendarWorkspace } from "./components/calendar/CalendarWorkspace";
 import { ContactsWorkspace } from "./components/contacts/ContactsWorkspace";
 import { WebmailWorkspace } from "./components/webmail/WebmailWorkspace";
 import { useMailoxData } from "./lib/useMailoxData";
+import { mailoxApi, setStoredApiKey } from "./lib/api";
+import { isAdminUser, type CurrentUser } from "./types/api";
 
 function normalizePath(raw: string): string {
   const clean = raw.replace(/\/+$/, "") || "/";
@@ -34,6 +37,7 @@ function parseAdminSection(path: string): AdminSection {
     "quarantine",
     "logs",
     "domains",
+    "dns",
     "mailboxes",
     "aliases",
     "routing",
@@ -93,14 +97,102 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+
+  // Already signed in but on /login: go to the role's home.
+  useEffect(() => {
+    if (store.authChecked && store.currentUser && path === "/login") {
+      navigate(isAdminUser(store.currentUser) ? "/admin/overview" : "/webmail");
+    }
+  }, [store.authChecked, store.currentUser, path, navigate]);
+
+  const handleSignOut = useCallback(async () => {
+    let logoutError: string | null = null;
+    try {
+      await mailoxApi.logout();
+    } catch (err) {
+      logoutError = err instanceof Error ? err.message : "logout request failed";
+    }
+    setStoredApiKey("");
+    store.setCurrentUser(null);
+    store.resetData();
+    navigate("/login");
+    if (logoutError) {
+      store.notify(`Signed out locally; server logout failed: ${logoutError}`, "error");
+    } else {
+      store.notify("Signed out", "success");
+    }
+    // store setters/notify are stable callbacks from useMailoxData.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigate, store.setCurrentUser, store.resetData, store.notify]);
+
+  const handleLoginSuccess = useCallback(
+    (target: "/webmail" | "/admin/overview", user: CurrentUser) => {
+      store.setCurrentUser(user);
+      store.setAuthChecked(true);
+      // Return to the page the user originally asked for when it fits their role.
+      const wanted = path !== "/login" ? path : null;
+      const wantedOk =
+        wanted !== null &&
+        (isAdminUser(user) ||
+          wanted.startsWith("/webmail") ||
+          wanted === "/calendar" ||
+          wanted === "/contacts");
+      navigate(wantedOk && wanted ? wanted : target);
+      store.notify(`Signed in as ${user.username}`, "success");
+      void store.refreshLive();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [navigate, path, store.setCurrentUser, store.setAuthChecked, store.notify, store.refreshLive]
+  );
+
+  const toastStack = (
+    <>
+      {/* Crisp Toast Stack */}
+      {store.toasts.length > 0 && (
+        <div className="fixed right-5 bottom-5 z-50 flex flex-col gap-2">
+          {store.toasts.map((t) => (
+            <div
+              key={t.id}
+              className={`rounded-lg border px-3.5 py-2 text-xs font-medium shadow-lg ${
+                t.tone === "success"
+                  ? "border-emerald-500/30 bg-[var(--bg-surface)] text-emerald-700 dark:text-emerald-300"
+                  : t.tone === "error"
+                  ? "border-rose-500/30 bg-[var(--bg-surface)] text-rose-700 dark:text-rose-300"
+                  : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+              }`}
+            >
+              {t.text}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+
+  // Route guard: nothing renders until the session check finishes, and
+  // unauthenticated visitors always get the login screen.
+  if (!store.authChecked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] text-sm text-[var(--text-secondary)]">
+        Checking session…
+      </div>
+    );
+  }
+
+  if (!store.currentUser) {
+    return (
+      <>
+        <LoginScreen onSuccess={handleLoginSuccess} />
+        {toastStack}
+      </>
+    );
+  }
+
   if (path === "/login") {
     return (
-      <LoginScreen
-        onSuccess={(target) => {
-          navigate(target);
-          store.notify("Signed in as foisal@foisal.org", "success");
-        }}
-      />
+      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] text-sm text-[var(--text-secondary)]">
+        Signed in as {store.currentUser.username}…
+      </div>
     );
   }
 
@@ -139,6 +231,7 @@ export default function App() {
         section={section}
         onNavigate={navigate}
         onOpenPalette={() => setPaletteOpen(true)}
+        onSignOut={() => void handleSignOut()}
         store={store}
       >
         {section === "overview" && <OverviewView store={store} onNavigate={navigate} />}
@@ -146,6 +239,7 @@ export default function App() {
         {section === "quarantine" && <QuarantineView store={store} />}
         {section === "logs" && <LogsView store={store} />}
         {section === "domains" && <DomainsView store={store} />}
+        {section === "dns" && <DnsView store={store} />}
         {section === "mailboxes" && <MailboxesView store={store} />}
         {section === "aliases" && <AliasesView store={store} />}
         {section === "routing" && <RoutingView store={store} />}
@@ -167,10 +261,15 @@ export default function App() {
         dark={dark}
         onToggleDark={() => setDark((d) => !d)}
         onOpenPalette={() => setPaletteOpen(true)}
-        onSignOut={() => navigate("/login")}
+        currentUser={store.currentUser}
+        onSignOut={() => void handleSignOut()}
         onApiKeySaved={() => {
-          void store.refreshLive();
-          store.notify("API key saved & reconnected", "success");
+          void store.refreshLive().then((ok) => {
+            store.notify(
+              ok ? "API key saved & reconnected" : "API key saved, but the API did not accept it",
+              ok ? "success" : "error"
+            );
+          });
         }}
       />
 
@@ -183,28 +282,11 @@ export default function App() {
         onCompose={() => setComposeTrigger((n) => n + 1)}
         dark={dark}
         onToggleDark={() => setDark((d) => !d)}
+        onSignOut={() => void handleSignOut()}
         store={store}
       />
 
-      {/* Crisp Toast Stack */}
-      {store.toasts.length > 0 && (
-        <div className="fixed right-5 bottom-5 z-50 flex flex-col gap-2">
-          {store.toasts.map((t) => (
-            <div
-              key={t.id}
-              className={`rounded-lg border px-3.5 py-2 text-xs font-medium shadow-lg ${
-                t.tone === "success"
-                  ? "border-emerald-500/30 bg-[var(--bg-surface)] text-emerald-700 dark:text-emerald-300"
-                  : t.tone === "error"
-                  ? "border-rose-500/30 bg-[var(--bg-surface)] text-rose-700 dark:text-rose-300"
-                  : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
-              }`}
-            >
-              {t.text}
-            </div>
-          ))}
-        </div>
-      )}
+      {toastStack}
     </div>
   );
 }

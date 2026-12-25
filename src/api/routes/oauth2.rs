@@ -1,4 +1,12 @@
 //! RFC 6749 OAuth2 Authorization Code + PKCE (RFC 7636) + OIDC Discovery/JWKS/UserInfo endpoints.
+//!
+//! `POST /oauth2/authorize` requires an authenticated identity (admin
+//! credential or mailbox-user session); the authorized username is taken
+//! from that credential, never trusted from the request body. Requested
+//! scopes must be a subset of the client's `allowed_scopes`. At the token
+//! endpoint, confidential clients (with a stored secret hash) must present
+//! a valid `client_secret`; only public clients (no secret hash) may rely
+//! on PKCE alone, and for them PKCE is mandatory.
 
 use crate::core::{
     models::{OAuth2AuthCode, OAuth2Client, OAuth2Token},
@@ -17,12 +25,27 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::api::{auth::AuthenticatedAdmin, error::ApiResult, state::AppState};
+use crate::api::{
+    auth::{AuthenticatedAdmin, AuthenticatedIdentity},
+    error::ApiResult,
+    state::AppState,
+};
 
 fn random_token() -> String {
     let mut bytes = [0u8; 24];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
     B64URL.encode(bytes)
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 #[derive(Debug, Deserialize)]
@@ -47,7 +70,10 @@ pub struct CreateOAuth2ClientResponse {
 pub struct AuthorizeRequest {
     pub client_id: String,
     pub redirect_uri: String,
-    pub username: String,
+    /// Optional and never trusted: if present it must match the
+    /// authenticated identity, otherwise the request is rejected.
+    #[serde(default)]
+    pub username: Option<String>,
     #[serde(default = "default_scope_str")]
     pub scope: String,
     pub code_challenge: Option<String>,
@@ -154,9 +180,31 @@ pub async fn delete_client(
 }
 
 pub async fn authorize(
+    identity: AuthenticatedIdentity,
     State(state): State<AppState>,
     Json(payload): Json<AuthorizeRequest>,
 ) -> ApiResult<Json<AuthorizeResponse>> {
+    if identity.is_read_only() {
+        return Err(MailoxError::Forbidden(
+            "read-only API key cannot authorize OAuth2 grants".into(),
+        )
+        .into());
+    }
+    // The authorizing user is the authenticated identity. A body username
+    // naming somebody else is an impersonation attempt: reject it.
+    if let Some(requested) = payload
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+    {
+        if !requested.eq_ignore_ascii_case(&identity.username) {
+            return Err(MailoxError::Forbidden(
+                "username does not match the authenticated identity".into(),
+            )
+            .into());
+        }
+    }
     let client = state
         .repo
         .get_oauth2_client(&payload.client_id)
@@ -168,15 +216,31 @@ pub async fn authorize(
             MailoxError::Validation("redirect_uri not registered for client".into()).into(),
         );
     }
+    // Requested scopes must be a subset of the client's allowed scopes.
+    let mut scopes: Vec<&str> = Vec::new();
+    for scope in payload.scope.split_whitespace() {
+        if !client.allowed_scopes.iter().any(|allowed| allowed == scope) {
+            return Err(MailoxError::Validation(format!(
+                "scope '{scope}' is not allowed for this client"
+            ))
+            .into());
+        }
+        if !scopes.contains(&scope) {
+            scopes.push(scope);
+        }
+    }
+    if scopes.is_empty() {
+        return Err(MailoxError::Validation("scope must not be empty".into()).into());
+    }
     let code = random_token();
     state
         .repo
         .save_oauth2_auth_code(OAuth2AuthCode {
             code_hash: hash_token(&code),
             client_id: payload.client_id,
-            username: payload.username,
+            username: identity.username,
             redirect_uri: payload.redirect_uri.clone(),
-            scope: payload.scope,
+            scope: scopes.join(" "),
             code_challenge: payload.code_challenge,
             code_challenge_method: payload.code_challenge_method,
             nonce: payload.nonce,
@@ -201,9 +265,28 @@ pub async fn token(
         .filter(|c| c.active)
         .ok_or_else(|| MailoxError::Unauthorized("unknown client_id".into()))?;
 
-    if let Some(ref secret) = payload.client_secret {
-        if hash_token(secret) != client.client_secret_hash {
+    // Confidential clients (secret hash on file) must authenticate with a
+    // valid client_secret. Only public clients (no secret hash) may use
+    // PKCE alone, and for them PKCE is enforced below.
+    let is_confidential = !client.client_secret_hash.trim().is_empty();
+    if is_confidential {
+        let secret = payload.client_secret.as_deref().ok_or_else(|| {
+            MailoxError::Unauthorized("client_secret required for this client".into())
+        })?;
+        if !constant_time_eq(
+            hash_token(secret).as_bytes(),
+            client.client_secret_hash.as_bytes(),
+        ) {
             return Err(MailoxError::Unauthorized("invalid client_secret".into()).into());
+        }
+    } else if let Some(ref secret) = payload.client_secret {
+        // A public client presenting a secret is misconfigured; reject
+        // rather than silently ignoring it.
+        if !secret.is_empty() {
+            return Err(MailoxError::Unauthorized(
+                "client_secret not expected for public client".into(),
+            )
+            .into());
         }
     }
 
@@ -225,6 +308,12 @@ pub async fn token(
                 if uri != &auth_code.redirect_uri {
                     return Err(MailoxError::Validation("redirect_uri mismatch".into()).into());
                 }
+            }
+            if !is_confidential && auth_code.code_challenge.is_none() {
+                return Err(MailoxError::Unauthorized(
+                    "PKCE code_challenge required for public clients".into(),
+                )
+                .into());
             }
             if let Some(ref challenge) = auth_code.code_challenge {
                 let verifier = payload.code_verifier.as_deref().ok_or_else(|| {

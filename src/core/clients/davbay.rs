@@ -17,6 +17,8 @@ use crate::core::{
 #[derive(Debug, Clone)]
 pub struct DavBayClient {
     pub base_url: String,
+    /// Admin service token (`DAVBAY_SERVICE_TOKEN`) for `/admin/*`.
+    service_token: Option<String>,
     http: reqwest::Client,
 }
 
@@ -29,6 +31,7 @@ impl DavBayClient {
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             base_url: cfg.davbay_http_url.trim_end_matches('/').to_string(),
+            service_token: cfg.davbay_service_token.clone(),
             http,
         }
     }
@@ -68,27 +71,46 @@ impl DavEngine for DavBayClient {
         }
     }
 
-    async fn provision_principal(&self, email: &str, display_name: &str) -> Result<()> {
-        let user = Self::principal_segment(email);
-        let url = format!("{}/dav/principals/{user}/", self.base_url);
-        let method = reqwest::Method::from_bytes(b"MKCOL").map_err(|e| MailoxError::Engine {
-            engine: "davbay".into(),
-            message: format!("invalid MKCOL method: {e}"),
-        })?;
+    async fn provision_principal(
+        &self,
+        email: &str,
+        display_name: &str,
+        password_hash: Option<&str>,
+    ) -> Result<()> {
+        // davbay wave-2 admin API: idempotent principal provisioning,
+        // service-token guarded, accepts an Argon2 PHC copy so the DAV
+        // credential matches the mailbox password without plaintext.
+        let Some(token) = &self.service_token else {
+            return Err(MailoxError::Engine {
+                engine: "davbay".into(),
+                message: "DAVBAY_SERVICE_TOKEN is not configured; cannot provision DAV principal"
+                    .into(),
+            });
+        };
+        let url = format!("{}/admin/principals", self.base_url);
+        let mut body = serde_json::json!({
+            "username": Self::principal_segment(email),
+            "email": email,
+            "display_name": display_name,
+        });
+        if let Some(hash) = password_hash {
+            body["password_hash"] = serde_json::Value::String(hash.to_string());
+        }
         let resp = self
             .http
-            .request(method, &url)
-            .header("X-Mailox-Display-Name", display_name)
+            .post(&url)
+            .header("X-Service-Token", token)
+            .json(&body)
             .send()
             .await
             .map_err(|e| MailoxError::Engine {
                 engine: "davbay".into(),
-                message: format!("MKCOL principal failed: {e}"),
+                message: format!("POST /admin/principals failed: {e}"),
             })?;
-        if !resp.status().is_success() && resp.status().as_u16() != 405 {
+        if !resp.status().is_success() {
             return Err(MailoxError::Engine {
                 engine: "davbay".into(),
-                message: format!("MKCOL principal returned HTTP {}", resp.status()),
+                message: format!("POST /admin/principals returned HTTP {}", resp.status()),
             });
         }
         Ok(())
@@ -97,9 +119,11 @@ impl DavEngine for DavBayClient {
     async fn delete_principal(&self, email: &str) -> Result<()> {
         let user = Self::principal_segment(email);
         let url = format!("{}/dav/principals/{user}/", self.base_url);
-        let resp = self
-            .http
-            .delete(&url)
+        let mut req = self.http.delete(&url);
+        if let Some(token) = &self.service_token {
+            req = req.header("X-Service-Token", token);
+        }
+        let resp = req
             .send()
             .await
             .map_err(|e| MailoxError::Engine {
@@ -132,10 +156,10 @@ mod tests {
         let app = Router::new()
             .route("/health", get(|| async { (StatusCode::OK, "ok") }))
             .route(
-                "/dav/principals/{user}/",
+                "/admin/principals",
                 any(|req: axum::extract::Request| async move {
                     match req.method().as_str() {
-                        "MKCOL" => StatusCode::CREATED,
+                        "POST" => StatusCode::CREATED,
                         "DELETE" => StatusCode::NO_CONTENT,
                         _ => StatusCode::OK,
                     }
@@ -150,12 +174,13 @@ mod tests {
 
         let client = DavBayClient {
             base_url: format!("http://{addr}"),
+            service_token: Some("test-token".into()),
             http: reqwest::Client::new(),
         };
 
         assert_eq!(client.health().await.status, HealthStatus::Healthy);
         client
-            .provision_principal("alice@example.com", "Alice")
+            .provision_principal("alice@example.com", "Alice", Some("$argon2id$v=19$test"))
             .await
             .expect("provision");
         client

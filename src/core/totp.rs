@@ -1,7 +1,6 @@
-//! RFC 6238 TOTP (HMAC-SHA1, 6-digit, 30s step) and WebAuthn/FIDO2 challenge helpers.
+//! RFC 6238 TOTP (HMAC-SHA1, 6-digit, 30s step) and WebAuthn challenge generation (verification lives in core::webauthn).
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use hmac::{Hmac, Mac};
 use rand::RngCore;
 use sha1::Sha1;
@@ -154,42 +153,6 @@ pub fn generate_webauthn_challenge() -> String {
     B64URL.encode(bytes)
 }
 
-/// Verify a WebAuthn Ed25519 assertion signature over the challenge payload with
-/// monotonic sign-count replay protection.
-pub fn verify_webauthn_ed25519_assertion(
-    public_key_b64: &str,
-    challenge: &str,
-    signature_b64: &str,
-    stored_sign_count: u32,
-    new_sign_count: u32,
-) -> Result<bool> {
-    if new_sign_count > 0 && new_sign_count <= stored_sign_count {
-        return Err(MailoxError::Unauthorized(
-            "WebAuthn sign_count replay detected".into(),
-        ));
-    }
-    let pk_bytes = B64URL
-        .decode(public_key_b64)
-        .map_err(|e| MailoxError::Validation(format!("invalid WebAuthn public key: {e}")))?;
-    let pk_arr: [u8; 32] = pk_bytes
-        .try_into()
-        .map_err(|_| MailoxError::Validation("WebAuthn Ed25519 key must be 32 bytes".into()))?;
-    let verifying_key = VerifyingKey::from_bytes(&pk_arr)
-        .map_err(|e| MailoxError::Validation(format!("invalid Ed25519 public key: {e}")))?;
-
-    let sig_bytes = B64URL
-        .decode(signature_b64)
-        .map_err(|e| MailoxError::Validation(format!("invalid WebAuthn signature: {e}")))?;
-    let sig_arr: [u8; 64] = sig_bytes.try_into().map_err(|_| {
-        MailoxError::Validation("WebAuthn Ed25519 signature must be 64 bytes".into())
-    })?;
-    let signature = Signature::from_bytes(&sig_arr);
-
-    Ok(verifying_key
-        .verify(challenge.as_bytes(), &signature)
-        .is_ok())
-}
-
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -203,9 +166,6 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use ed25519_dalek::{Signer, SigningKey};
-    use rand::rngs::OsRng;
-
     use super::*;
 
     #[test]
@@ -220,20 +180,5 @@ mod tests {
         assert!(!verify_totp(&secret, "000000", now, 0).expect("reject wrong") || code == "000000");
         let uri = build_otpauth_uri("Mailox", "alice@example.com", &secret);
         assert!(uri.starts_with("otpauth://totp/Mailox:alice@example.com?secret="));
-    }
-
-    #[test]
-    fn webauthn_ed25519_assertion_verifies_and_blocks_replay() {
-        let sk = SigningKey::generate(&mut OsRng);
-        let pk_b64 = B64URL.encode(sk.verifying_key().to_bytes());
-        let challenge = generate_webauthn_challenge();
-        let sig = sk.sign(challenge.as_bytes());
-        let sig_b64 = B64URL.encode(sig.to_bytes());
-
-        assert!(
-            verify_webauthn_ed25519_assertion(&pk_b64, &challenge, &sig_b64, 1, 2)
-                .expect("valid assertion")
-        );
-        assert!(verify_webauthn_ed25519_assertion(&pk_b64, &challenge, &sig_b64, 5, 5).is_err());
     }
 }

@@ -57,6 +57,12 @@ pub trait SmtpEngine: Send + Sync {
     async fn list_queue(&self) -> Result<Vec<QueuedMessage>>;
     async fn flush_queue(&self) -> Result<u64>;
     async fn delete_queue_item(&self, id: &str) -> Result<bool>;
+    /// Retry one message now (clears hold). False if not found.
+    async fn retry_queue_item(&self, id: &str) -> Result<bool>;
+    /// Hold one message: no delivery attempts until released.
+    async fn hold_queue_item(&self, id: &str) -> Result<bool>;
+    /// Release a held message and make it due immediately.
+    async fn release_queue_item(&self, id: &str) -> Result<bool>;
     async fn reload_domains(&self, domains: &[String]) -> Result<()>;
 }
 
@@ -65,7 +71,7 @@ pub trait SmtpEngine: Send + Sync {
 pub trait MailStoreEngine: Send + Sync {
     fn name(&self) -> &'static str;
     async fn health(&self) -> ServiceHealth;
-    async fn provision_mailbox(&self, email: &str, quota_bytes: i64) -> Result<()>;
+    async fn provision_mailbox(&self, email: &str, quota_bytes: i64, password: Option<&str>) -> Result<()>;
     async fn delete_mailbox(&self, email: &str) -> Result<()>;
     async fn mailbox_usage_bytes(&self, email: &str) -> Result<i64>;
     async fn deliver_lmtp(&self, recipient: &str, raw_message: &[u8]) -> Result<()>;
@@ -86,7 +92,15 @@ pub trait SpamEngine: Send + Sync {
 pub trait DavEngine: Send + Sync {
     fn name(&self) -> &'static str;
     async fn health(&self) -> ServiceHealth;
-    async fn provision_principal(&self, email: &str, display_name: &str) -> Result<()>;
+    /// Provision/update a DAV principal. `password_hash` is the mailbox's
+    /// Argon2 PHC copy (davbay stores it as-is); `None` leaves the
+    /// credential unchanged for an existing principal.
+    async fn provision_principal(
+        &self,
+        email: &str,
+        display_name: &str,
+        password_hash: Option<&str>,
+    ) -> Result<()>;
     async fn delete_principal(&self, email: &str) -> Result<()>;
 }
 
@@ -163,6 +177,7 @@ impl SmtpEngine for LocalSmtpEngine {
             attempts: 0,
             last_error: None,
             next_attempt_at: Some(Utc::now()),
+            held: false,
             created_at: Utc::now(),
         };
         if let Ok(mut q) = self.queue.write() {
@@ -181,14 +196,45 @@ impl SmtpEngine for LocalSmtpEngine {
 
     async fn flush_queue(&self) -> Result<u64> {
         if let Ok(mut q) = self.queue.write() {
-            let count = q.len() as u64;
             let now = Utc::now();
+            let mut count = 0u64;
             for item in q.iter_mut() {
-                item.next_attempt_at = Some(now);
+                if !item.held {
+                    item.next_attempt_at = Some(now);
+                    count += 1;
+                }
             }
             return Ok(count);
         }
         Ok(0)
+    }
+
+    async fn retry_queue_item(&self, id: &str) -> Result<bool> {
+        if let Ok(mut q) = self.queue.write() {
+            if let Some(item) = q.iter_mut().find(|i| i.id == id) {
+                item.held = false;
+                item.next_attempt_at = Some(Utc::now());
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn hold_queue_item(&self, id: &str) -> Result<bool> {
+        if let Ok(mut q) = self.queue.write() {
+            if let Some(item) = q.iter_mut().find(|i| i.id == id) {
+                item.held = true;
+                // Far-future next attempt so a file-queue engine that only
+                // honours next_attempt_at also stops retrying.
+                item.next_attempt_at = Some(Utc::now() + chrono::Duration::days(3650));
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn release_queue_item(&self, id: &str) -> Result<bool> {
+        self.retry_queue_item(id).await
     }
 
     async fn delete_queue_item(&self, id: &str) -> Result<bool> {
@@ -232,7 +278,7 @@ impl MailStoreEngine for LocalMailStoreEngine {
         }
     }
 
-    async fn provision_mailbox(&self, _email: &str, _quota_bytes: i64) -> Result<()> {
+    async fn provision_mailbox(&self, _email: &str, _quota_bytes: i64, _password: Option<&str>) -> Result<()> {
         Ok(())
     }
 
@@ -305,7 +351,12 @@ impl DavEngine for LocalDavEngine {
         }
     }
 
-    async fn provision_principal(&self, _email: &str, _display_name: &str) -> Result<()> {
+    async fn provision_principal(
+        &self,
+        _email: &str,
+        _display_name: &str,
+        _password_hash: Option<&str>,
+    ) -> Result<()> {
         Ok(())
     }
 

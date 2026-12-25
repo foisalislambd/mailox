@@ -24,6 +24,10 @@ pub struct DovecrateClient {
     pub jmap_url: String,
     pub lhlo_domain: String,
     pub io_timeout: Duration,
+    /// JMAP service secret (`DOVECRATE_JMAP_SERVICE_SECRET`); when set,
+    /// JMAP calls use Bearer service auth + `X-Dovecrate-Account` instead
+    /// of mailbox passwords.
+    service_secret: Option<String>,
     http: reqwest::Client,
 }
 
@@ -40,6 +44,7 @@ impl DovecrateClient {
             jmap_url: cfg.dovecrate_jmap_url.trim_end_matches('/').to_string(),
             lhlo_domain: "mailox.local".into(),
             io_timeout,
+            service_secret: cfg.dovecrate_jmap_service_secret.clone(),
             http,
         }
     }
@@ -109,10 +114,45 @@ impl DovecrateClient {
 
     /// Execute a JMAP batch call against `POST /jmap` on dovecrate.
     pub async fn jmap_call(&self, body: &serde_json::Value) -> Result<serde_json::Value> {
+        self.jmap_call_auth(body, None).await
+    }
+
+    /// JMAP call acting as `account` via service auth when a secret is
+    /// configured, else HTTP Basic with the given mailbox credentials.
+    pub async fn jmap_call_auth(
+        &self,
+        body: &serde_json::Value,
+        credentials: Option<(&str, &str)>,
+    ) -> Result<serde_json::Value> {
+        self.jmap_call_as(body, credentials.map(|(u, _)| u), credentials)
+            .await
+    }
+
+    /// JMAP call for `account`: Bearer service secret +
+    /// `X-Dovecrate-Account` when configured (preferred; no mailbox
+    /// password involved), otherwise Basic auth fallback.
+    pub async fn jmap_call_as(
+        &self,
+        body: &serde_json::Value,
+        account: Option<&str>,
+        credentials: Option<(&str, &str)>,
+    ) -> Result<serde_json::Value> {
         let url = format!("{}/jmap", self.jmap_url);
+        let mut request = self.http.post(&url);
+        match (&self.service_secret, account) {
+            (Some(secret), Some(account)) => {
+                request = request
+                    .bearer_auth(secret)
+                    .header("X-Dovecrate-Account", account);
+            }
+            _ => {
+                if let Some((user, pass)) = credentials {
+                    request = request.basic_auth(user, Some(pass));
+                }
+            }
+        }
         let resp =
-            self.http
-                .post(&url)
+            request
                 .json(body)
                 .send()
                 .await
@@ -198,7 +238,16 @@ impl MailStoreEngine for DovecrateClient {
         }
     }
 
-    async fn provision_mailbox(&self, email: &str, _quota_bytes: i64) -> Result<()> {
+    /// Create the INBOX folder for an account that already exists.
+    ///
+    /// This does **not** create the account or its credential — JMAP
+    /// `Mailbox/set` operates inside an existing account. Account
+    /// provisioning is [`crate::core::provisioning::Provisioner::upsert_account`]
+    /// (direct dovecrate DB sync); call that first. `quota_bytes` is not
+    /// settable over JMAP and is applied via the account row instead.
+    /// JMAP-level errors inside an HTTP 200 response are returned as
+    /// errors, not swallowed.
+    async fn provision_mailbox(&self, email: &str, _quota_bytes: i64, password: Option<&str>) -> Result<()> {
         let payload = serde_json::json!({
             "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
             "methodCalls": [
@@ -210,19 +259,26 @@ impl MailStoreEngine for DovecrateClient {
                 }, "c1"]
             ]
         });
-        let _ = self.jmap_call(&payload).await?;
-        Ok(())
+        let resp = self
+            .jmap_call_as(&payload, Some(email), password.map(|pw| (email, pw)))
+            .await?;
+        validate_jmap_set_response(&resp, "Mailbox/set")
     }
 
+    /// Account deletion is not a JMAP operation. The previous
+    /// implementation sent `Mailbox/get` and deleted nothing while
+    /// reporting success; this now fails explicitly so callers use
+    /// [`crate::core::provisioning::Provisioner::delete_account`]
+    /// (dovecrate DB sync) instead. Folder/message purge remains an
+    /// operator action in dovecrate.
     async fn delete_mailbox(&self, email: &str) -> Result<()> {
-        let payload = serde_json::json!({
-            "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
-            "methodCalls": [
-                ["Mailbox/get", { "accountId": email }, "c1"]
-            ]
-        });
-        let _ = self.jmap_call(&payload).await?;
-        Ok(())
+        Err(MailoxError::Engine {
+            engine: "dovecrate".into(),
+            message: format!(
+                "delete_mailbox({email}) cannot delete an account over JMAP; \
+                 use provisioning sync (Provisioner::delete_account) instead"
+            ),
+        })
     }
 
     async fn mailbox_usage_bytes(&self, email: &str) -> Result<i64> {
@@ -232,12 +288,8 @@ impl MailStoreEngine for DovecrateClient {
                 ["Mailbox/get", { "accountId": email }, "c1"]
             ]
         });
-        let resp = self.jmap_call(&payload).await?;
-        let used = resp
-            .pointer("/methodResponses/0/1/totalBytes")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0);
-        Ok(used)
+        let resp = self.jmap_call_as(&payload, Some(email), None).await?;
+        parse_mailbox_usage(&resp)
     }
 
     async fn deliver_lmtp(&self, recipient: &str, raw_message: &[u8]) -> Result<()> {
@@ -347,6 +399,108 @@ impl MailStoreEngine for DovecrateClient {
     }
 }
 
+fn jmap_engine_err(message: String) -> MailoxError {
+    MailoxError::Engine {
+        engine: "dovecrate".into(),
+        message,
+    }
+}
+
+/// First method response `(name, arguments)` of a JMAP response, with
+/// method-level `error` responses converted to `Err`.
+fn first_method_response<'a>(
+    resp: &'a serde_json::Value,
+    expected_method: &str,
+) -> Result<(&'a str, &'a serde_json::Value)> {
+    let first = resp
+        .pointer("/methodResponses/0")
+        .ok_or_else(|| jmap_engine_err("JMAP response has no methodResponses".into()))?;
+    let name = first
+        .get(0)
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| jmap_engine_err("JMAP method response has no method name".into()))?;
+    let args = first
+        .get(1)
+        .ok_or_else(|| jmap_engine_err("JMAP method response has no arguments".into()))?;
+    if name == "error" {
+        let kind = args
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("unknown");
+        let description = args
+            .get("description")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        return Err(jmap_engine_err(format!(
+            "JMAP {expected_method} failed: {kind} {description}"
+        )));
+    }
+    if name != expected_method {
+        return Err(jmap_engine_err(format!(
+            "JMAP response method mismatch: expected {expected_method}, got {name}"
+        )));
+    }
+    Ok((name, args))
+}
+
+/// Validate a JMAP `*/set` response: `notCreated` / `notUpdated` /
+/// `notDestroyed` entries are errors, except `alreadyExists` on create
+/// (idempotent re-provisioning of an existing folder).
+fn validate_jmap_set_response(resp: &serde_json::Value, expected_method: &str) -> Result<()> {
+    let (_, args) = first_method_response(resp, expected_method)?;
+    for field in ["notCreated", "notUpdated", "notDestroyed"] {
+        let Some(failures) = args.get(field).and_then(serde_json::Value::as_object) else {
+            continue;
+        };
+        for (id, failure) in failures {
+            let kind = failure
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("unknown");
+            if field == "notCreated" && kind == "alreadyExists" {
+                continue;
+            }
+            let description = failure
+                .get("description")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            return Err(jmap_engine_err(format!(
+                "JMAP {expected_method} {field}[{id}]: {kind} {description}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Extract usage from a `Mailbox/get` response. Accepts dovecrate's
+/// top-level `totalBytes`, or sums per-mailbox `totalBytes` in `list`.
+/// Missing data is an error, not a fake 0.
+fn parse_mailbox_usage(resp: &serde_json::Value) -> Result<i64> {
+    let (_, args) = first_method_response(resp, "Mailbox/get")?;
+    if let Some(total) = args.get("totalBytes").and_then(serde_json::Value::as_i64) {
+        return Ok(total);
+    }
+    if let Some(list) = args.get("list").and_then(serde_json::Value::as_array) {
+        let mut seen = false;
+        let mut total = 0i64;
+        for mailbox in list {
+            if let Some(bytes) = mailbox
+                .get("totalBytes")
+                .and_then(serde_json::Value::as_i64)
+            {
+                seen = true;
+                total += bytes;
+            }
+        }
+        if seen {
+            return Ok(total);
+        }
+    }
+    Err(jmap_engine_err(
+        "dovecrate Mailbox/get response did not report totalBytes".into(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use axum::{
@@ -406,10 +560,23 @@ mod tests {
             )
             .route(
                 "/jmap",
-                post(|| async {
-                    Json(serde_json::json!({
-                        "methodResponses": [["Mailbox/get", { "totalBytes": 4096 }, "c1"]]
-                    }))
+                post(|Json(body): Json<serde_json::Value>| async move {
+                    let method = body
+                        .pointer("/methodCalls/0/0")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    if method == "Mailbox/set" {
+                        Json(serde_json::json!({
+                            "methodResponses": [["Mailbox/set", {
+                                "created": { "inbox": { "id": "inbox-id" } },
+                                "notCreated": {}
+                            }, "c1"]]
+                        }))
+                    } else {
+                        Json(serde_json::json!({
+                            "methodResponses": [["Mailbox/get", { "totalBytes": 4096 }, "c1"]]
+                        }))
+                    }
                 }),
             );
         let jmap_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind jmap");
@@ -424,6 +591,7 @@ mod tests {
             jmap_url: format!("http://{jmap_addr}"),
             lhlo_domain: "mailox.test".into(),
             io_timeout: Duration::from_secs(5),
+            service_secret: None,
             http: reqwest::Client::new(),
         };
 
@@ -431,7 +599,7 @@ mod tests {
         assert_eq!(health.status, HealthStatus::Healthy);
 
         client
-            .provision_mailbox("alice@example.com", 1024 * 1024)
+            .provision_mailbox("alice@example.com", 1024 * 1024, Some("secret"))
             .await
             .expect("provision");
         let used = client
@@ -445,6 +613,62 @@ mod tests {
             .await
             .expect("deliver lmtp");
 
+        // Account deletion over JMAP must fail explicitly, not fake success.
+        let err = client
+            .delete_mailbox("alice@example.com")
+            .await
+            .expect_err("delete_mailbox must not fake success");
+        assert!(err.to_string().contains("provisioning"), "{err}");
+
         lmtp_task.await.expect("lmtp join");
+    }
+
+    #[test]
+    fn jmap_set_response_errors_are_not_swallowed() {
+        let method_error = serde_json::json!({
+            "methodResponses": [["error", { "type": "accountNotFound" }, "c1"]]
+        });
+        assert!(validate_jmap_set_response(&method_error, "Mailbox/set").is_err());
+
+        let not_created = serde_json::json!({
+            "methodResponses": [["Mailbox/set", {
+                "notCreated": { "inbox": { "type": "invalidProperties" } }
+            }, "c1"]]
+        });
+        let err = validate_jmap_set_response(&not_created, "Mailbox/set").expect_err("notCreated");
+        assert!(err.to_string().contains("invalidProperties"), "{err}");
+
+        let already_exists = serde_json::json!({
+            "methodResponses": [["Mailbox/set", {
+                "notCreated": { "inbox": { "type": "alreadyExists" } }
+            }, "c1"]]
+        });
+        validate_jmap_set_response(&already_exists, "Mailbox/set")
+            .expect("alreadyExists is idempotent ok");
+    }
+
+    #[test]
+    fn mailbox_usage_requires_reported_bytes() {
+        let top = serde_json::json!({
+            "methodResponses": [["Mailbox/get", { "totalBytes": 123 }, "c1"]]
+        });
+        assert_eq!(parse_mailbox_usage(&top).expect("usage"), 123);
+
+        let list = serde_json::json!({
+            "methodResponses": [["Mailbox/get", {
+                "list": [{ "totalBytes": 100 }, { "totalBytes": 23 }, { "name": "Sent" }]
+            }, "c1"]]
+        });
+        assert_eq!(parse_mailbox_usage(&list).expect("usage"), 123);
+
+        let missing = serde_json::json!({
+            "methodResponses": [["Mailbox/get", { "list": [{ "name": "INBOX" }] }, "c1"]]
+        });
+        assert!(parse_mailbox_usage(&missing).is_err(), "no fake 0");
+
+        let method_error = serde_json::json!({
+            "methodResponses": [["error", { "type": "accountNotFound" }, "c1"]]
+        });
+        assert!(parse_mailbox_usage(&method_error).is_err());
     }
 }

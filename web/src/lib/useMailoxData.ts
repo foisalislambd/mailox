@@ -1,31 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { mailoxApi } from "./api";
-import {
-  SEED_ADMINS,
-  SEED_ALIASES,
-  SEED_APP_PASSWORDS,
-  SEED_AUDIT_LOGS,
-  SEED_BANS,
-  SEED_BCC_MAPS,
-  SEED_CONTACTS,
-  SEED_DKIM,
-  SEED_DNS_CHECKS,
-  SEED_DOMAINS,
-  SEED_EVENTS,
-  SEED_FWDHOSTS,
-  SEED_MAILBOXES,
-  SEED_MAILQ,
-  SEED_OAUTH_CLIENTS,
-  SEED_QUARANTINE,
-  SEED_RATELIMITS,
-  SEED_RECIPIENT_MAPS,
-  SEED_RELAYHOSTS,
-  SEED_SERVICES,
-  SEED_TLS_POLICIES,
-  SEED_TRANSPORTS,
-  SEED_UNIFIED_LOGS,
-  SEED_WEBMAIL,
-} from "./seedData";
 import type {
   AdminUser,
   Alias,
@@ -35,8 +9,10 @@ import type {
   BccMap,
   CalendarEvent,
   ContactItem,
+  CurrentUser,
   DkimKey,
   DnsRecordCheck,
+  DnsRecordsResponse,
   Domain,
   ForwardingHost,
   Mailbox,
@@ -52,6 +28,7 @@ import type {
   UnifiedLogEntry,
   WebmailMessage,
 } from "../types/api";
+import { isAdminUser } from "../types/api";
 
 export interface ToastMessage {
   id: string;
@@ -59,33 +36,66 @@ export interface ToastMessage {
   text: string;
 }
 
-export function useMailoxData() {
-  const [liveConnected, setLiveConnected] = useState(false);
-  const [services, setServices] = useState<ServiceHealth[]>(SEED_SERVICES);
-  const [domains, setDomains] = useState<Domain[]>(SEED_DOMAINS);
-  const [dnsChecks, setDnsChecks] = useState<Record<string, DnsRecordCheck[]>>(SEED_DNS_CHECKS);
-  const [mailboxes, setMailboxes] = useState<Mailbox[]>(SEED_MAILBOXES);
-  const [aliases, setAliases] = useState<Alias[]>(SEED_ALIASES);
-  const [dkimKeys, setDkimKeys] = useState<Record<string, DkimKey[]>>(SEED_DKIM);
-  const [quarantine, setQuarantine] = useState<QuarantineItem[]>(SEED_QUARANTINE);
-  const [mailq, setMailq] = useState<QueuedMessage[]>(SEED_MAILQ);
-  const [bans, setBans] = useState<BanEntry[]>(SEED_BANS);
-  const [transports, setTransports] = useState<TransportMap[]>(SEED_TRANSPORTS);
-  const [relayhosts, setRelayhosts] = useState<RelayHost[]>(SEED_RELAYHOSTS);
-  const [fwdhosts, setFwdhosts] = useState<ForwardingHost[]>(SEED_FWDHOSTS);
-  const [tlsPolicies, setTlsPolicies] = useState<TlsPolicy[]>(SEED_TLS_POLICIES);
-  const [bccMaps, setBccMaps] = useState<BccMap[]>(SEED_BCC_MAPS);
-  const [recipientMaps, setRecipientMaps] = useState<RecipientMap[]>(SEED_RECIPIENT_MAPS);
-  const [ratelimits, setRatelimits] = useState<RateLimitRule[]>(SEED_RATELIMITS);
-  const [admins, setAdmins] = useState<AdminUser[]>(SEED_ADMINS);
-  const [appPasswords, setAppPasswords] = useState<AppPassword[]>(SEED_APP_PASSWORDS);
-  const [oauthClients, setOauthClients] = useState<OAuth2Client[]>(SEED_OAUTH_CLIENTS);
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(SEED_AUDIT_LOGS);
-  const [unifiedLogs, setUnifiedLogs] = useState<UnifiedLogEntry[]>(SEED_UNIFIED_LOGS);
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
-  const [messages, setMessages] = useState<WebmailMessage[]>(SEED_WEBMAIL);
-  const [events, setEvents] = useState<CalendarEvent[]>(SEED_EVENTS);
-  const [contacts, setContacts] = useState<ContactItem[]>(SEED_CONTACTS);
+/** Map the real DNS endpoint response into the checklist shape views consume. */
+function toDnsChecks(res: DnsRecordsResponse): DnsRecordCheck[] {
+  return (res.records ?? []).map((r) => ({
+    type: (["MX", "TXT", "SRV", "CNAME"].includes(r.record_type)
+      ? r.record_type
+      : "TXT") as DnsRecordCheck["type"],
+    label: r.record_type,
+    host: r.name,
+    value: r.priority != null ? `${r.priority} ${r.value}` : r.value,
+    priority: r.priority ?? undefined,
+    status: r.status === "ok" ? "verified" : r.status === "missing" ? "missing" : "warning",
+    detail:
+      r.found && r.found.length > 0
+        ? `${r.purpose} — found: ${r.found.join(", ")}`
+        : r.purpose,
+  }));
+}
+
+export function useMailoxData() {
+  // Everything starts empty. Lists are populated only from the real API;
+  // an empty server response stays empty (no demo/seed fallback anywhere).
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+
+  const [services, setServices] = useState<ServiceHealth[]>([]);
+  const [domains, setDomains] = useState<Domain[]>([]);
+  const [dnsChecks, setDnsChecks] = useState<Record<string, DnsRecordCheck[]>>({});
+  const [mailboxes, setMailboxes] = useState<Mailbox[]>([]);
+  const [aliases, setAliases] = useState<Alias[]>([]);
+  const [dkimKeys, setDkimKeys] = useState<Record<string, DkimKey[]>>({});
+  const [quarantine, setQuarantine] = useState<QuarantineItem[]>([]);
+  const [mailq, setMailq] = useState<QueuedMessage[]>([]);
+  const [bans, setBans] = useState<BanEntry[]>([]);
+  const [transports, setTransports] = useState<TransportMap[]>([]);
+  const [relayhosts, setRelayhosts] = useState<RelayHost[]>([]);
+  const [fwdhosts, setFwdhosts] = useState<ForwardingHost[]>([]);
+  const [tlsPolicies, setTlsPolicies] = useState<TlsPolicy[]>([]);
+  const [bccMaps, setBccMaps] = useState<BccMap[]>([]);
+  const [recipientMaps, setRecipientMaps] = useState<RecipientMap[]>([]);
+  const [ratelimits, setRatelimits] = useState<RateLimitRule[]>([]);
+  const [admins, setAdmins] = useState<AdminUser[]>([]);
+  const [appPasswords, setAppPasswords] = useState<AppPassword[]>([]);
+  const [oauthClients, setOauthClients] = useState<OAuth2Client[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  // No unified-log endpoint exists in the API client yet; stays empty until
+  // a real source is wired (audit logs above are the real log feed).
+  const [unifiedLogs, setUnifiedLogs] = useState<UnifiedLogEntry[]>([]);
+
+  // Webmail/calendar/contacts have no list endpoint in the API client yet;
+  // they start empty and are filled only by their workspaces' real fetches.
+  const [messages, setMessages] = useState<WebmailMessage[]>([]);
+  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [contacts, setContacts] = useState<ContactItem[]>([]);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -97,58 +107,149 @@ export function useMailoxData() {
     }, 3600);
   }, []);
 
-  const refreshLive = useCallback(async () => {
+  const resetData = useCallback(() => {
+    setLiveConnected(false);
+    setLoadError(null);
+    setServices([]);
+    setDomains([]);
+    setDnsChecks({});
+    setMailboxes([]);
+    setAliases([]);
+    setDkimKeys({});
+    setQuarantine([]);
+    setMailq([]);
+    setBans([]);
+    setTransports([]);
+    setRelayhosts([]);
+    setFwdhosts([]);
+    setTlsPolicies([]);
+    setBccMaps([]);
+    setRecipientMaps([]);
+    setRatelimits([]);
+    setAdmins([]);
+    setAppPasswords([]);
+    setOauthClients([]);
+    setAuditLogs([]);
+    setUnifiedLogs([]);
+    setMessages([]);
+    setEvents([]);
+    setContacts([]);
+  }, []);
+
+  const refreshingRef = useRef(false);
+
+  /**
+   * Verify the session (cookie or stored API key), then reload every list
+   * from the API. Successful responses replace state even when empty.
+   * Per-list failures are collected into loadError (shown in the UI);
+   * liveConnected is true only when an authenticated list call succeeds.
+   * Returns whether any authenticated list call succeeded.
+   */
+  const refreshLive = useCallback(async (): Promise<boolean> => {
+    if (refreshingRef.current) return false;
+    refreshingRef.current = true;
+    setLoading(true);
     try {
-      const health = await mailoxApi.getHealth();
-      if (health?.services?.length) {
-        setServices(health.services);
-        setLiveConnected(true);
+      let user: CurrentUser;
+      try {
+        user = await mailoxApi.me();
+      } catch {
+        // Unauthenticated: no list calls, guard sends the user to login.
+        setCurrentUser(null);
+        setAuthChecked(true);
+        setLiveConnected(false);
+        setLoadError(null);
+        return false;
       }
-      const results = await Promise.allSettled([
-        mailoxApi.listDomains(),
-        mailoxApi.listMailboxes(),
-        mailoxApi.listAliases(),
-        mailoxApi.listQuarantine(),
-        mailoxApi.listMailQueue(),
-        mailoxApi.listBans(),
-        mailoxApi.listTransports(),
-        mailoxApi.listRelayhosts(),
-        mailoxApi.listFwdhosts(),
-        mailoxApi.listTlsPolicies(),
-        mailoxApi.listBccMaps(),
-        mailoxApi.listRecipientMaps(),
-        mailoxApi.listRatelimits(),
-        mailoxApi.listDomainAdmins(),
-        mailoxApi.listAppPasswords(),
-        mailoxApi.listOAuth2Clients(),
-        mailoxApi.listAuditLogs(50),
-      ]);
-      const pick = <T,>(idx: number): T[] | null => {
-        const r = results[idx];
-        if (r && r.status === "fulfilled" && Array.isArray(r.value) && r.value.length > 0) {
-          return r.value as T[];
+      setCurrentUser(user);
+      setAuthChecked(true);
+
+      const errors: string[] = [];
+      let anyListOk = false;
+
+      if (!isAdminUser(user)) {
+        // Mailbox users have no admin lists to load; leave them empty.
+        setLoadError(null);
+        setLiveConnected(false);
+        return false;
+      }
+
+      const healthPromise = mailoxApi
+        .getHealth()
+        .then((health) => setServices(Array.isArray(health?.services) ? health.services : []))
+        .catch((err: unknown) => {
+          errors.push(`service health: ${errorMessage(err)}`);
+        });
+
+      const lists: { label: string; run: () => Promise<unknown>; apply: (v: never[]) => void }[] = [
+        { label: "domains", run: () => mailoxApi.listDomains(), apply: (v) => setDomains(v) },
+        { label: "mailboxes", run: () => mailoxApi.listMailboxes(), apply: (v) => setMailboxes(v) },
+        { label: "aliases", run: () => mailoxApi.listAliases(), apply: (v) => setAliases(v) },
+        { label: "quarantine", run: () => mailoxApi.listQuarantine(), apply: (v) => setQuarantine(v) },
+        { label: "mail queue", run: () => mailoxApi.listMailQueue(), apply: (v) => setMailq(v) },
+        { label: "bans", run: () => mailoxApi.listBans(), apply: (v) => setBans(v) },
+        { label: "transports", run: () => mailoxApi.listTransports(), apply: (v) => setTransports(v) },
+        { label: "relay hosts", run: () => mailoxApi.listRelayhosts(), apply: (v) => setRelayhosts(v) },
+        { label: "forwarding hosts", run: () => mailoxApi.listFwdhosts(), apply: (v) => setFwdhosts(v) },
+        { label: "TLS policies", run: () => mailoxApi.listTlsPolicies(), apply: (v) => setTlsPolicies(v) },
+        { label: "BCC maps", run: () => mailoxApi.listBccMaps(), apply: (v) => setBccMaps(v) },
+        { label: "recipient maps", run: () => mailoxApi.listRecipientMaps(), apply: (v) => setRecipientMaps(v) },
+        { label: "rate limits", run: () => mailoxApi.listRatelimits(), apply: (v) => setRatelimits(v) },
+        { label: "admins", run: () => mailoxApi.listDomainAdmins(), apply: (v) => setAdmins(v) },
+        { label: "app passwords", run: () => mailoxApi.listAppPasswords(), apply: (v) => setAppPasswords(v) },
+        { label: "OAuth clients", run: () => mailoxApi.listOAuth2Clients(), apply: (v) => setOauthClients(v) },
+        { label: "audit logs", run: () => mailoxApi.listAuditLogs(50), apply: (v) => setAuditLogs(v) },
+      ];
+
+      let loadedDomains: Domain[] | null = null;
+      const results = await Promise.allSettled(lists.map((l) => l.run()));
+      results.forEach((result, idx) => {
+        const list = lists[idx];
+        if (result.status === "fulfilled") {
+          anyListOk = true;
+          const value = Array.isArray(result.value) ? result.value : [];
+          list.apply(value as never[]);
+          if (list.label === "domains") loadedDomains = value as Domain[];
+        } else {
+          errors.push(`${list.label}: ${errorMessage(result.reason)}`);
         }
-        return null;
-      };
-      const d = pick<Domain>(0); if (d) setDomains(d);
-      const mb = pick<Mailbox>(1); if (mb) setMailboxes(mb);
-      const al = pick<Alias>(2); if (al) setAliases(al);
-      const q = pick<QuarantineItem>(3); if (q) setQuarantine(q);
-      const mq = pick<QueuedMessage>(4); if (mq) setMailq(mq);
-      const bn = pick<BanEntry>(5); if (bn) setBans(bn);
-      const tr = pick<TransportMap>(6); if (tr) setTransports(tr);
-      const rh = pick<RelayHost>(7); if (rh) setRelayhosts(rh);
-      const fw = pick<ForwardingHost>(8); if (fw) setFwdhosts(fw);
-      const tp = pick<TlsPolicy>(9); if (tp) setTlsPolicies(tp);
-      const bc = pick<BccMap>(10); if (bc) setBccMaps(bc);
-      const rm = pick<RecipientMap>(11); if (rm) setRecipientMaps(rm);
-      const rl = pick<RateLimitRule>(12); if (rl) setRatelimits(rl);
-      const ad = pick<AdminUser>(13); if (ad) setAdmins(ad);
-      const ap = pick<AppPassword>(14); if (ap) setAppPasswords(ap);
-      const oa = pick<OAuth2Client>(15); if (oa) setOauthClients(oa);
-      const au = pick<AuditLogEntry>(16); if (au) setAuditLogs(au);
-    } catch {
-      setLiveConnected(false);
+      });
+
+      // DKIM keys + DNS checks are per-domain; fetch for every real domain.
+      if (loadedDomains !== null) {
+        const domainNames = (loadedDomains as Domain[]).map((d) => d.domain);
+        const [dkimResults, dnsResults] = await Promise.all([
+          Promise.allSettled(domainNames.map((d) => mailoxApi.listDkimKeys(d))),
+          Promise.allSettled(domainNames.map((d) => mailoxApi.getDomainDns(d))),
+        ]);
+        const nextDkim: Record<string, DkimKey[]> = {};
+        dkimResults.forEach((result, idx) => {
+          if (result.status === "fulfilled") {
+            nextDkim[domainNames[idx]] = Array.isArray(result.value) ? result.value : [];
+          } else {
+            errors.push(`DKIM keys for ${domainNames[idx]}: ${errorMessage(result.reason)}`);
+          }
+        });
+        setDkimKeys(nextDkim);
+
+        const nextDns: Record<string, DnsRecordCheck[]> = {};
+        dnsResults.forEach((result, idx) => {
+          if (result.status === "fulfilled") {
+            nextDns[domainNames[idx]] = toDnsChecks(result.value);
+          } else {
+            errors.push(`DNS records for ${domainNames[idx]}: ${errorMessage(result.reason)}`);
+          }
+        });
+        setDnsChecks(nextDns);
+      }
+
+      await healthPromise;
+      setLiveConnected(anyListOk);
+      setLoadError(errors.length > 0 ? `Failed to load ${errors.join("; ")}` : null);
+      return anyListOk;
+    } finally {
+      refreshingRef.current = false;
+      setLoading(false);
     }
   }, []);
 
@@ -158,7 +259,14 @@ export function useMailoxData() {
 
   return {
     liveConnected,
+    loading,
+    loadError,
+    currentUser,
+    setCurrentUser,
+    authChecked,
+    setAuthChecked,
     refreshLive,
+    resetData,
     services,
     domains, setDomains,
     dnsChecks, setDnsChecks,
