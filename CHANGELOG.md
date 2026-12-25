@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.17 — compose attachments fix (live-found)
+
+- Fixed webmail compose dropping attachments on send: `composeCreate()`
+  in `web/src/lib/jmapDav.ts` called itself recursively and
+  `jmapSendEmail` built its own payload without `attachments`, so a
+  live send with PDF/PNG attachments arrived with none (draft size
+  360, `hasAttachment: false`) and `jmapSaveDraft` would stack-overflow.
+  `composeCreate` now builds the full Email/set create payload
+  (mailboxIds, `$draft`, to/cc/bcc, subject, bodyStructure/bodyValues,
+  inReplyTo/references, attachments by blobId) and both send and
+  draft-save use it, so attachments are included on both paths.
+
 ## 0.2.16 — webmail attachments
 
 - Webmail attachment sending works end to end: compose uploads staged
