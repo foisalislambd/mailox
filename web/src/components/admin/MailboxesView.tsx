@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, Copy, Eye, EyeOff, KeyRound, Plus, Search, Trash2, X,
-  Info,
+import { Ban, Check, CheckCircle2, Copy, Info, KeyRound, LogIn, Mail, Plus,
+  Search, Settings2, Trash2, X,
 } from "lucide-react";
 import { mailoxApi } from "../../lib/api";
 import { avatarColorClass, formatBytes, getInitials } from "../../lib/format";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { Mailbox } from "../../types/api";
+import {
+  clientSettingsText,
+  copyText,
+  impersonateMailbox,
+  isSuperAdmin,
+  localPartError,
+} from "../../lib/adminEasy";
+import { ClientSetupPanel, EmptyState, FieldError, PasswordField, ShareSummary } from "./AdminEasy";
 import { MailboxFeatures } from "./MailboxFeatures";
 
 function errMsg(e: unknown): string {
@@ -45,12 +53,17 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
 
   const [appPwLabel, setAppPwLabel] = useState("");
   const [generatedSecret, setGeneratedSecret] = useState<string | null>(null);
-  const [copiedClient, setCopiedClient] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
-  const [sortBy, setSortBy] = useState<"name" | "quota">("name");
+  const [sortBy, setSortBy] = useState<"name" | "quota" | "newest">("name");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "suspended">("all");
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [localTouched, setLocalTouched] = useState(false);
+  const [createdShare, setCreatedShare] = useState<{ email: string; password: string } | null>(null);
+  const [impersonating, setImpersonating] = useState<string | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
-  const host = window.location.hostname;
+  const superAdmin = isSuperAdmin(store.currentUser);
+  const copyFail = () => store.notify("Copy failed — select the text and copy it manually", "error");
 
   useEffect(() => {
     if (!domain && store.domains[0]) setDomain(store.domains[0].domain);
@@ -73,23 +86,35 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
       .sort((a, b) =>
         sortBy === "quota"
           ? b.used_bytes / Math.max(1, b.quota_bytes) - a.used_bytes / Math.max(1, a.quota_bytes)
-          : a.username.localeCompare(b.username)
+          : sortBy === "newest"
+            ? b.created_at.localeCompare(a.created_at)
+            : a.username.localeCompare(b.username)
       )
       .filter((m) => {
       if (domainFilter !== "all" && m.domain !== domainFilter) return false;
+      if (statusFilter === "active" && !m.active) return false;
+      if (statusFilter === "suspended" && m.active) return false;
       if (!q) return true;
       return `${m.username} ${m.display_name} ${m.domain}`.toLowerCase().includes(q);
       });
-  }, [store.mailboxes, search, domainFilter, sortBy]);
+  }, [store.mailboxes, search, domainFilter, sortBy, statusFilter]);
 
   // Always render the drawer from live store data, not a stale snapshot.
   const inspected = inspectedName
     ? store.mailboxes.find((m) => m.username === inspectedName) ?? null
     : null;
 
+  const openAdd = () => {
+    setCreatedShare(null);
+    setLocalTouched(false);
+    setPassword("");
+    setAddOpen(true);
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!localPart.trim() || !password || !domain || busy) return;
+    setLocalTouched(true);
+    if (localPartError(localPart) || password.length < 10 || !domain || busy) return;
     setBusy(true);
     try {
       const created = await mailoxApi.createMailbox({
@@ -101,10 +126,11 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
         active,
       });
       store.setMailboxes((prev) => [created, ...prev.filter((m) => m.username !== created.username)]);
-      setAddOpen(false);
+      // Stay open on the share summary so the password can be handed over.
+      setCreatedShare({ email: created.username, password });
       setLocalPart("");
       setDisplayName("");
-      setPassword("");
+      setLocalTouched(false);
       store.notify(`Created mailbox ${created.username}`, "success");
     } catch (err) {
       store.notify(`Failed to create mailbox: ${errMsg(err)}`, "error");
@@ -118,11 +144,89 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
     try {
       await mailoxApi.deleteMailbox(username);
       store.setMailboxes((prev) => prev.filter((m) => m.username !== username));
+      setSelected((prev) => { const next = new Set(prev); next.delete(username); return next; });
       if (inspectedName === username) setInspectedName(null);
       store.notify(`Deleted mailbox ${username}`, "info");
     } catch (err) {
       store.notify(`Failed to delete mailbox: ${errMsg(err)}`, "error");
     }
+  };
+
+  const handleLoginAs = async (username: string) => {
+    if (impersonating) return;
+    if (!window.confirm(`Open webmail as ${username}? You can return to admin from the banner there.`)) return;
+    setImpersonating(username);
+    try {
+      await impersonateMailbox(username);
+      // Identity changed server-side; reload into webmail with a fresh store.
+      window.location.assign("/webmail");
+    } catch (err) {
+      store.notify(`Login as user failed: ${errMsg(err)}`, "error");
+      setImpersonating(null);
+    }
+  };
+
+  const toggleSelected = (username: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(username)) next.delete(username);
+      else next.add(username);
+      return next;
+    });
+
+  const selectedList = [...selected].filter((u) => store.mailboxes.some((m) => m.username === u));
+  const allFilteredSelected = filtered.length > 0 && filtered.every((m) => selected.has(m.username));
+
+  const bulkSetActive = async (active: boolean) => {
+    const targets = selectedList.filter(
+      (u) => store.mailboxes.find((m) => m.username === u)?.active !== active
+    );
+    if (targets.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    const done: string[] = [];
+    const failed: string[] = [];
+    for (const username of targets) {
+      try {
+        const updated = await mailoxApi.updateMailbox(username, { active });
+        store.setMailboxes((prev) => prev.map((m) => (m.username === username ? updated : m)));
+        done.push(username);
+      } catch {
+        failed.push(username);
+      }
+    }
+    setBulkBusy(false);
+    if (done.length) store.notify(`${active ? "Enabled" : "Disabled"} ${done.length} mailbox${done.length === 1 ? "" : "es"}`, "success");
+    if (failed.length) store.notify(`Failed for: ${failed.join(", ")}`, "error");
+  };
+
+  const bulkDelete = async () => {
+    if (selectedList.length === 0 || bulkBusy) return;
+    if (!window.confirm(`Delete ${selectedList.length} mailbox${selectedList.length === 1 ? "" : "es"}? Their mail will no longer be accessible.\n\n${selectedList.join("\n")}`)) return;
+    setBulkBusy(true);
+    const done: string[] = [];
+    const failed: string[] = [];
+    for (const username of selectedList) {
+      try {
+        await mailoxApi.deleteMailbox(username);
+        done.push(username);
+      } catch {
+        failed.push(username);
+      }
+    }
+    if (done.length) {
+      store.setMailboxes((prev) => prev.filter((m) => !done.includes(m.username)));
+      setSelected((prev) => new Set([...prev].filter((u) => !done.includes(u))));
+      if (inspectedName && done.includes(inspectedName)) setInspectedName(null);
+      store.notify(`Deleted ${done.length} mailbox${done.length === 1 ? "" : "es"}`, "info");
+    }
+    if (failed.length) store.notify(`Failed to delete: ${failed.join(", ")}`, "error");
+    setBulkBusy(false);
+  };
+
+  const copyClientSettings = async (username: string) => {
+    if (await copyText(clientSettingsText(username))) {
+      store.notify(`Client settings for ${username} copied`, "success");
+    } else copyFail();
   };
 
   const handleGenerateAppPassword = async () => {
@@ -171,6 +275,51 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
     </div>
   );
 
+  const emptyState =
+    store.mailboxes.length === 0 ? (
+      store.domains.length === 0 ? (
+        <EmptyState
+          icon={<Mail className="h-7 w-7" />}
+          title="No mailboxes yet"
+          hint="Add a domain first, then create mailboxes on it."
+          actionLabel="Add a domain"
+          onAction={() => window.location.assign("/admin/domains")}
+        />
+      ) : (
+        <EmptyState
+          icon={<Mail className="h-7 w-7" />}
+          title="No mailboxes yet"
+          hint="Create your first mailbox — a strong password is generated for you."
+          actionLabel="Add mailbox"
+          onAction={openAdd}
+        />
+      )
+    ) : (
+      <EmptyState
+        title="No mailboxes match"
+        hint="Try a different search or filter."
+        actionLabel="Clear search & filters"
+        onAction={() => { setSearch(""); setDomainFilter("all"); setStatusFilter("all"); }}
+      />
+    );
+
+  const rowActions = (mb: Mailbox) => (
+    <span className="flex shrink-0 items-center">
+      {superAdmin && mb.active && (
+        <button type="button" disabled={impersonating !== null} onClick={(e) => { e.stopPropagation(); void handleLoginAs(mb.username); }} aria-label={`Login as ${mb.username}`} title="Login as user (open their webmail)" className="inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] disabled:opacity-50">
+          <LogIn className="h-3.5 w-3.5" />
+          <span className="hidden xl:inline">{impersonating === mb.username ? "Opening…" : "Login as user"}</span>
+        </button>
+      )}
+      <button type="button" onClick={(e) => { e.stopPropagation(); void copyClientSettings(mb.username); }} aria-label={`Copy client settings for ${mb.username}`} title="Copy IMAP/SMTP settings" className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]">
+        <Settings2 className="h-3.5 w-3.5" />
+      </button>
+      <button type="button" onClick={(e) => { e.stopPropagation(); void handleDelete(mb.username); }} aria-label={`Delete mailbox ${mb.username}`} title="Delete mailbox" className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-rose-500/10 hover:text-rose-600">
+        <Trash2 className="h-3.5 w-3.5" />
+      </button>
+    </span>
+  );
+
   return (
     <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -182,9 +331,15 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
               <button type="button" onClick={() => setSearch("")} aria-label="Clear search" className="absolute top-1/2 right-0 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)]"><X className="h-3.5 w-3.5" /></button>
             )}
           </div>
-          <select aria-label="Sort mailboxes" value={sortBy} onChange={(e) => setSortBy(e.target.value as "name" | "quota")} className="min-h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25">
+          <select aria-label="Sort mailboxes" value={sortBy} onChange={(e) => setSortBy(e.target.value as "name" | "quota" | "newest")} className="min-h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25">
             <option value="name">Sort: name</option>
             <option value="quota">Sort: quota used</option>
+            <option value="newest">Sort: newest first</option>
+          </select>
+          <select aria-label="Filter by status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)} className="min-h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25">
+            <option value="all">All statuses</option>
+            <option value="active">Active only</option>
+            <option value="suspended">Suspended only</option>
           </select>
           <select aria-label="Filter by domain" value={domainFilter} onChange={(e) => setDomainFilter(e.target.value)} className="min-h-10 min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-xs sm:flex-none text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25">
             <option value="all">All domains ({store.domains.length})</option>
@@ -195,7 +350,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
         </div>
         <button
           type="button"
-          onClick={() => setAddOpen(true)}
+          onClick={openAdd}
           disabled={store.domains.length === 0}
           title={store.domains.length === 0 ? "Create a domain first" : undefined}
           className="mx-btn mx-btn-primary w-full sm:w-auto"
@@ -204,26 +359,40 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
         </button>
       </div>
 
-      <p aria-live="polite" className="text-xs text-[var(--text-muted)]">
-        {filtered.length} of {store.mailboxes.length} mailboxes
-      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <p aria-live="polite" className="text-xs text-[var(--text-muted)]">
+          {filtered.length} of {store.mailboxes.length} mailboxes
+          {selectedList.length > 0 && <> · {selectedList.length} selected</>}
+        </p>
+        {selectedList.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Bulk actions">
+            <button type="button" disabled={bulkBusy} onClick={() => void bulkSetActive(true)} className="mx-btn mx-btn-outline">
+              <CheckCircle2 className="h-3.5 w-3.5" /> Enable
+            </button>
+            <button type="button" disabled={bulkBusy} onClick={() => void bulkSetActive(false)} className="mx-btn mx-btn-outline">
+              <Ban className="h-3.5 w-3.5" /> Disable
+            </button>
+            <button type="button" disabled={bulkBusy} onClick={() => void bulkDelete()} className="mx-btn mx-btn-outline hover:!bg-rose-500/10 hover:!text-rose-600">
+              <Trash2 className="h-3.5 w-3.5" /> Delete
+            </button>
+            <button type="button" onClick={() => setSelected(new Set())} className="mx-btn mx-btn-ghost">
+              Clear
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* Mobile: stacked cards, no horizontal scroll */}
       <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] md:hidden">
-        {filtered.length === 0 ? (
-          <div className="px-4 py-8 text-center text-xs text-[var(--text-muted)]">
-            {store.mailboxes.length === 0
-              ? store.domains.length === 0
-                ? "No mailboxes yet. Create a domain first, then add mailboxes."
-                : "No mailboxes yet."
-              : "No mailboxes match your search/filter."}
-          </div>
-        ) : (
+        {filtered.length === 0 ? emptyState : (
           <ul className="divide-y divide-[var(--border-hairline)]">
             {filtered.map((mb) => {
               const pct = Math.min(100, Math.round((mb.used_bytes / Math.max(1, mb.quota_bytes)) * 100));
               return (
                 <li key={mb.username} className="flex items-stretch gap-1 px-3.5 py-2.5">
+                  <label className="flex min-h-10 shrink-0 items-start pt-2" aria-label={`Select ${mb.username}`}>
+                    <input type="checkbox" checked={selected.has(mb.username)} onChange={() => toggleSelected(mb.username)} className="h-4 w-4 accent-[var(--accent)]" />
+                  </label>
                   <button
                     type="button"
                     onClick={() => { setInspectedName(mb.username); setGeneratedSecret(null); }}
@@ -253,9 +422,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
                     </span>
                     <span className="mt-2 block">{protocolBadges(mb)}</span>
                   </button>
-                  <button type="button" onClick={() => void handleDelete(mb.username)} aria-label={`Delete mailbox ${mb.username}`} className="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center self-start rounded-lg text-[var(--text-muted)] transition-colors hover:bg-rose-500/10 hover:text-rose-600">
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  <span className="self-start">{rowActions(mb)}</span>
                 </li>
               );
             })}
@@ -268,6 +435,9 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
             <table className="w-full min-w-[680px] text-left text-xs">
           <thead>
             <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[11px] font-semibold tracking-wide text-[var(--text-secondary)] uppercase">
+              <th className="w-10 px-3 py-2.5">
+                <input type="checkbox" aria-label="Select all shown mailboxes" checked={allFilteredSelected} onChange={(e) => setSelected(e.target.checked ? new Set(filtered.map((m) => m.username)) : new Set())} className="h-4 w-4 align-middle accent-[var(--accent)]" />
+              </th>
               <th className="px-4 py-2.5 sm:px-5">Mailbox</th>
               <th className="px-3 py-2.5">Quota</th>
               <th className="px-3 py-2.5">Protocols</th>
@@ -278,20 +448,17 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
           <tbody className="divide-y divide-[var(--border-hairline)]">
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={5} className="py-8 text-center text-xs text-[var(--text-muted)]">
-                  {store.mailboxes.length === 0
-                    ? store.domains.length === 0
-                      ? "No mailboxes yet. Create a domain first, then add mailboxes."
-                      : "No mailboxes yet."
-                    : "No mailboxes match your search/filter."}
-                </td>
+                <td colSpan={6}>{emptyState}</td>
               </tr>
             ) : (
               filtered.map((mb) => {
                 const pct = Math.min(100, Math.round((mb.used_bytes / Math.max(1, mb.quota_bytes)) * 100));
                 const highUsage = pct >= 80;
                 return (
-                  <tr key={mb.username} onClick={() => { setInspectedName(mb.username); setGeneratedSecret(null); }} className="cursor-pointer transition hover:bg-[var(--bg-hover)]/55">
+                  <tr key={mb.username} onClick={() => { setInspectedName(mb.username); setGeneratedSecret(null); }} className={`cursor-pointer transition hover:bg-[var(--bg-hover)]/55 ${selected.has(mb.username) ? "bg-[var(--accent-soft)]/50" : ""}`}>
+                    <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
+                      <input type="checkbox" aria-label={`Select ${mb.username}`} checked={selected.has(mb.username)} onChange={() => toggleSelected(mb.username)} className="h-4 w-4 align-middle accent-[var(--accent)]" />
+                    </td>
                     <td className="px-4 py-3 sm:px-5">
                       <div className="flex items-center gap-3">
                         <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${avatarColorClass(mb.display_name || mb.username)}`}>
@@ -327,11 +494,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
                         )}
                       </div>
                     </td>
-                    <td className="px-4 py-3 sm:px-5 text-right">
-                      <button type="button" onClick={(e) => { e.stopPropagation(); void handleDelete(mb.username); }} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600" title="Delete mailbox" aria-label={`Delete mailbox ${mb.username}`}>
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </td>
+                    <td className="px-4 py-3 sm:px-5 text-right">{rowActions(mb)}</td>
                   </tr>
                 );
               })
@@ -363,6 +526,15 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
                 </div>
                 <div className="mt-3">{protocolBadges(inspected)}</div>
               </div>
+
+              {superAdmin && inspected.active && (
+                <button type="button" disabled={impersonating !== null} onClick={() => void handleLoginAs(inspected.username)} className="mx-btn mx-btn-primary w-full">
+                  <LogIn className="h-3.5 w-3.5" />
+                  {impersonating === inspected.username ? "Opening webmail…" : "Login as user"}
+                </button>
+              )}
+
+              <ClientSetupPanel email={inspected.username} onCopyFail={copyFail} />
 
               <MailboxFeatures key={inspected.username} mailbox={inspected} store={store} />
 
@@ -422,32 +594,6 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
                 </div>
               </div>
 
-              <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="flex items-center font-semibold text-[var(--text-primary)]">Client Settings<InfoTip label="About client settings" text="Host is this panel’s hostname. If your mail hostname differs, use the one from the DNS page." /></span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(
-                        `IMAP: ${host}:993 (SSL/TLS)\nPOP3: ${host}:995 (SSL/TLS)\nSMTP: ${host}:587 (STARTTLS)\nUsername: ${inspected.username}`
-                      ).then(() => {
-                        setCopiedClient(true);
-                        window.setTimeout(() => setCopiedClient(false), 1500);
-                      }).catch(() => store.notify("Copy failed", "error"));
-                    }}
-                    className="-my-2 inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--bg-hover)]"
-                  >
-                    {copiedClient ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                    {copiedClient ? "Copied" : "Copy all"}
-                  </button>
-                </div>
-                <div className="space-y-1 font-mono text-[11px] text-[var(--text-secondary)]">
-                  <div>IMAP: {host}:993 (SSL/TLS)</div>
-                  <div>POP3: {host}:995 (SSL/TLS)</div>
-                  <div>SMTP: {host}:587 (STARTTLS)</div>
-                  <div>Username: {inspected.username}</div>
-                </div>
-              </div>
             </div>
           </div>
         </div>
@@ -457,38 +603,45 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/35 backdrop-blur-[1px] sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label="New mailbox" onClick={() => setAddOpen(false)}>
           <form onSubmit={handleCreate} onClick={(e) => e.stopPropagation()} className="mx-pop max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-sm sm:max-h-[90vh] sm:rounded-xl sm:pb-4">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">New Mailbox</h2>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">{createdShare ? "Mailbox created" : "New Mailbox"}</h2>
               <button type="button" onClick={() => setAddOpen(false)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]" aria-label="Close"><X className="h-4 w-4" /></button>
             </div>
+            {createdShare ? (
+              <div className="space-y-3 text-xs">
+                <ShareSummary email={createdShare.email} password={createdShare.password} onCopyFail={copyFail} />
+                <div className="flex flex-wrap justify-end gap-2">
+                  <button type="button" onClick={() => { setCreatedShare(null); setPassword(""); }} className="mx-btn mx-btn-outline">Add another</button>
+                  <button type="button" onClick={() => setAddOpen(false)} className="mx-btn mx-btn-primary">Done</button>
+                </div>
+              </div>
+            ) : (
+            <>
             <div className="space-y-3 text-xs">
               <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
-                <label className="block"><span className="mx-label">Local part</span><input required autoFocus placeholder="local-part" autoComplete="off" autoCapitalize="none" spellCheck={false} pattern="[A-Za-z0-9._%+\-]+" title="Letters, numbers, dots, underscores, hyphens" value={localPart} onChange={(e) => setLocalPart(e.target.value)} className="mx-input font-mono" /></label>
+                <div><label className="mx-label" htmlFor="mb-local">Email name (before @)</label><input id="mb-local" required autoFocus placeholder="sales" autoComplete="off" autoCapitalize="none" spellCheck={false} value={localPart} onChange={(e) => setLocalPart(e.target.value)} onBlur={() => setLocalTouched(true)} aria-invalid={localTouched && !!localPartError(localPart)} aria-describedby="mb-local-error" className="mx-input font-mono" />{localTouched && <FieldError id="mb-local-error" message={localPartError(localPart)} />}</div>
                 <label className="block"><span className="mx-label">Domain</span><select value={domain} onChange={(e) => setDomain(e.target.value)} className="mx-input font-mono">
                   {store.domains.map((d) => <option key={d.domain} value={d.domain}>@{d.domain}</option>)}
                 </select></label>
               </div>
+              {localPart.trim() && domain && !localPartError(localPart) && (
+                <p aria-live="polite" className="font-mono text-[11px] text-[var(--text-muted)]">Address: <span className="font-semibold text-[var(--text-primary)]">{localPart.trim().toLowerCase()}@{domain}</span></p>
+              )}
               <label className="block"><span className="mx-label">Display name</span><input placeholder="Display name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="mx-input" /></label>
-              <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
-                <label className="block"><span className="mx-label">Initial password</span>
-                  <span className="relative block">
-                    <input required type={showPassword ? "text" : "password"} placeholder="Initial password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className="mx-input pr-11" />
-                    <button type="button" onClick={() => setShowPassword((v) => !v)} aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} className="absolute top-1/2 right-0 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)]">
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </span>
-                </label>
-                <label className="block"><span className="mx-label">Quota (GB)</span>
-                  <input type="number" min={1} max={1000} value={quotaGb} onChange={(e) => setQuotaGb(Math.max(0, Number(e.target.value) || 0))} className="mx-input font-mono" />
-                </label>
-              </div>
+              <PasswordField id="mb-password" label="Initial password" value={password} onChange={setPassword} autoGenerate onCopyFail={copyFail} />
+              <label className="block"><span className="mx-label">Quota (GB)</span>
+                <input type="number" min={1} max={1000} value={quotaGb} onChange={(e) => setQuotaGb(Math.max(0, Number(e.target.value) || 0))} className="mx-input font-mono" />
+                {quotaGb < 1 && <span className="mt-1 block text-[11px] text-rose-700 dark:text-rose-400">Quota must be at least 1 GB.</span>}
+              </label>
               <label className="flex min-h-10 items-center gap-2 text-[var(--text-secondary)]">
                 <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Active
               </label>
             </div>
             <div className="mt-4 flex justify-end gap-2">
               <button type="button" onClick={() => setAddOpen(false)} className="mx-btn mx-btn-outline">Cancel</button>
-              <button type="submit" disabled={busy} className="mx-btn mx-btn-primary">{busy ? "Creating…" : "Create"}</button>
+              <button type="submit" disabled={busy || password.length < 10 || quotaGb < 1} className="mx-btn mx-btn-primary">{busy ? "Creating…" : "Create"}</button>
             </div>
+            </>
+            )}
           </form>
         </div>
       )}

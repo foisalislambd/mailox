@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  Wand2,
   X,
   Info,
 } from "lucide-react";
@@ -17,7 +18,10 @@ import { mailoxApi } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { DkimAlgorithm, DkimKey } from "../../types/api";
+import { domainError } from "../../lib/adminEasy";
+import { CopyButton, EmptyState } from "./AdminEasy";
 import { DomainFeatures } from "./DomainFeatures";
+import { SetupWizard } from "./SetupWizard";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -42,6 +46,8 @@ function InfoTip({ text, label = "More info" }: { text: string; label?: string }
 
 export function DomainsView({ store }: { store: MailoxStore }) {
   const [search, setSearch] = useState("");
+  const [sortBy, setSortBy] = useState<"name" | "mailboxes" | "dns">("name");
+  const [wizardOpen, setWizardOpen] = useState(false);
   const [selectedDomainName, setSelectedDomainName] = useState<string>("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -70,12 +76,24 @@ export function DomainsView({ store }: { store: MailoxStore }) {
   const [createdDomain, setCreatedDomain] = useState<string | null>(null);
   const [createNote, setCreateNote] = useState<string | null>(null);
 
+  const dnsPending = (domain: string) =>
+    store.dnsChecks[domain]?.filter((c) => c.status !== "verified").length ?? 0;
+
   const filteredDomains = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const sorted = [...store.domains].sort((a, b) => a.domain.localeCompare(b.domain));
+    const mbCount = (domain: string) => store.mailboxes.filter((m) => m.domain === domain).length;
+    const sorted = [...store.domains].sort((a, b) =>
+      sortBy === "mailboxes"
+        ? mbCount(b.domain) - mbCount(a.domain) || a.domain.localeCompare(b.domain)
+        : sortBy === "dns"
+          ? dnsPending(b.domain) - dnsPending(a.domain) || a.domain.localeCompare(b.domain)
+          : a.domain.localeCompare(b.domain)
+    );
     if (!q) return sorted;
     return sorted.filter((d) => d.domain.toLowerCase().includes(q));
-  }, [store.domains, search]);
+    // dnsPending reads store.dnsChecks (in deps via store identity fields below).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store.domains, store.mailboxes, store.dnsChecks, search, sortBy]);
 
   const selectedDomain =
     filteredDomains.find((d) => d.domain === selectedDomainName) ?? filteredDomains[0] ?? null;
@@ -213,7 +231,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [modalOpen]);
 
-  const domainValid = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(newDomain.trim());
+  const domainValid = domainError(newDomain) === "";
   const inputCls = "mx-input font-mono";
   const labelCls = "mx-label";
 
@@ -223,6 +241,14 @@ export function DomainsView({ store }: { store: MailoxStore }) {
         <div className="border-b border-[var(--border-hairline)] p-3">
           <div className="flex items-center justify-between">
             <span className="text-[13px] font-semibold text-[var(--text-primary)]">Domains ({store.domains.length})</span>
+            <span className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setWizardOpen(true)}
+              className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-[var(--border-strong)] px-2.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+            >
+              <Wand2 className="h-3.5 w-3.5" /> Guided setup
+            </button>
             <button
               type="button"
               onClick={() => { setStep(1); setNewDomain(""); setNewDesc(""); setCreatedDomain(null); setCreateNote(null); setModalOpen(true); }}
@@ -230,6 +256,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
             >
               <Plus className="h-3.5 w-3.5" /> Add
             </button>
+            </span>
           </div>
           <div className="relative mt-2.5">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
@@ -238,13 +265,30 @@ export function DomainsView({ store }: { store: MailoxStore }) {
               <button type="button" onClick={() => setSearch("")} aria-label="Clear filter" className="absolute top-1/2 right-0 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)]"><X className="h-3.5 w-3.5" /></button>
             )}
           </div>
+          <select aria-label="Sort domains" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} className="mt-2 min-h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25">
+            <option value="name">Sort: name</option>
+            <option value="mailboxes">Sort: most mailboxes</option>
+            <option value="dns">Sort: DNS problems first</option>
+          </select>
         </div>
 
         <div className="max-h-72 divide-y divide-[var(--border-hairline)] overflow-y-auto lg:max-h-none lg:flex-1">
           {filteredDomains.length === 0 ? (
-            <div className="px-4 py-6 text-center text-xs text-[var(--text-muted)]">
-              {store.domains.length === 0 ? "No domains yet. Add your first domain." : "No domains match your filter."}
-            </div>
+            store.domains.length === 0 ? (
+              <EmptyState
+                icon={<Globe className="h-7 w-7" />}
+                title="No domains yet"
+                hint="Guided setup adds the domain, checks DNS and creates a mailbox."
+                actionLabel="Start guided setup"
+                onAction={() => setWizardOpen(true)}
+              />
+            ) : (
+              <EmptyState
+                title="No domains match"
+                actionLabel="Clear filter"
+                onAction={() => setSearch("")}
+              />
+            )
           ) : (
             filteredDomains.map((dom) => {
               const active = selectedDomain?.domain === dom.domain;
@@ -264,7 +308,14 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                   </div>
                   <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
                     <span>{mbCount} {mbCount === 1 ? "mailbox" : "mailboxes"} · {alCount} {alCount === 1 ? "alias" : "aliases"}</span>
-                    {dom.backup_mx && <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--text-secondary)]">Backup MX</span>}
+                    <span className="flex shrink-0 gap-1">
+                      {dnsPending(dom.domain) > 0 && (
+                        <span className="rounded-full bg-amber-500/12 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-700 dark:text-amber-300">
+                          {dnsPending(dom.domain)} DNS pending
+                        </span>
+                      )}
+                      {dom.backup_mx && <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[var(--text-secondary)]">Backup MX</span>}
+                    </span>
                   </div>
                 </button>
               );
@@ -275,10 +326,14 @@ export function DomainsView({ store }: { store: MailoxStore }) {
 
       <section className="flex min-w-0 flex-1 flex-col gap-4 lg:overflow-y-auto">
         {!selectedDomain ? (
-          <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]">
-            <Globe className="mb-2 h-7 w-7" />
-            <span className="text-sm font-medium">No domain selected</span>
-            <span className="mt-1 text-xs text-[var(--text-muted)]">Add a domain to get started.</span>
+          <div className="flex flex-1 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+            <EmptyState
+              icon={<Globe className="h-7 w-7" />}
+              title="No domain yet"
+              hint="Guided setup takes you through domain, DNS, mailbox and a test mail."
+              actionLabel="Start guided setup"
+              onAction={() => setWizardOpen(true)}
+            />
           </div>
         ) : (
           <>
@@ -286,6 +341,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <h2 className="min-w-0 font-mono text-base font-semibold tracking-tight break-all text-[var(--text-primary)]">{selectedDomain.domain}</h2>
+                  <CopyButton text={selectedDomain.domain} label="" ariaLabel={`Copy domain ${selectedDomain.domain}`} onFail={() => store.notify("Copy failed", "error")} className="-my-2 w-10 justify-center px-0" />
                   <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${selectedDomain.active ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300" : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"}`}>
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     {selectedDomain.active ? "Active" : "Inactive"}
@@ -326,8 +382,8 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
-                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-secondary)]">Backup MX: {selectedDomain.backup_mx ? "on" : "off"}</span>
-                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-secondary)]">Relay all: {selectedDomain.relay_all_recipients ? "on" : "off"}</span>
+                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[var(--text-secondary)]">Backup mail server (MX): {selectedDomain.backup_mx ? "on" : "off"}</span>
+                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[var(--text-secondary)]">Forward all mail elsewhere: {selectedDomain.relay_all_recipients ? "on" : "off"}</span>
               </div>
               <DomainFeatures key={selectedDomain.domain} domain={selectedDomain} store={store} />
             </div>
@@ -404,7 +460,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                   <label className={labelCls} htmlFor="new-domain">Domain</label>
                   <input id="new-domain" autoFocus autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="example.com" value={newDomain} onChange={(e) => setNewDomain(e.target.value)} aria-invalid={newDomain.trim() !== "" && !domainValid} aria-describedby="new-domain-hint" className={inputCls} />
                   {newDomain.trim() !== "" && !domainValid && (
-                    <p id="new-domain-hint" role="alert" className="mt-1 text-[11px] text-rose-700 dark:text-rose-400">Enter a valid domain, e.g. example.com</p>
+                    <p id="new-domain-hint" role="alert" className="mt-1 text-[11px] text-rose-700 dark:text-rose-400">{domainError(newDomain)}</p>
                   )}
                 </div>
                 <div>
@@ -431,8 +487,8 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                 </div>
                 <div className="space-y-1.5 text-[var(--text-secondary)]">
                   <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={newActive} onChange={(e) => setNewActive(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Active</label>
-                  <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={newBackupMx} onChange={(e) => setNewBackupMx(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Backup MX</label>
-                  <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={newRelayAll} onChange={(e) => setNewRelayAll(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Relay all recipients</label>
+                  <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={newBackupMx} onChange={(e) => setNewBackupMx(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Backup mail server (MX)<InfoTip label="About backup MX" text="Accept mail for this domain when the main server is down, and deliver it later." /></label>
+                  <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={newRelayAll} onChange={(e) => setNewRelayAll(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Forward all mail elsewhere<InfoTip label="About relay all" text="Relay every recipient of this domain to another server instead of local mailboxes." /></label>
                 </div>
                 <div className="flex justify-end pt-2">
                   <button type="button" disabled={!domainValid} onClick={() => setStep(2)} className="mx-btn mx-btn-primary">Next</button>
@@ -484,6 +540,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
           </div>
         </div>
       )}
+      <SetupWizard store={store} open={wizardOpen} onClose={() => setWizardOpen(false)} />
     </div>
   );
 }

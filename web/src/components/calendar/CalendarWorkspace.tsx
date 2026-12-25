@@ -75,6 +75,121 @@ function dateInputValue(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+export interface QuickEvent {
+  title: string;
+  start: Date;
+  end: Date;
+  location: string;
+}
+
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+function to24(hour: number, meridiem?: string): number {
+  if (!meridiem) return hour;
+  const pm = meridiem.toLowerCase() === "pm";
+  if (pm && hour < 12) return hour + 12;
+  if (!pm && hour === 12) return 0;
+  return hour;
+}
+
+/**
+ * Parse a one-line event: "Dentist tomorrow 3pm", "Lunch Fri 12:30-13:30",
+ * "Call 2026-12-30 10:00 for 30m", "Team sync Dec 30 9am @ Office".
+ * Defaults: selected day, next hour (or 9:00), 1 hour long.
+ */
+export function parseQuickAdd(raw: string, baseDay: Date): QuickEvent | null {
+  let text = ` ${raw.trim()} `;
+  if (!text.trim()) return null;
+  let location = "";
+  const at = text.match(/\s@\s(.+)$/);
+  if (at) {
+    location = at[1].trim();
+    text = text.slice(0, at.index) + " ";
+  }
+  let durationMin = 60;
+  const dur = text.match(/\bfor\s+(\d+)\s*(m|min|mins|minutes|h|hr|hrs|hours?)\b/i);
+  if (dur) {
+    durationMin = Number(dur[1]) * (dur[2].toLowerCase().startsWith("h") ? 60 : 1);
+    text = text.replace(dur[0], " ");
+  }
+  let day: Date | null = null;
+  const today = new Date();
+  const setDay = (d: Date) => {
+    day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  };
+  if (/\btoday\b/i.test(text)) {
+    setDay(today);
+    text = text.replace(/\btoday\b/i, " ");
+  } else if (/\btomorrow\b/i.test(text)) {
+    setDay(addDays(today, 1));
+    text = text.replace(/\btomorrow\b/i, " ");
+  } else {
+    const iso = text.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
+    const md = text.match(
+      /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?\b/i,
+    );
+    const dm = text.match(
+      /\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i,
+    );
+    const wd = text.match(
+      /\b(next\s+)?(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(?:day)?\b/i,
+    );
+    if (iso) {
+      day = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+      text = text.replace(iso[0], " ");
+    } else if (md || dm) {
+      const month = MONTHS.indexOf((md ? md[1] : dm![2]).toLowerCase());
+      const date = Number(md ? md[2] : dm![1]);
+      day = new Date(today.getFullYear(), month, date);
+      if (day.getTime() < new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime())
+        day = new Date(today.getFullYear() + 1, month, date);
+      text = text.replace((md ?? dm)![0], " ");
+    } else if (wd) {
+      const target = WEEKDAYS.findIndex((w) => w.startsWith(wd[2].toLowerCase().slice(0, 3)));
+      let delta = (target - today.getDay() + 7) % 7;
+      if (wd[1] && delta === 0) delta = 7;
+      setDay(addDays(today, delta));
+      text = text.replace(wd[0], " ");
+    }
+  }
+  let startMin: number | null = null;
+  let endMin: number | null = null;
+  const range = text.match(
+    /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*[-\u2013]\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i,
+  );
+  const single = text.match(/\b(\d{1,2}):(\d{2})\s*(am|pm)?\b/i) ??
+    text.match(/\b(\d{1,2})\s*(am|pm)\b/i);
+  if (range && (range[2] || range[3] || range[5] || range[6])) {
+    const endMer = range[6] ?? range[3];
+    startMin = to24(Number(range[1]), range[3] ?? endMer) * 60 + Number(range[2] ?? 0);
+    endMin = to24(Number(range[4]), endMer) * 60 + Number(range[5] ?? 0);
+    if (endMin <= startMin) endMin += 12 * 60;
+    text = text.replace(range[0], " ");
+  } else if (single) {
+    const hasMinutes = single[0].includes(":");
+    startMin =
+      to24(Number(single[1]), hasMinutes ? single[3] : single[2]) * 60 +
+      (hasMinutes ? Number(single[2]) : 0);
+    text = text.replace(single[0], " ");
+  }
+  const title = text.replace(/\s+/g, " ").replace(/\s+(at|on)$/i, "").trim();
+  if (!title) return null;
+  const base = day ?? new Date(baseDay.getFullYear(), baseDay.getMonth(), baseDay.getDate());
+  if (startMin === null) {
+    startMin = sameDay(base, today) ? Math.min(23, today.getHours() + 1) * 60 : 9 * 60;
+  }
+  const start = new Date(base.getFullYear(), base.getMonth(), base.getDate(), 0, startMin);
+  const end = new Date(
+    base.getFullYear(),
+    base.getMonth(),
+    base.getDate(),
+    0,
+    endMin ?? startMin + durationMin,
+  );
+  return { title, start, end, location };
+}
+
 function InfoTip({
   label,
   align = "left",
@@ -176,6 +291,10 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
   const [location, setLocation] = useState("");
   const [notes, setNotes] = useState("");
   const [calendarHref, setCalendarHref] = useState("");
+  const [quickText, setQuickText] = useState("");
+  const [quickSaving, setQuickSaving] = useState(false);
+  const [showMore, setShowMore] = useState(false);
+  const quickInputRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     // Refresh must not unmount the workspace (focus/scroll/modal loss).
@@ -255,6 +374,42 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
     }
   };
 
+  const putEvent = async (input: {
+    title: string;
+    start: Date;
+    end: Date;
+    location: string;
+    description: string;
+  }) => {
+    const uid = newUid("event");
+    const href = `${calendarHref.replace(/\/?$/, "/")}${uid.split("@")[0]}.ics`;
+    await davRequest("PUT", href, {
+      body: buildVEvent({ uid, ...input }),
+      contentType: "text/calendar; charset=utf-8",
+    });
+  };
+
+  const quickParsed = quickText.trim() ? parseQuickAdd(quickText, selectedDate) : null;
+
+  const createQuick = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (!quickParsed || !calendarHref || quickSaving) return;
+    setQuickSaving(true);
+    try {
+      await putEvent({ ...quickParsed, description: "" });
+      setQuickText("");
+      setCursor(quickParsed.start);
+      setSelectedDate(quickParsed.start);
+      notify(`Added “${quickParsed.title}”`, "success");
+      await load();
+      quickInputRef.current?.focus();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Could not create event.", "error");
+    } finally {
+      setQuickSaving(false);
+    }
+  };
+
   const createEvent = async (ev: React.FormEvent) => {
     ev.preventDefault();
     if (!title.trim() || !calendarHref) return;
@@ -265,20 +420,14 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
       return;
     }
     setFormError(null);
-    const uid = newUid("event");
-    const href = `${calendarHref.replace(/\/?$/, "/")}${uid.split("@")[0]}.ics`;
     setSaving(true);
     try {
-      await davRequest("PUT", href, {
-        body: buildVEvent({
-          uid,
-          title: title.trim(),
-          start,
-          end,
-          location: location.trim(),
-          description: notes.trim(),
-        }),
-        contentType: "text/calendar; charset=utf-8",
+      await putEvent({
+        title: title.trim(),
+        start,
+        end,
+        location: location.trim(),
+        description: notes.trim(),
       });
       setNewOpen(false);
       setTitle("");
@@ -311,6 +460,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
   const openNewEvent = (day: Date) => {
     setDate(dateInputValue(day));
     setFormError(null);
+    setShowMore(Boolean(location.trim() || notes.trim()));
     setNewOpen(true);
   };
   const closeNewEvent = () => {
@@ -437,8 +587,29 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
   const dayEventList = (day: Date, compactEmpty = false) => {
     const list = eventsOn(day);
     if (list.length === 0) {
-      return compactEmpty ? null : (
-        <p className="py-2 text-sm text-[var(--text-muted)]">No events.</p>
+      if (compactEmpty)
+        return (
+          <button
+            onClick={() => openNewEvent(day)}
+            disabled={calendars.length === 0}
+            aria-label={`Add event on ${day.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}`}
+            className="flex min-h-10 w-full items-center gap-1 rounded-lg px-2 text-xs font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50 sm:min-h-9"
+          >
+            <Plus aria-hidden className="h-3.5 w-3.5" /> Add
+          </button>
+        );
+      return (
+        <div className="py-2">
+          <p className="text-sm text-[var(--text-muted)]">No events this day.</p>
+          <button
+            onClick={() => openNewEvent(day)}
+            disabled={calendars.length === 0}
+            title={calendars.length === 0 ? "Create a calendar first" : undefined}
+            className="mt-2 flex min-h-10 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
+          >
+            <Plus aria-hidden className="h-3.5 w-3.5" /> Add event
+          </button>
+        </div>
       );
     }
     return (
@@ -594,6 +765,70 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
             <Plus className="h-4 w-4" /> Event
           </button>
         </header>
+
+        <form
+          onSubmit={(e) => void createQuick(e)}
+          className="border-b border-[var(--border-hairline)] px-3 py-2 sm:px-3.5"
+        >
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Plus
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]"
+              />
+              <input
+                ref={quickInputRef}
+                value={quickText}
+                onChange={(e) => setQuickText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && quickText) {
+                    e.stopPropagation();
+                    setQuickText("");
+                  }
+                }}
+                disabled={calendars.length === 0}
+                placeholder={
+                  calendars.length === 0
+                    ? "Create a calendar first"
+                    : 'Quick add — "Dentist tomorrow 3pm"'
+                }
+                aria-label="Quick add event, for example Dentist tomorrow 3pm"
+                autoComplete="off"
+                enterKeyHint="done"
+                className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] pr-3 pl-8 text-base text-[var(--text-primary)] transition-colors outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--ring)] disabled:opacity-50 md:text-[13px]"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={!quickParsed || quickSaving}
+              className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-[13px] font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
+            >
+              {quickSaving && <Loader2 aria-hidden className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
+              Add
+            </button>
+          </div>
+          {quickText.trim() && (
+            <p role="status" className="pt-1.5 pl-1 text-xs text-[var(--text-muted)]">
+              {quickParsed ? (
+                <>
+                  <span className="font-medium text-[var(--text-secondary)]">{quickParsed.title}</span>
+                  {" · "}
+                  {quickParsed.start.toLocaleDateString([], {
+                    weekday: "short",
+                    month: "short",
+                    day: "numeric",
+                  })}
+                  {" · "}
+                  {timeLabel(quickParsed.start)}–{timeLabel(quickParsed.end)}
+                  {quickParsed.location ? ` · ${quickParsed.location}` : ""}
+                  {" — Enter to add"}
+                </>
+              ) : (
+                "Add a title, e.g. “Dentist tomorrow 3pm”."
+              )}
+            </p>
+          )}
+        </form>
 
         {/* Mobile/tablet: calendar toggles + CalDAV (sidebar is lg+) */}
         <div className="flex items-center gap-1.5 overflow-x-auto border-b border-[var(--border-hairline)] px-3 py-1.5 [scrollbar-width:none] lg:hidden [&::-webkit-scrollbar]:hidden">
@@ -938,6 +1173,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
                 className={`${inputCls} mt-1`}
               />
             </label>
+            {calendars.length > 1 && (
             <label className="block text-xs font-medium text-[var(--text-muted)]">
               Calendar
               <select
@@ -952,6 +1188,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
                 ))}
               </select>
             </label>
+            )}
             <label className="block text-xs font-medium text-[var(--text-muted)]">
               Date
               <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required className={`${inputCls} mt-1`} />
@@ -993,6 +1230,39 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
                 />
               </label>
             </div>
+            <div className="flex items-center gap-1.5" role="group" aria-label="Duration">
+              <span className="text-xs font-medium text-[var(--text-muted)]">Length</span>
+              {([30, 60, 120] as const).map((mins) => (
+                <button
+                  key={mins}
+                  type="button"
+                  onClick={() => {
+                    if (!startTime) return;
+                    const [h, m] = startTime.split(":").map(Number);
+                    const end = new Date(2000, 0, 1, h, m + mins);
+                    setEndTime(
+                      `${String(end.getHours()).padStart(2, "0")}:${String(end.getMinutes()).padStart(2, "0")}`,
+                    );
+                    setFormError(null);
+                  }}
+                  className="min-h-10 rounded-lg border border-[var(--border-hairline)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none sm:min-h-9"
+                >
+                  {mins < 60 ? `${mins}m` : `${mins / 60}h`}
+                </button>
+              ))}
+              {!showMore && (
+                <button
+                  type="button"
+                  onClick={() => setShowMore(true)}
+                  aria-expanded={showMore}
+                  className="ml-auto min-h-10 rounded-lg px-2 text-xs font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none sm:min-h-9"
+                >
+                  Location / notes
+                </button>
+              )}
+            </div>
+            {showMore && (
+              <>
             <label className="block text-xs font-medium text-[var(--text-muted)]">
               Location
               <input
@@ -1013,6 +1283,8 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
                 className={`${inputCls} mt-1`}
               />
             </label>
+              </>
+            )}
             <div className="flex justify-end gap-2 pt-1">
               <button type="button" onClick={closeNewEvent} className="min-h-10 rounded-lg px-3 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none">
                 Cancel

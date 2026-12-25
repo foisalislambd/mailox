@@ -47,6 +47,14 @@ impl PgRepository {
             .run(&self.pool)
             .await
             .map_err(|e| MailoxError::Database(format!("migration failed: {e}")))?;
+        // Admin impersonation ("login as user") records the impersonating
+        // super-admin on the minted mailbox session. Idempotent so existing
+        // deployments gain the column on startup; fold into a numbered
+        // migration file when the migrations folder is next touched.
+        sqlx::query("ALTER TABLE sessions ADD COLUMN IF NOT EXISTS impersonated_by TEXT")
+            .execute(&self.pool)
+            .await
+            .map_err(|e| MailoxError::Database(format!("migration failed: {e}")))?;
         Ok(())
     }
 
@@ -1150,14 +1158,15 @@ impl MailoxRepository for PgRepository {
 
     async fn save_session(&self, session: Session) -> Result<Session> {
         let row = sqlx::query(
-            "INSERT INTO sessions (id, token_hash, username, is_admin, expires_at)
-             VALUES ($1, $2, $3, $4, $5)
+            "INSERT INTO sessions (id, token_hash, username, is_admin, impersonated_by, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6)
              RETURNING *",
         )
         .bind(session.id)
         .bind(&session.token_hash)
         .bind(&session.username)
         .bind(session.is_admin)
+        .bind(&session.impersonated_by)
         .bind(session.expires_at)
         .fetch_one(&self.pool)
         .await
@@ -1167,6 +1176,7 @@ impl MailoxRepository for PgRepository {
             token_hash: row.get("token_hash"),
             username: row.get("username"),
             is_admin: row.get("is_admin"),
+            impersonated_by: row.try_get("impersonated_by").ok().flatten(),
             created_at: row.get("created_at"),
             expires_at: row.get("expires_at"),
         })
@@ -1183,6 +1193,7 @@ impl MailoxRepository for PgRepository {
             token_hash: r.get("token_hash"),
             username: r.get("username"),
             is_admin: r.get("is_admin"),
+            impersonated_by: r.try_get("impersonated_by").ok().flatten(),
             created_at: r.get("created_at"),
             expires_at: r.get("expires_at"),
         }))

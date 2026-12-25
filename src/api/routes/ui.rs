@@ -378,6 +378,7 @@ fn webmail_ui_embedded(state: &AppState) -> Response {
 struct WebmailUser {
     username: String,
     is_admin: bool,
+    impersonated_by: Option<String>,
 }
 
 fn webmail_token(headers: &HeaderMap) -> Option<String> {
@@ -403,6 +404,34 @@ fn webmail_token(headers: &HeaderMap) -> Option<String> {
 }
 
 async fn authenticate_webmail(state: &AppState, headers: &HeaderMap) -> ApiResult<WebmailUser> {
+    // Browser session first: the panel also sends a stored API key, and an
+    // impersonated (or plain mailbox) cookie session must open that
+    // mailbox's webmail, not the API key owner's (admin, no mailbox).
+    if let Some(cookie) = extract_cookie(headers, SESSION_COOKIE_NAME) {
+        if let Some(session) = state
+            .repo
+            .find_session_by_hash(&hash_token(&cookie))
+            .await?
+            .filter(|s| s.expires_at > chrono::Utc::now())
+        {
+            // An impersonated session dies with its impersonator.
+            if let Some(impersonator) = &session.impersonated_by {
+                let ok = state.repo.get_admin(impersonator).await?.is_some_and(|a| {
+                    a.active && a.role == crate::core::models::AdminRole::SuperAdmin
+                });
+                if !ok {
+                    return Err(ApiError(MailoxError::Unauthorized(
+                        "impersonating admin is no longer active; sign in again".into(),
+                    )));
+                }
+            }
+            return Ok(WebmailUser {
+                username: session.username,
+                is_admin: session.is_admin,
+                impersonated_by: session.impersonated_by,
+            });
+        }
+    }
     let token = webmail_token(headers).ok_or_else(|| {
         ApiError(MailoxError::Unauthorized(
             "login required: sign in with a mailbox account".into(),
@@ -413,6 +442,7 @@ async fn authenticate_webmail(state: &AppState, headers: &HeaderMap) -> ApiResul
             return Ok(WebmailUser {
                 username: "bootstrap-admin".into(),
                 is_admin: true,
+                impersonated_by: None,
             });
         }
     }
@@ -422,6 +452,7 @@ async fn authenticate_webmail(state: &AppState, headers: &HeaderMap) -> ApiResul
             return Ok(WebmailUser {
                 username: session.username,
                 is_admin: session.is_admin,
+                impersonated_by: session.impersonated_by,
             });
         }
     }
@@ -434,6 +465,7 @@ async fn authenticate_webmail(state: &AppState, headers: &HeaderMap) -> ApiResul
             return Ok(WebmailUser {
                 username: api_key.owner_username,
                 is_admin: true,
+                impersonated_by: None,
             });
         }
     }
@@ -531,6 +563,7 @@ pub async fn webmail_jmap_proxy(
         return Json(serde_json::json!({
             "username": user.username,
             "isAdmin": user.is_admin,
+            "impersonatedBy": user.impersonated_by,
             "mailbox": mailbox,
             "liveEngines": state.config.engines.live_mode,
         }))

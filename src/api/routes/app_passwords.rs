@@ -10,7 +10,7 @@ use crate::core::{
 };
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     Json,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::api::{
-    auth::{append_audit_log_logged, AuthenticatedAdmin},
+    auth::{append_audit_log_logged, reject_if_impersonated, AuthenticatedAdmin},
     error::ApiResult,
     state::AppState,
 };
@@ -66,8 +66,10 @@ pub struct VerifyAppPasswordResponse {
 pub async fn list_app_passwords(
     admin: AuthenticatedAdmin,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(q): Query<ListAppPasswordsQuery>,
 ) -> ApiResult<Json<Vec<AppPassword>>> {
+    reject_if_impersonated(&state, &headers, "app password access").await?;
     if let Some(mailbox) = q.mailbox.as_deref() {
         admin.require_address_access(mailbox)?;
     }
@@ -81,8 +83,10 @@ pub async fn list_app_passwords(
 pub async fn create_app_password(
     admin: AuthenticatedAdmin,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<CreateAppPasswordRequest>,
 ) -> ApiResult<(StatusCode, Json<CreateAppPasswordResponse>)> {
+    reject_if_impersonated(&state, &headers, "app password access").await?;
     admin.require_write()?;
     let mailbox = payload.mailbox_username.trim().to_ascii_lowercase();
     admin.require_address_access(&mailbox)?;
@@ -154,8 +158,10 @@ pub async fn create_app_password(
 pub async fn verify_app_password(
     admin: AuthenticatedAdmin,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<VerifyAppPasswordRequest>,
 ) -> ApiResult<Json<VerifyAppPasswordResponse>> {
+    reject_if_impersonated(&state, &headers, "app password access").await?;
     let mailbox = payload.mailbox_username.trim().to_ascii_lowercase();
     // Scope check before verification so out-of-scope mailboxes are not a
     // password-guessing oracle for domain admins.
@@ -182,8 +188,10 @@ pub async fn verify_app_password(
 pub async fn delete_app_password(
     admin: AuthenticatedAdmin,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
+    reject_if_impersonated(&state, &headers, "app password access").await?;
     admin.require_write()?;
     // No get-by-id in the repository; resolve the owning mailbox first so a
     // domain admin cannot delete app passwords outside their scope.

@@ -15,6 +15,7 @@
 - **Complete mail flow** — inbound SMTP with anti-spam scoring and quarantine, authenticated submission with DKIM signing, IMAP4rev2/POP3/JMAP mail store with full-text search, sieve filters and vacation replies.
 - **Calendar & contacts** — CalDAV/CardDAV for every mailbox, in the panel and in external clients.
 - **DNS done right** — the panel lists every required record (A, MX, SPF, DKIM, DMARC, autoconfig, SRV, MTA-STS, TLS-RPT) with copy buttons and a live ok/missing/mismatch check.
+- **Easy to use** — setup wizard (domain -> DNS -> mailbox -> test mail), admin "Login as user" with banner + audit log, generated mailbox passwords with copy-all summary, command palette, keyboard shortcuts (`?`), webmail autocomplete, draft autosave and undo-send.
 - **Zero `unsafe` Rust** — Argon2id password hashing, app passwords, fail2ban-style guard, Prometheus metrics, verified encrypted backups.
 
 ## Screenshots
@@ -326,7 +327,7 @@ and being fixed.
 
 ## Status and honest limits
 
-Current release: **0.2.14**. The core flow — panel, login, DNS guidance, provisioning, DKIM signing, anti-spam, webmail, calendar/contacts, backup/restore — is implemented and live-tested. This is not 1.0.0 yet: some Mailcow-parity rows remain partial (for example ARC/SRS call-sites, greylist daemon wiring, per-user spam settings), tracked in the audit reports under `audit/` and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
+Current release: **0.2.15**. The core flow — panel, login, DNS guidance, provisioning, DKIM signing, anti-spam, webmail, calendar/contacts, backup/restore — is implemented and live-tested. This is not 1.0.0 yet: some Mailcow-parity rows remain partial (for example ARC/SRS call-sites, greylist daemon wiring, per-user spam settings), tracked in the audit reports under `audit/` and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
 
 ## License
 

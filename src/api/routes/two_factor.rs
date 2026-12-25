@@ -9,12 +9,20 @@ use crate::core::{
     webauthn::{b64url_decode, verify_assertion, verify_registration},
     MailoxError,
 };
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    Json,
+};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::api::{auth::AuthenticatedAdmin, error::ApiResult, state::AppState};
+use crate::api::{
+    auth::{reject_if_impersonated, AuthenticatedAdmin},
+    error::ApiResult,
+    state::AppState,
+};
 
 #[derive(Debug, Deserialize)]
 pub struct TotpEnrollRequest {
@@ -117,8 +125,10 @@ pub struct WebAuthnAuthFinishResponse {
 pub async fn totp_enroll(
     admin: AuthenticatedAdmin,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<TotpEnrollRequest>,
 ) -> ApiResult<(StatusCode, Json<TotpEnrollResponse>)> {
+    reject_if_impersonated(&state, &headers, "two-factor enrollment").await?;
     admin.require_write()?;
     let secret = generate_totp_secret();
     let (recovery_codes, recovery_hashes) = generate_recovery_codes(8);
@@ -147,8 +157,10 @@ pub async fn totp_enroll(
 pub async fn totp_verify(
     _admin: AuthenticatedAdmin,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<TotpVerifyRequest>,
 ) -> ApiResult<Json<TotpVerifyResponse>> {
+    reject_if_impersonated(&state, &headers, "two-factor changes").await?;
     let mut enrollment = state
         .repo
         .get_totp(&payload.username)
@@ -168,8 +180,10 @@ pub async fn totp_verify(
 pub async fn totp_delete(
     admin: AuthenticatedAdmin,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<TotpDeleteRequest>,
 ) -> ApiResult<StatusCode> {
+    reject_if_impersonated(&state, &headers, "two-factor changes").await?;
     admin.require_write()?;
     let deleted = state.repo.delete_totp(&payload.username).await?;
     if !deleted {
@@ -274,8 +288,10 @@ fn store_challenge(state: &AppState, username: &str, kind: &str, challenge: &str
 pub async fn webauthn_register_start(
     admin: AuthenticatedAdmin,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<WebAuthnStartRequest>,
 ) -> ApiResult<Json<WebAuthnOptionsResponse>> {
+    reject_if_impersonated(&state, &headers, "two-factor enrollment").await?;
     admin.require_write()?;
     let challenge = generate_webauthn_challenge();
     store_challenge(&state, &payload.username, "register", &challenge);
@@ -292,8 +308,10 @@ pub async fn webauthn_register_start(
 pub async fn webauthn_register_finish(
     admin: AuthenticatedAdmin,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<WebAuthnRegisterFinishRequest>,
 ) -> ApiResult<(StatusCode, Json<WebAuthnCredential>)> {
+    reject_if_impersonated(&state, &headers, "two-factor enrollment").await?;
     admin.require_write()?;
     let challenge = take_challenge(&state, &payload.username, "register")?;
     let outcome = verify_registration(
@@ -327,8 +345,10 @@ pub async fn webauthn_register_finish(
 pub async fn webauthn_auth_start(
     _admin: AuthenticatedAdmin,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<WebAuthnStartRequest>,
 ) -> ApiResult<Json<WebAuthnOptionsResponse>> {
+    reject_if_impersonated(&state, &headers, "two-factor changes").await?;
     let challenge = generate_webauthn_challenge();
     store_challenge(&state, &payload.username, "auth", &challenge);
     let existing = credential_descriptors(&state, &payload.username).await;
@@ -344,8 +364,10 @@ pub async fn webauthn_auth_start(
 pub async fn webauthn_auth_finish(
     _admin: AuthenticatedAdmin,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<WebAuthnAuthFinishRequest>,
 ) -> ApiResult<Json<WebAuthnAuthFinishResponse>> {
+    reject_if_impersonated(&state, &headers, "two-factor changes").await?;
     let challenge = take_challenge(&state, &payload.username, "auth")?;
     let creds = state
         .repo

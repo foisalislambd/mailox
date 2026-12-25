@@ -164,11 +164,18 @@ pub struct AuthenticatedIdentity {
     pub username: String,
     /// Present when the credential is an admin credential.
     pub admin: Option<AuthenticatedAdmin>,
+    /// Super-admin username when this is an impersonated mailbox session
+    /// (admin "login as user"); `None` otherwise.
+    pub impersonated_by: Option<String>,
 }
 
 impl AuthenticatedIdentity {
     pub fn is_read_only(&self) -> bool {
         self.admin.as_ref().is_some_and(|a| a.read_only)
+    }
+
+    pub fn is_impersonated(&self) -> bool {
+        self.impersonated_by.is_some()
     }
 }
 
@@ -273,7 +280,19 @@ async fn resolve_identity(
     state: &AppState,
 ) -> Result<AuthenticatedIdentity, ApiError> {
     let ip = request_client_ip(parts, state);
+    let token = extract_token(parts);
+    resolve_identity_for_token(state, token, ip).await
+}
 
+/// Resolve one specific credential token (used by browser-session
+/// endpoints, where the session cookie must win over a stored API key the
+/// panel also sends). Same owner/activity and guard rules as the
+/// extractor path.
+pub(crate) async fn resolve_identity_for_token(
+    state: &AppState,
+    token: Option<String>,
+    ip: Option<std::net::IpAddr>,
+) -> Result<AuthenticatedIdentity, ApiError> {
     // Fail2ban gate: a banned IP is rejected before credential checks.
     // Guard store errors fail open (logged) so a cache outage cannot lock
     // every admin out; an actual ban decision is always enforced.
@@ -293,7 +312,7 @@ async fn resolve_identity(
         }
     }
 
-    let Some(token) = extract_token(parts) else {
+    let Some(token) = token else {
         // No credential presented: not a brute-force guess, don't feed guard.
         state.metrics.inc_auth_failures();
         return Err(unauthorized(
@@ -315,6 +334,7 @@ async fn resolve_identity(
             return Ok(AuthenticatedIdentity {
                 username: admin.username.clone(),
                 admin: Some(admin),
+                impersonated_by: None,
             });
         }
     }
@@ -352,6 +372,7 @@ async fn resolve_identity(
         return Ok(AuthenticatedIdentity {
             username: admin.username.clone(),
             admin: Some(admin),
+            impersonated_by: None,
         });
     }
 
@@ -361,6 +382,12 @@ async fn resolve_identity(
             return Err(unauthorized("invalid or expired credentials"));
         }
         if session.is_admin {
+            // Impersonation only ever mints mailbox sessions; an admin
+            // session carrying an impersonator is not a shape we issue.
+            if session.impersonated_by.is_some() {
+                record_auth_failure(state, ip, "admin session with impersonator").await;
+                return Err(unauthorized("invalid or expired credentials"));
+            }
             let Some(owner) = state.repo.get_admin(&session.username).await? else {
                 tracing::warn!(
                     owner = %session.username,
@@ -384,15 +411,31 @@ async fn resolve_identity(
             return Ok(AuthenticatedIdentity {
                 username: admin.username.clone(),
                 admin: Some(admin),
+                impersonated_by: None,
             });
         }
         // Mailbox-user session: the mailbox must still exist and be active.
+        // An impersonated session additionally dies with its impersonator:
+        // the super-admin must still exist, be active, and still hold the
+        // super_admin role.
+        if let Some(impersonator) = &session.impersonated_by {
+            let impersonator_ok = state
+                .repo
+                .get_admin(impersonator)
+                .await?
+                .is_some_and(|a| a.active && a.role == AdminRole::SuperAdmin);
+            if !impersonator_ok {
+                record_auth_failure(state, ip, "impersonator missing, inactive, or demoted").await;
+                return Err(unauthorized("invalid or expired credentials"));
+            }
+        }
         match state.repo.get_mailbox(&session.username).await? {
             Some(mailbox) if mailbox.active => {
                 record_auth_success(state, ip).await;
                 return Ok(AuthenticatedIdentity {
                     username: session.username,
                     admin: None,
+                    impersonated_by: session.impersonated_by,
                 });
             }
             _ => {
@@ -456,6 +499,50 @@ pub(crate) fn extract_token(parts: &Parts) -> Option<String> {
         }
     }
     extract_cookie(&parts.headers, SESSION_COOKIE_NAME)
+}
+
+/// The browser session named by the `mailox_session` cookie, if it exists
+/// and has not expired. Deliberately ignores `X-API-Key` / Bearer: the
+/// panel sends a stored API key alongside the cookie, and browser-session
+/// endpoints (impersonation, `me`, password change) must act on the
+/// browser identity, not the stored key.
+pub(crate) async fn cookie_session(
+    state: &AppState,
+    headers: &http::HeaderMap,
+) -> Result<Option<crate::core::models::Session>, ApiError> {
+    let Some(token) = extract_cookie(headers, SESSION_COOKIE_NAME) else {
+        return Ok(None);
+    };
+    let session = state.repo.find_session_by_hash(&hash_token(&token)).await?;
+    Ok(session.filter(|s| s.expires_at > Utc::now()))
+}
+
+/// Block credential/admin operations while the browser is impersonating a
+/// mailbox, even when a stored API key would otherwise authorize them.
+/// The admin must return to their own identity first.
+pub(crate) async fn reject_if_impersonated(
+    state: &AppState,
+    headers: &http::HeaderMap,
+    action: &str,
+) -> Result<(), ApiError> {
+    if let Some(session) = cookie_session(state, headers).await? {
+        if let Some(impersonator) = &session.impersonated_by {
+            append_audit_log_logged(
+                state,
+                impersonator,
+                "auth.impersonate.blocked",
+                &session.username,
+                format!("blocked {action} while impersonating"),
+            )
+            .await;
+            return Err(MailoxError::Forbidden(format!(
+                "{action} is not allowed while viewing as {}; return to admin first",
+                session.username
+            ))
+            .into());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

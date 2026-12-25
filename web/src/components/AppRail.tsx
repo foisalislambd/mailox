@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import {
   Calendar,
   Command,
+  Eye,
   KeyRound,
+  Keyboard,
   LogOut,
   Mail,
   Moon,
@@ -13,6 +15,7 @@ import {
 import { MailoxLogo } from "./MailoxLogo";
 import { getStoredApiKey, setStoredApiKey } from "../lib/api";
 import { isAdminUser, type CurrentUser } from "../types/api";
+import { isImpersonating, useConfirm } from "./shared";
 
 interface AppRailProps {
   currentPath: string;
@@ -22,6 +25,7 @@ interface AppRailProps {
   dark: boolean;
   onToggleDark: () => void;
   onOpenPalette: () => void;
+  onOpenShortcuts?: () => void;
   currentUser: CurrentUser | null;
   onSignOut: () => void;
   onApiKeySaved: () => void;
@@ -39,10 +43,12 @@ export function AppRail({
   dark,
   onToggleDark,
   onOpenPalette,
+  onOpenShortcuts,
   currentUser,
   onSignOut,
   onApiKeySaved,
 }: AppRailProps) {
+  const confirm = useConfirm();
   const [accountOpen, setAccountOpen] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState(getStoredApiKey());
   const accountBtnRef = useRef<HTMLButtonElement>(null);
@@ -83,8 +89,8 @@ export function AppRail({
       : "mailbox user"
     : "";
 
-  const railBtn = (active: boolean, grow = true) =>
-    `relative flex h-12 min-w-0 ${grow ? "flex-1" : "w-11"} flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 text-[10px] transition-colors md:h-10 md:w-10 md:flex-none md:px-0 md:text-[0px] ${
+  const railBtn = (active: boolean, grow = true, extra = "") =>
+    `relative flex h-12 min-w-0 ${grow ? "flex-1" : "w-11"} flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 text-[10px] transition-colors md:h-10 md:w-10 md:flex-none md:px-0 md:text-[0px] ${extra} ${
       active
         ? "bg-[var(--accent-soft)] font-semibold text-[var(--accent-text)] ring-1 ring-[var(--border-hairline)]"
         : "font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:bg-[var(--bg-hover)]"
@@ -182,6 +188,19 @@ export function AppRail({
           <span aria-hidden="true" className="max-w-full truncate md:hidden">Search</span>
         </button>
 
+        {onOpenShortcuts && (
+          <button
+            type="button"
+            onClick={onOpenShortcuts}
+            title="Keyboard shortcuts (?)"
+            aria-label="Keyboard shortcuts"
+            aria-keyshortcuts="?"
+            className={railBtn(false, false, "hidden md:flex")}
+          >
+            <Keyboard className="h-5 w-5 md:h-[17px] md:w-[17px]" aria-hidden="true" />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onToggleDark}
@@ -202,14 +221,18 @@ export function AppRail({
           ref={accountBtnRef}
           type="button"
           onClick={() => setAccountOpen((v) => !v)}
-          title={username || "Account"}
-          aria-label="Account"
+          title={
+            isImpersonating(currentUser)
+              ? `Viewing as ${username} — account`
+              : username || "Account"
+          }
+          aria-label={isImpersonating(currentUser) ? `Account, viewing as ${username}` : "Account"}
           aria-haspopup="dialog"
           aria-expanded={accountOpen}
           aria-controls="rail-account-panel"
           className="flex h-12 w-11 flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] md:mt-0.5 md:h-10 md:w-10"
         >
-          <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent)] text-[11px] font-semibold text-white ring-2 ring-transparent transition hover:ring-[var(--ring)]">
+          <span aria-hidden="true" className={`flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent)] text-[11px] font-semibold text-white ring-2 transition hover:ring-[var(--ring)] ${isImpersonating(currentUser) ? "ring-amber-400" : "ring-transparent"}`}>
             {initials}
           </span>
           <span aria-hidden="true" className="max-w-full truncate md:hidden">Account</span>
@@ -243,6 +266,13 @@ export function AppRail({
               </div>
             </div>
 
+            {isImpersonating(currentUser) && (
+              <p className="mt-2.5 flex items-center gap-1.5 rounded-lg bg-amber-400/20 px-2.5 py-2 text-xs font-medium text-amber-800 dark:text-amber-200">
+                <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                Viewing as this user — use “Back to admin” in the amber banner to return.
+              </p>
+            )}
+
             <div className="border-b border-[var(--border-hairline)] py-2.5">
               <label
                 htmlFor="rail-api-key"
@@ -255,10 +285,22 @@ export function AppRail({
                 className="flex gap-1.5"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  setStoredApiKey(apiKeyInput);
-                  onApiKeySaved();
-                  setAccountOpen(false);
-                  accountBtnRef.current?.focus();
+                  void (async () => {
+                    if (!apiKeyInput.trim() && getStoredApiKey()) {
+                      const ok = await confirm({
+                        title: "Clear the saved API key?",
+                        message:
+                          "This browser will forget the key. You can paste it again later from Access settings.",
+                        confirmLabel: "Clear key",
+                        danger: true,
+                      });
+                      if (!ok) return;
+                    }
+                    setStoredApiKey(apiKeyInput);
+                    onApiKeySaved();
+                    setAccountOpen(false);
+                    accountBtnRef.current?.focus();
+                  })();
                 }}
               >
                 <input
@@ -282,6 +324,21 @@ export function AppRail({
                 Stored only in this browser. Leave empty and save to clear.
               </p>
             </div>
+
+            {onOpenShortcuts && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAccountOpen(false);
+                  onOpenShortcuts();
+                }}
+                className="mt-1.5 flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <Keyboard className="h-4 w-4" aria-hidden="true" />
+                Keyboard shortcuts
+                <kbd className="ml-auto rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[11px]">?</kbd>
+              </button>
+            )}
 
             <button
               type="button"

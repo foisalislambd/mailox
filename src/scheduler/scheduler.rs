@@ -349,6 +349,7 @@ mod tests {
             token_hash: "expired-hash".into(),
             username: "admin".into(),
             is_admin: true,
+            impersonated_by: None,
             created_at: Utc::now() - ChronoDuration::hours(2),
             expires_at: Utc::now() - ChronoDuration::hours(1),
         })

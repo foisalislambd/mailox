@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use axum::{
     extract::{ConnectInfo, Extension, State},
     http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
     Json,
 };
 use chrono::{Duration, Utc};
@@ -14,9 +15,12 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::api::{
-    auth::{client_ip, extract_token, AuthenticatedAdmin},
-    error::ApiResult,
-    middleware::SESSION_COOKIE_NAME,
+    auth::{
+        append_audit_log_logged, client_ip, cookie_session, extract_token,
+        resolve_identity_for_token,
+    },
+    error::{ApiError, ApiResult},
+    middleware::{extract_cookie, SESSION_COOKIE_NAME},
     state::AppState,
 };
 use crate::core::{
@@ -146,6 +150,7 @@ pub async fn login(
             token_hash: hash_token(&token),
             username: username.clone(),
             is_admin,
+            impersonated_by: None,
             created_at: Utc::now(),
             expires_at,
         })
@@ -193,9 +198,11 @@ pub async fn logout(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> ApiResult<(StatusCode, HeaderMap)> {
-    // Build a minimal Parts-like lookup via the raw headers.
+    // Browser session first: logging out must kill the cookie session
+    // (incl. an impersonated one), not no-op on a stored API key.
     let mut parts_headers = headers.clone();
-    let token = extract_token_from_headers(&mut parts_headers);
+    let token = extract_cookie(&headers, SESSION_COOKIE_NAME)
+        .or_else(|| extract_token_from_headers(&mut parts_headers));
     if let Some(token) = token {
         let _ = state.repo.delete_session_by_hash(&hash_token(&token)).await;
     }
@@ -245,17 +252,71 @@ fn extract_token_from_headers(headers: &mut HeaderMap) -> Option<String> {
 #[derive(Debug, Serialize)]
 pub struct MeResponse {
     pub username: String,
-    pub role: AdminRole,
+    pub is_admin: bool,
+    /// Admin role; `null` for mailbox users (incl. impersonated sessions).
+    pub role: Option<AdminRole>,
     pub allowed_domains: Vec<String>,
     pub read_only: bool,
+    /// Super-admin behind an impersonated mailbox session; `null` otherwise.
+    pub impersonated_by: Option<String>,
 }
 
-pub async fn me(admin: AuthenticatedAdmin) -> ApiResult<Json<MeResponse>> {
-    Ok(Json(MeResponse {
-        username: admin.username,
-        role: admin.role,
-        allowed_domains: admin.allowed_domains,
-        read_only: admin.read_only,
+/// `GET /api/v1/auth/me` — current identity for admins AND mailbox users.
+///
+/// The browser session cookie wins over a stored API key the panel also
+/// sends, so an impersonated (or plain mailbox) browser session reports
+/// the mailbox identity instead of the admin key owner. With no valid
+/// cookie session, API key / Bearer / bootstrap credentials work as
+/// before (admin identity).
+pub async fn me(
+    State(state): State<AppState>,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+) -> ApiResult<Json<MeResponse>> {
+    let ip = client_ip(
+        connect_info.map(|info| info.0 .0.ip()),
+        headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()),
+        &state.config.server.trusted_proxy_cidrs,
+    );
+    let cookie_token = extract_cookie(&headers, SESSION_COOKIE_NAME);
+    let identity = if let Some(token) = cookie_token {
+        match resolve_identity_for_token(&state, Some(token), ip).await {
+            Ok(identity) => identity,
+            Err(cookie_err) => {
+                // Stale cookie but a usable API credential: fall back so
+                // stored-key panel users are not locked out by an expired
+                // cookie. A *valid* cookie (incl. impersonation) always
+                // wins above.
+                let mut headers = headers.clone();
+                if let Some(fallback) = extract_token_from_headers(&mut headers) {
+                    resolve_identity_for_token(&state, Some(fallback), ip).await?
+                } else {
+                    return Err(cookie_err);
+                }
+            }
+        }
+    } else {
+        let mut headers = headers.clone();
+        let token = extract_token_from_headers(&mut headers);
+        resolve_identity_for_token(&state, token, ip).await?
+    };
+    Ok(Json(match identity.admin {
+        Some(admin) => MeResponse {
+            username: admin.username,
+            is_admin: true,
+            role: Some(admin.role),
+            allowed_domains: admin.allowed_domains,
+            read_only: admin.read_only,
+            impersonated_by: identity.impersonated_by,
+        },
+        None => MeResponse {
+            username: identity.username,
+            is_admin: false,
+            role: None,
+            allowed_domains: Vec::new(),
+            read_only: false,
+            impersonated_by: identity.impersonated_by,
+        },
     }))
 }
 
@@ -269,15 +330,36 @@ pub async fn change_password(
             MailoxError::Validation("new password must be at least 10 characters".into()).into(),
         );
     }
-    let mut headers = headers;
-    let token =
-        extract_token_from_headers(&mut headers).ok_or_else(|| unauthorized("login required"))?;
-    let session = state
-        .repo
-        .find_session_by_hash(&hash_token(&token))
-        .await?
-        .filter(|s| s.expires_at > Utc::now())
-        .ok_or_else(|| unauthorized("session expired"))?;
+    // Browser session first: a stored API key must not shadow the cookie
+    // (it is not a session token, so the lookup below would just fail).
+    let session = if let Some(session) = cookie_session(&state, &headers).await? {
+        session
+    } else {
+        let mut headers = headers.clone();
+        let token = extract_token_from_headers(&mut headers)
+            .ok_or_else(|| unauthorized("login required"))?;
+        state
+            .repo
+            .find_session_by_hash(&hash_token(&token))
+            .await?
+            .filter(|s| s.expires_at > Utc::now())
+            .ok_or_else(|| unauthorized("session expired"))?
+    };
+    if let Some(impersonator) = &session.impersonated_by {
+        append_audit_log_logged(
+            &state,
+            impersonator,
+            "auth.impersonate.blocked",
+            &session.username,
+            "blocked password change while impersonating".into(),
+        )
+        .await;
+        return Err(MailoxError::Forbidden(format!(
+            "password change is not allowed while viewing as {}; return to admin first",
+            session.username
+        ))
+        .into());
+    }
     let new_hash = hash_password(&payload.new_password)?;
     if session.is_admin {
         let mut admin = state
@@ -313,6 +395,238 @@ pub async fn change_password(
         }
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------------------------------------------------------------------------
+// Admin impersonation ("login as user")
+// ---------------------------------------------------------------------------
+
+/// Impersonated sessions are short-lived: at most this long, and never
+/// past the admin session they were minted from.
+const IMPERSONATION_MAX_HOURS: i64 = 4;
+
+#[derive(Debug, Deserialize)]
+pub struct ImpersonateRequest {
+    pub email: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ImpersonateResponse {
+    pub username: String,
+    pub is_admin: bool,
+    pub impersonated_by: Option<String>,
+    pub expires_at: chrono::DateTime<Utc>,
+}
+
+fn session_cookie_header(token: &str, max_age_secs: i64) -> Result<header::HeaderValue, ApiError> {
+    format!("{SESSION_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}")
+        .parse()
+        .map_err(|_| unauthorized("session cookie error"))
+}
+
+fn forbidden(msg: String) -> ApiError {
+    MailoxError::Forbidden(msg).into()
+}
+
+/// `POST /api/v1/auth/impersonate { email }` — super-admin browser
+/// session only. API keys (incl. bootstrap), domain admins, mailbox
+/// sessions, and already-impersonated sessions are rejected; a stored API
+/// key sent alongside the cookie is ignored, the cookie decides. The
+/// admin session is replaced by a short-lived mailbox session recording
+/// the impersonator; `POST /auth/impersonate/stop` mints a fresh admin
+/// session back.
+pub async fn impersonate(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<ImpersonateRequest>,
+) -> ApiResult<(StatusCode, HeaderMap, Json<ImpersonateResponse>)> {
+    let session = cookie_session(&state, &headers)
+        .await?
+        .ok_or_else(|| unauthorized("browser session required to log in as a mailbox"))?;
+    if session.impersonated_by.is_some() {
+        return Err(forbidden(
+            "already viewing as a mailbox; return to admin before logging in as another user"
+                .into(),
+        ));
+    }
+    if !session.is_admin {
+        return Err(forbidden(
+            "only a super admin can log in as a mailbox".into(),
+        ));
+    }
+    let admin = state
+        .repo
+        .get_admin(&session.username)
+        .await?
+        .filter(|a| a.active)
+        .ok_or_else(|| unauthorized("admin session owner missing or inactive"))?;
+    if admin.role != AdminRole::SuperAdmin {
+        return Err(forbidden(
+            "only a super admin can log in as a mailbox".into(),
+        ));
+    }
+
+    let target = payload.email.trim().to_ascii_lowercase();
+    if target.is_empty() {
+        return Err(MailoxError::Validation("email is required".into()).into());
+    }
+    if target == admin.username.to_ascii_lowercase() {
+        return Err(
+            MailoxError::Validation("that mailbox is your own admin account".into()).into(),
+        );
+    }
+    let mailbox = state
+        .repo
+        .get_mailbox(&target)
+        .await?
+        .ok_or_else(|| MailoxError::NotFound(format!("mailbox '{target}' not found")))?;
+    if !mailbox.active {
+        return Err(MailoxError::Validation(format!(
+            "mailbox '{target}' is inactive and cannot be opened"
+        ))
+        .into());
+    }
+
+    let token = generate_token("mlx_sess_");
+    let expires_at = session
+        .expires_at
+        .min(Utc::now() + Duration::hours(IMPERSONATION_MAX_HOURS));
+    state
+        .repo
+        .save_session(Session {
+            id: Uuid::new_v4(),
+            token_hash: hash_token(&token),
+            username: mailbox.username.clone(),
+            is_admin: false,
+            impersonated_by: Some(admin.username.clone()),
+            created_at: Utc::now(),
+            expires_at,
+        })
+        .await?;
+    // One live browser credential at a time: retire the admin session.
+    // (Stop mints a fresh one; the old token is never resurrected.)
+    if let Some(old) = extract_cookie(&headers, SESSION_COOKIE_NAME) {
+        if let Err(err) = state.repo.delete_session_by_hash(&hash_token(&old)).await {
+            tracing::error!(%err, "failed to retire admin session on impersonate");
+        }
+    }
+    append_audit_log_logged(
+        &state,
+        &admin.username,
+        "auth.impersonate.start",
+        &mailbox.username,
+        format!("super admin opened webmail as {}", mailbox.username),
+    )
+    .await;
+
+    let max_age = (expires_at - Utc::now()).num_seconds().max(0);
+    let mut out = HeaderMap::new();
+    out.insert(header::SET_COOKIE, session_cookie_header(&token, max_age)?);
+    Ok((
+        StatusCode::OK,
+        out,
+        Json(ImpersonateResponse {
+            username: mailbox.username,
+            is_admin: false,
+            impersonated_by: Some(admin.username),
+            expires_at,
+        }),
+    ))
+}
+
+/// `POST /api/v1/auth/impersonate/stop` — end impersonation and restore
+/// a fresh super-admin browser session. If the impersonator no longer
+/// exists / is inactive / was demoted, the impersonated session is
+/// destroyed and the cookie cleared instead of restoring anything.
+pub async fn impersonate_stop(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let session = match cookie_session(&state, &headers).await {
+        Ok(Some(session)) => session,
+        Ok(None) => {
+            return unauthorized("browser session required").into_response();
+        }
+        Err(err) => return err.into_response(),
+    };
+    let Some(impersonator) = session.impersonated_by.clone() else {
+        return ApiError(MailoxError::Conflict(
+            "not viewing as a mailbox; nothing to stop".into(),
+        ))
+        .into_response();
+    };
+
+    // The impersonated credential dies either way.
+    if let Some(token) = extract_cookie(&headers, SESSION_COOKIE_NAME) {
+        if let Err(err) = state.repo.delete_session_by_hash(&hash_token(&token)).await {
+            tracing::error!(%err, "failed to delete impersonated session on stop");
+        }
+    }
+
+    let admin = match state.repo.get_admin(&impersonator).await {
+        Ok(Some(admin)) if admin.active && admin.role == AdminRole::SuperAdmin => admin,
+        Ok(_) => {
+            append_audit_log_logged(
+                &state,
+                &impersonator,
+                "auth.impersonate.stop",
+                &session.username,
+                "impersonation ended without restoring admin (missing, inactive, or demoted)"
+                    .into(),
+            )
+            .await;
+            let mut resp =
+                forbidden("your admin account is no longer active; sign in again".into())
+                    .into_response();
+            if let Ok(clear) = session_cookie_header("", 0) {
+                resp.headers_mut().insert(header::SET_COOKIE, clear);
+            }
+            return resp;
+        }
+        Err(err) => return ApiError(err).into_response(),
+    };
+
+    let token = generate_token("mlx_sess_");
+    let expires_at = Utc::now() + Duration::days(7);
+    if let Err(err) = state
+        .repo
+        .save_session(Session {
+            id: Uuid::new_v4(),
+            token_hash: hash_token(&token),
+            username: admin.username.clone(),
+            is_admin: true,
+            impersonated_by: None,
+            created_at: Utc::now(),
+            expires_at,
+        })
+        .await
+    {
+        return ApiError(err).into_response();
+    }
+    append_audit_log_logged(
+        &state,
+        &admin.username,
+        "auth.impersonate.stop",
+        &session.username,
+        format!("returned to admin from {}", session.username),
+    )
+    .await;
+
+    let mut out = HeaderMap::new();
+    match session_cookie_header(&token, 7 * 24 * 3600) {
+        Ok(value) => {
+            out.insert(header::SET_COOKIE, value);
+        }
+        Err(err) => return err.into_response(),
+    }
+    (
+        StatusCode::OK,
+        out,
+        Json(ImpersonateResponse {
+            username: admin.username,
+            is_admin: true,
+            impersonated_by: None,
+            expires_at,
+        }),
+    )
+        .into_response()
 }
 
 // Keep extract_token referenced for parity with the extractor precedence.

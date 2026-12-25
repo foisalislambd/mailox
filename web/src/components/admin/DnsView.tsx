@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Copy, Globe, RefreshCw,
-  Info,
-} from "lucide-react";
+import { Check, Copy, Globe, Info, RefreshCw, Search, X } from "lucide-react";
 import { mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { DnsRecordsResponse } from "../../types/api";
+import { CopyButton, EmptyState } from "./AdminEasy";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -41,6 +40,14 @@ function domainFromUrl(): string {
   return "";
 }
 
+/** Plain-language status labels (raw API status stays in title/aria). */
+const STATUS_LABELS: Record<string, string> = {
+  ok: "Found",
+  missing: "Missing",
+  mismatch: "Different value",
+  unknown: "Could not check",
+};
+
 const STATUS_STYLES: Record<string, string> = {
   ok: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
   missing: "bg-rose-500/12 text-rose-700 dark:text-rose-300",
@@ -55,6 +62,8 @@ export default function DnsView({ store }: { store: MailoxStore }) {
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [search, setSearch] = useState("");
+  const [sortBy, setSortBy] = useState<"problems" | "type" | "name">("problems");
   const requestSeq = useRef(0);
 
   // Default to the first real domain once the list loads (unless URL named one).
@@ -95,9 +104,32 @@ export default function DnsView({ store }: { store: MailoxStore }) {
   };
 
   const okCount = data?.records.filter((r) => r.status === "ok").length ?? 0;
-  const visibleRecords = (data?.records ?? []).filter(
-    (r) => statusFilter === "all" || r.status === statusFilter
-  );
+  const q = search.trim().toLowerCase();
+  const statusRank = (st: string) => (st === "missing" ? 0 : st === "mismatch" ? 1 : st === "unknown" ? 2 : 3);
+  const visibleRecords = [...(data?.records ?? [])]
+    .filter((r) => statusFilter === "all" || r.status === statusFilter)
+    .filter(
+      (r) =>
+        !q ||
+        `${r.record_type} ${r.name} ${r.value} ${r.purpose} ${STATUS_LABELS[r.status] ?? r.status}`
+          .toLowerCase()
+          .includes(q)
+    )
+    .sort((a, b) =>
+      sortBy === "type"
+        ? a.record_type.localeCompare(b.record_type) || a.name.localeCompare(b.name)
+        : sortBy === "name"
+          ? a.name.localeCompare(b.name)
+          : statusRank(a.status) - statusRank(b.status) ||
+            Number(b.required) - Number(a.required) ||
+            a.record_type.localeCompare(b.record_type)
+    );
+  const allRecordsText = (data?.records ?? [])
+    .map(
+      (r) =>
+        `${r.record_type} ${r.name}${r.priority != null ? ` (priority ${r.priority})` : ""} -> ${r.value}`
+    )
+    .join("\n");
   const statusCounts = (data?.records ?? []).reduce<Record<string, number>>((acc, r) => {
     acc[r.status] = (acc[r.status] ?? 0) + 1;
     return acc;
@@ -147,8 +179,14 @@ export default function DnsView({ store }: { store: MailoxStore }) {
       </div>
 
       {store.domains.length === 0 && !domain ? (
-        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-10 text-center text-xs text-[var(--text-muted)]">
-          No domains yet. Create one first.
+        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+          <EmptyState
+            icon={<Globe className="h-7 w-7" />}
+            title="No domains yet"
+            hint="Add a domain first — its DNS records will appear here."
+            actionLabel="Add a domain"
+            onAction={() => window.location.assign("/admin/domains")}
+          />
         </div>
       ) : error ? (
         <div role="alert" className="rounded-xl border border-rose-500/25 bg-rose-500/10 px-4 py-4 sm:px-5 text-xs text-rose-800 dark:text-rose-200">
@@ -162,20 +200,45 @@ export default function DnsView({ store }: { store: MailoxStore }) {
           {[0, 1, 2, 3].map((i) => <span key={i} className="mx-skeleton block h-10 w-full" />)}
         </div>
       ) : data && data.records.length === 0 ? (
-        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-10 text-center text-xs text-[var(--text-muted)]">
-          The server returned no DNS records for {data.domain}.
+        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+          <EmptyState
+            title={`No DNS records for ${data.domain}`}
+            hint="The server returned an empty record list."
+            actionLabel="Re-check"
+            onAction={() => void fetchDns(domain)}
+          />
         </div>
       ) : data ? (
         <>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-0 flex-1 sm:max-w-64">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search records…" aria-label="Search DNS records" className="min-h-10 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-2 pr-10 pl-8 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
+              {search && (
+                <button type="button" onClick={() => setSearch("")} aria-label="Clear search" className="absolute top-1/2 right-0 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)]"><X className="h-3.5 w-3.5" /></button>
+              )}
+            </div>
+            <select aria-label="Sort DNS records" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} className="min-h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25">
+              <option value="problems">Sort: problems first</option>
+              <option value="type">Sort: type</option>
+              <option value="name">Sort: name</option>
+            </select>
+            <CopyButton
+              text={allRecordsText}
+              label="Copy all records"
+              onFail={() => store.notify("Copy failed — select the values and copy them manually", "error")}
+              className="border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3"
+            />
+          </div>
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by status">
             {["all", ...Object.keys(statusCounts)].map((st) => (
               <button key={st} type="button" aria-pressed={statusFilter === st} onClick={() => setStatusFilter(st)}
-                className={`min-h-10 rounded-full border px-3 text-xs font-medium capitalize transition-colors ${statusFilter === st ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]" : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"}`}>
-                {st === "all" ? "All" : st} <span className="tabular-nums text-[var(--text-muted)]">{st === "all" ? data.records.length : statusCounts[st]}</span>
+                className={`min-h-10 rounded-full border px-3 text-xs font-medium transition-colors ${statusFilter === st ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]" : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"}`}>
+                {st === "all" ? "All" : (STATUS_LABELS[st] ?? st)} <span className="tabular-nums text-[var(--text-muted)]">{st === "all" ? data.records.length : statusCounts[st]}</span>
               </button>
             ))}
             {visibleRecords.length === 0 && (
-              <span className="text-xs text-[var(--text-muted)]">No {statusFilter} records.</span>
+              <span className="text-xs text-[var(--text-muted)]">No records match.</span>
             )}
           </div>
           {/* Mobile: stacked record cards, no horizontal scroll */}
@@ -187,7 +250,7 @@ export default function DnsView({ store }: { store: MailoxStore }) {
                   <li key={id} className="px-3.5 py-3">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[var(--text-primary)]">{rec.record_type}</span>
-                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize ${STATUS_STYLES[rec.status] ?? STATUS_STYLES.unknown}`}>{rec.status}</span>
+                      <span title={rec.status} className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATUS_STYLES[rec.status] ?? STATUS_STYLES.unknown}`}>{STATUS_LABELS[rec.status] ?? rec.status}</span>
                       <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${rec.required ? "bg-[var(--accent-soft)] text-[var(--accent-text)]" : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"}`}>
                         {rec.required ? "Required" : "Optional"}
                       </span>
@@ -268,8 +331,8 @@ export default function DnsView({ store }: { store: MailoxStore }) {
                         {rec.note && <InfoTip label={`About ${rec.record_type} record`} text={rec.note} />}
                       </td>
                       <td className="px-3 py-3">
-                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize ${STATUS_STYLES[rec.status] ?? STATUS_STYLES.unknown}`}>
-                          {rec.status}
+                        <span title={rec.status} className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATUS_STYLES[rec.status] ?? STATUS_STYLES.unknown}`}>
+                          {STATUS_LABELS[rec.status] ?? rec.status}
                         </span>
                       </td>
                       <td className="max-w-[260px] px-4 py-3 sm:px-5 font-mono text-[11px] break-all text-[var(--text-secondary)]">

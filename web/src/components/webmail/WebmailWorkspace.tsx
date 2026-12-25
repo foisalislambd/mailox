@@ -19,10 +19,13 @@ import {
   Star,
   Trash2,
   TriangleAlert,
+  Undo2,
   X,
 } from "lucide-react";
 import { avatarColorClass, formatBytes, getInitials } from "../../lib/format";
 import {
+  davListCollections,
+  davQueryObjects,
   fetchWhoAmI,
   jmapDestroyEmail,
   jmapIdentityId,
@@ -32,6 +35,7 @@ import {
   jmapSaveDraft,
   jmapSendEmail,
   jmapSetKeywords,
+  parseVCard,
   type JmapEmail,
   type JmapMailbox,
   type WhoAmI,
@@ -105,6 +109,64 @@ function senderLabel(email: JmapEmail): string {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const DRAFT_KEY = "mailox.composeDraft.v1";
+const RECENT_KEY = "mailox.recentRecipients.v1";
+const MAX_ATTACH_TOTAL = 25 * 1024 * 1024;
+const MAX_ATTACH_FILES = 10;
+
+interface Suggestion {
+  name: string;
+  email: string;
+  source: "Contact" | "Recent";
+}
+
+interface StagedFile {
+  id: string;
+  file: File;
+  progress: number; // 0-100, real FileReader progress
+}
+
+interface StoredDraft {
+  compose: ComposeState;
+  savedAt: number;
+  username: string;
+}
+
+function composeHasContent(c: ComposeState): boolean {
+  return Boolean(c.to.trim() || c.cc.trim() || c.bcc.trim() || c.subject.trim() || c.body.trim());
+}
+
+function readStoredDraft(): StoredDraft | null {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredDraft;
+    if (!parsed?.compose || !composeHasContent({ ...EMPTY_COMPOSE, ...parsed.compose })) return null;
+    return { ...parsed, compose: { ...EMPTY_COMPOSE, ...parsed.compose } };
+  } catch {
+    return null;
+  }
+}
+
+/** Search operators: from:x subject:y has:attachment is:unread is:starred.
+ *  Remaining words go to the server text search; operators filter locally. */
+function parseSearch(raw: string) {
+  const out = { text: "", from: "", subject: "", hasAttachment: false, unread: false, starred: false };
+  const words: string[] = [];
+  for (const word of raw.split(/\s+/).filter(Boolean)) {
+    const m = word.match(/^(from|subject):(.+)$/i);
+    if (m) {
+      if (m[1].toLowerCase() === "from") out.from = m[2].toLowerCase();
+      else out.subject = m[2].toLowerCase();
+    } else if (/^has:attachment$/i.test(word)) out.hasAttachment = true;
+    else if (/^is:unread$/i.test(word)) out.unread = true;
+    else if (/^is:starred$/i.test(word)) out.starred = true;
+    else words.push(word);
+  }
+  out.text = words.join(" ");
+  return out;
+}
+
 function sortMailboxes(boxes: JmapMailbox[]): JmapMailbox[] {
   return [...boxes].sort(
     (a, b) =>
@@ -165,13 +227,21 @@ export function WebmailWorkspace({
   const [showCcBcc, setShowCcBcc] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [composeError, setComposeError] = useState<string | null>(null);
+  const [contactSuggestions, setContactSuggestions] = useState<Suggestion[]>([]);
+  const [acField, setAcField] = useState<"to" | "cc" | "bcc" | null>(null);
+  const [acIndex, setAcIndex] = useState(0);
+  const [attachments, setAttachments] = useState<StagedFile[]>([]);
+  const [dragOver, setDragOver] = useState(false);
+  const [storedDraft, setStoredDraft] = useState<StoredDraft | null>(null);
+  const [autosavedAt, setAutosavedAt] = useState<number | null>(null);
+  const [pendingSend, setPendingSend] = useState<{ data: ComposeState; seconds: number } | null>(null);
+  const [swipe, setSwipe] = useState<{ id: string; dx: number } | null>(null);
   const identityIdRef = useRef<string | null>(null);
   const loadSeq = useRef(0);
   const hasLoadedRef = useRef(false);
   const activeMailboxIdRef = useRef("");
   const searchRef = useRef("");
   const displayedKeyRef = useRef("");
-  const composeSnapshotRef = useRef("");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const composeToRef = useRef<HTMLInputElement>(null);
   const composeBodyRef = useRef<HTMLTextAreaElement>(null);
@@ -179,6 +249,13 @@ export function WebmailWorkspace({
   const shortcutsCloseRef = useRef<HTMLButtonElement>(null);
   const lastFocusRef = useRef<HTMLElement | null>(null);
   const composeTitleId = useId();
+  const contactsLoadedRef = useRef(false);
+  const pendingTimerRef = useRef<number | null>(null);
+  const pendingTickRef = useRef<number | null>(null);
+  const pendingRef = useRef<ComposeState | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const touchRef = useRef<{ id: string; x: number; y: number; dx: number; horizontal: boolean } | null>(null);
+  const suppressClickRef = useRef(false);
   searchRef.current = search;
 
   const mailboxByRole = useMemo(() => {
@@ -244,7 +321,7 @@ export function WebmailWorkspace({
       activeMailboxIdRef.current = target;
       setActiveMailboxId(target);
       setError(null);
-      if (target) await loadEmails(target, searchRef.current, true);
+      if (target) await loadEmails(target, parseSearch(searchRef.current).text, true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load webmail.");
     } finally {
@@ -265,21 +342,164 @@ export function WebmailWorkspace({
       return;
     }
     if (!activeMailboxId) return;
-    const t = window.setTimeout(() => void loadEmails(activeMailboxId, search), 300);
+    const t = window.setTimeout(() => void loadEmails(activeMailboxId, parseSearch(search).text), 300);
     return () => window.clearTimeout(t);
   }, [search, activeMailboxId, loadEmails]);
 
   const openCompose = useCallback((prefill: Partial<ComposeState> = {}) => {
     const next = { ...EMPTY_COMPOSE, ...prefill };
-    composeSnapshotRef.current = JSON.stringify(next);
     setShowCcBcc(Boolean(next.cc || next.bcc));
     setComposeError(null);
+    setAttachments([]);
+    setAcField(null);
     setCompose(next);
   }, []);
 
+  const composeOpen = compose !== null;
+
+  // ---- local draft autosave + restore ----
+  const persistDraft = useCallback(
+    (data: ComposeState) => {
+      if (!composeHasContent(data)) {
+        localStorage.removeItem(DRAFT_KEY);
+        setStoredDraft(null);
+        setAutosavedAt(null);
+        return;
+      }
+      const stored: StoredDraft = { compose: data, savedAt: Date.now(), username: who?.username ?? "" };
+      try {
+        localStorage.setItem(DRAFT_KEY, JSON.stringify(stored));
+        setStoredDraft(stored);
+        setAutosavedAt(stored.savedAt);
+      } catch {
+        /* storage full/blocked: autosave is best-effort */
+      }
+    },
+    [who?.username],
+  );
+
+  const clearStoredDraft = useCallback(() => {
+    localStorage.removeItem(DRAFT_KEY);
+    setStoredDraft(null);
+    setAutosavedAt(null);
+  }, []);
+
+  // Offer restore only for the signed-in user's own draft.
+  useEffect(() => {
+    if (!who) return;
+    const stored = readStoredDraft();
+    setStoredDraft(stored && (!stored.username || stored.username === who.username) ? stored : null);
+  }, [who]);
+
+  useEffect(() => {
+    if (!compose) return;
+    const t = window.setTimeout(() => persistDraft(compose), 600);
+    return () => window.clearTimeout(t);
+  }, [compose, persistDraft]);
+
+  // ---- recipient suggestions: contacts (CardDAV) + recent addresses ----
+  useEffect(() => {
+    if (!composeOpen || !who?.mailbox || contactsLoadedRef.current) return;
+    contactsLoadedRef.current = true;
+    void (async () => {
+      try {
+        const cols = await davListCollections(who.username, "addressbooks");
+        const found: Suggestion[] = [];
+        for (const col of cols) {
+          for (const obj of await davQueryObjects(col.href, "addressbook")) {
+            const c = parseVCard(obj.data, obj.href, col.href, col.displayName);
+            if (c?.email) found.push({ name: c.name, email: c.email, source: "Contact" });
+          }
+        }
+        setContactSuggestions(found);
+      } catch {
+        /* autocomplete still works from recent addresses */
+      }
+    })();
+  }, [composeOpen, who]);
+
+  const suggestions = useMemo<Suggestion[]>(() => {
+    const seen = new Map<string, Suggestion>();
+    for (const sgt of contactSuggestions) seen.set(sgt.email.toLowerCase(), sgt);
+    try {
+      const recent = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as Suggestion[];
+      for (const r of recent)
+        if (r?.email && !seen.has(r.email.toLowerCase()))
+          seen.set(r.email.toLowerCase(), { name: r.name || r.email, email: r.email, source: "Recent" });
+    } catch {
+      /* ignore */
+    }
+    for (const e of emails)
+      for (const a of [...e.from, ...e.to, ...e.cc])
+        if (a.email && a.email.toLowerCase() !== who?.username.toLowerCase() && !seen.has(a.email.toLowerCase()))
+          seen.set(a.email.toLowerCase(), { name: a.name || a.email, email: a.email, source: "Recent" });
+    return [...seen.values()];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contactSuggestions, emails, who?.username, composeOpen]);
+
+  const acMatches = (field: "to" | "cc" | "bcc"): Suggestion[] => {
+    if (!compose || acField !== field) return [];
+    const value = compose[field];
+    const token = value.slice(Math.max(value.lastIndexOf(","), value.lastIndexOf(";")) + 1).trim().toLowerCase();
+    if (!token) return [];
+    const already = new Set(splitAddresses(value).map((a) => a.toLowerCase()));
+    return suggestions
+      .filter(
+        (sgt) =>
+          !already.has(sgt.email.toLowerCase()) &&
+          (sgt.name.toLowerCase().includes(token) || sgt.email.toLowerCase().includes(token)),
+      )
+      .slice(0, 6);
+  };
+
+  const pickSuggestion = (field: "to" | "cc" | "bcc", sgt: Suggestion) => {
+    if (!compose) return;
+    const value = compose[field];
+    const cut = Math.max(value.lastIndexOf(","), value.lastIndexOf(";"));
+    const head = cut >= 0 ? `${value.slice(0, cut + 1)} ` : "";
+    setCompose({ ...compose, [field]: `${head}${sgt.email}, ` });
+    setAcField(null);
+    composeFieldRefs.current[field]?.focus();
+  };
+
+  // ---- attachments: staged + size-checked locally. There is no upload
+  // endpoint / attachment support in the send API yet, so sending with
+  // staged files is blocked with a plain message instead of silently
+  // dropping them (backend work needed). ----
+  const addFiles = (files: FileList | File[]) => {
+    const list = [...files];
+    if (list.length === 0) return;
+    const total = attachments.reduce((sum, a) => sum + a.file.size, 0);
+    const incoming = list.reduce((sum, f) => sum + f.size, 0);
+    if (attachments.length + list.length > MAX_ATTACH_FILES) {
+      setComposeError(`At most ${MAX_ATTACH_FILES} files.`);
+      return;
+    }
+    if (total + incoming > MAX_ATTACH_TOTAL) {
+      setComposeError(
+        `Files are too large: ${formatBytes(total + incoming)} of ${formatBytes(MAX_ATTACH_TOTAL)} max.`,
+      );
+      return;
+    }
+    setComposeError(null);
+    for (const file of list) {
+      const id = `${file.name}-${file.size}-${Math.random().toString(36).slice(2, 8)}`;
+      setAttachments((prev) => [...prev, { id, file, progress: 0 }]);
+      const reader = new FileReader();
+      reader.onprogress = (ev) => {
+        if (ev.lengthComputable)
+          setAttachments((prev) =>
+            prev.map((a) => (a.id === id ? { ...a, progress: Math.round((ev.loaded / ev.total) * 100) } : a)),
+          );
+      };
+      reader.onloadend = () =>
+        setAttachments((prev) => prev.map((a) => (a.id === id ? { ...a, progress: 100 } : a)));
+      reader.readAsArrayBuffer(file);
+    }
+  };
+
   // Focus the first empty field (To for new mail, body for replies) and
   // restore focus to the opener when compose closes.
-  const composeOpen = compose !== null;
   useEffect(() => {
     if (!composeOpen) return;
     lastFocusRef.current = document.activeElement as HTMLElement | null;
@@ -309,16 +529,23 @@ export function WebmailWorkspace({
     }
   }, [composeTrigger, openCompose]);
 
-  const visibleEmails = useMemo(
-    () =>
-      emails.filter((e) => {
-        if (filterPill === "unread") return !e.keywords["$seen"];
-        if (filterPill === "attachments") return e.hasAttachment;
-        if (filterPill === "starred") return !!e.keywords["$flagged"];
-        return true;
-      }),
-    [emails, filterPill],
-  );
+  const visibleEmails = useMemo(() => {
+    const q = parseSearch(search);
+    return emails.filter((e) => {
+      if (filterPill === "unread" || q.unread) {
+        if (e.keywords["$seen"]) return false;
+      }
+      if ((filterPill === "attachments" || q.hasAttachment) && !e.hasAttachment) return false;
+      if ((filterPill === "starred" || q.starred) && !e.keywords["$flagged"]) return false;
+      if (
+        q.from &&
+        !e.from.some((a) => `${a.name ?? ""} ${a.email}`.toLowerCase().includes(q.from))
+      )
+        return false;
+      if (q.subject && !e.subject.toLowerCase().includes(q.subject)) return false;
+      return true;
+    });
+  }, [emails, filterPill, search]);
 
   const selected = visibleEmails.find((e) => e.id === selectedId) ?? null;
 
@@ -371,6 +598,7 @@ export function WebmailWorkspace({
     const remaining = visibleEmails.filter((e) => e.id !== removedId);
     const next = remaining[Math.min(Math.max(idx, 0), remaining.length - 1)];
     setEmails((prev) => prev.filter((e) => e.id !== removedId));
+    if (selectedId !== removedId) return; // e.g. swipe on a non-open row
     if (window.matchMedia("(min-width: 768px)").matches && next) {
       setSelectedId(next.id);
       setShowHtml(false);
@@ -380,22 +608,24 @@ export function WebmailWorkspace({
     }
   };
 
-  const moveSelected = async (role: string, verb: string) => {
-    if (!selected) return;
+  const moveEmail = async (email: JmapEmail, role: string, verb: string) => {
     const target = mailboxByRole[role];
     if (!target) {
       notify(`No ${role} mailbox exists on the server.`, "error");
       return;
     }
     try {
-      await jmapMoveEmail(selected.id, target);
-      afterRemoval(selected.id);
-      notify(`${verb} “${selected.subject}”`, "success");
+      await jmapMoveEmail(email.id, target);
+      afterRemoval(email.id);
+      notify(`${verb} “${email.subject}”`, "success");
       refreshMailboxes();
     } catch (e) {
       notify(e instanceof Error ? e.message : "Could not move message.", "error");
     }
   };
+
+  const moveSelected = (role: string, verb: string) =>
+    selected ? moveEmail(selected, role, verb) : Promise.resolve();
 
   const deleteForever = async () => {
     if (!selected) return;
@@ -475,46 +705,117 @@ export function WebmailWorkspace({
     return true;
   };
 
-  const sendCompose = async () => {
+  const rememberRecipients = (data: ComposeState) => {
+    try {
+      const prev = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as Suggestion[];
+      const fresh = [...splitAddresses(data.to), ...splitAddresses(data.cc)].map((email) => ({
+        name: email,
+        email,
+        source: "Recent" as const,
+      }));
+      const merged = [...fresh, ...prev.filter((r) => !fresh.some((f) => f.email === r.email))].slice(0, 30);
+      localStorage.setItem(RECENT_KEY, JSON.stringify(merged));
+    } catch {
+      /* best-effort */
+    }
+  };
+
+  const doSend = useCallback(
+    async (data: ComposeState) => {
+      setSending(true);
+      try {
+        await jmapSendEmail(
+          {
+            to: splitAddresses(data.to),
+            cc: splitAddresses(data.cc),
+            bcc: splitAddresses(data.bcc),
+            subject: data.subject.trim() || "(no subject)",
+            body: data.body,
+            inReplyTo: data.inReplyTo,
+            references: data.references,
+          },
+          mailboxByRole,
+          identityIdRef.current,
+        );
+        clearStoredDraft();
+        rememberRecipients(data);
+        notify("Message sent", "success");
+        if (activeMailbox?.role === "sent" || activeMailbox?.role === "drafts") {
+          void loadEmails(activeMailboxId, parseSearch(search).text, true);
+        }
+        refreshMailboxes();
+      } catch (e) {
+        // Never lose the message: reopen compose with everything intact.
+        notify(e instanceof Error ? e.message : "Send failed.", "error");
+        openCompose(data);
+      } finally {
+        setSending(false);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mailboxByRole, activeMailbox?.role, activeMailboxId, search, loadEmails, notify, clearStoredDraft, openCompose],
+  );
+  const doSendRef = useRef(doSend);
+  doSendRef.current = doSend;
+
+  const clearPendingTimers = () => {
+    if (pendingTimerRef.current) window.clearTimeout(pendingTimerRef.current);
+    if (pendingTickRef.current) window.clearInterval(pendingTickRef.current);
+    pendingTimerRef.current = null;
+    pendingTickRef.current = null;
+  };
+
+  const flushPendingSend = () => {
+    const data = pendingRef.current;
+    clearPendingTimers();
+    pendingRef.current = null;
+    setPendingSend(null);
+    if (data) void doSendRef.current(data);
+  };
+
+  const undoPendingSend = () => {
+    const data = pendingRef.current;
+    clearPendingTimers();
+    pendingRef.current = null;
+    setPendingSend(null);
+    if (data) openCompose(data);
+  };
+
+  // If the workspace unmounts during the undo window, send immediately
+  // instead of silently dropping the message.
+  useEffect(
+    () => () => {
+      if (pendingRef.current) void doSendRef.current(pendingRef.current);
+    },
+    [],
+  );
+
+  /** Send with a 5-second undo window (client-side delay). */
+  const sendCompose = () => {
     if (!compose || sending) return;
     if (!validateAddresses()) return;
-    const to = splitAddresses(compose.to);
-    if (!compose.subject.trim() && !window.confirm("Send without a subject?")) return;
-    setSending(true);
-    try {
-      await jmapSendEmail(
-        {
-          to,
-          cc: splitAddresses(compose.cc),
-          bcc: splitAddresses(compose.bcc),
-          subject: compose.subject.trim() || "(no subject)",
-          body: compose.body,
-          inReplyTo: compose.inReplyTo,
-          references: compose.references,
-        },
-        mailboxByRole,
-        identityIdRef.current,
+    if (attachments.length > 0) {
+      setComposeError(
+        "Attachments can't be sent yet — the server has no upload support. Remove the files to send.",
       );
-      setCompose(null);
-      notify("Message sent", "success");
-      if (activeMailbox?.role === "sent" || activeMailbox?.role === "drafts") {
-        void loadEmails(activeMailboxId, search);
-      }
-      refreshMailboxes();
-    } catch (e) {
-      notify(e instanceof Error ? e.message : "Send failed.", "error");
-    } finally {
-      setSending(false);
+      return;
     }
+    if (!compose.subject.trim() && !window.confirm("Send without a subject?")) return;
+    if (pendingRef.current) flushPendingSend(); // never queue two silently
+    const data = compose;
+    pendingRef.current = data;
+    setPendingSend({ data, seconds: 5 });
+    setCompose(null);
+    pendingTickRef.current = window.setInterval(
+      () => setPendingSend((prev) => (prev ? { ...prev, seconds: Math.max(0, prev.seconds - 1) } : prev)),
+      1000,
+    );
+    pendingTimerRef.current = window.setTimeout(flushPendingSend, 5000);
   };
 
   const saveDraft = async () => {
     if (!compose || sending) return;
-    if (
-      (compose.to || compose.cc || compose.bcc) &&
-      !validateAddresses()
-    )
-      return;
+    if ((compose.to || compose.cc || compose.bcc) && !validateAddresses()) return;
     const draftsId = mailboxByRole["drafts"];
     if (!draftsId) {
       notify("No Drafts mailbox exists on the server.", "error");
@@ -532,6 +833,7 @@ export function WebmailWorkspace({
         },
         draftsId,
       );
+      clearStoredDraft();
       setCompose(null);
       notify("Draft saved", "success");
       refreshMailboxes();
@@ -542,14 +844,23 @@ export function WebmailWorkspace({
     }
   };
 
+  /** Close keeps the local autosave; Discard deletes it. */
   const closeCompose = () => {
+    if (compose && composeHasContent(compose)) {
+      persistDraft(compose);
+      notify("Draft saved on this device", "info");
+    }
+    setCompose(null);
+  };
+
+  const discardCompose = () => {
     if (
       compose &&
-      JSON.stringify(compose) !== composeSnapshotRef.current &&
-      !window.confirm("Discard this message? Use “Save draft” to keep it.")
-    ) {
+      composeHasContent(compose) &&
+      !window.confirm("Discard this message? The saved draft on this device will be deleted.")
+    )
       return;
-    }
+    clearStoredDraft();
     setCompose(null);
   };
 
@@ -591,6 +902,15 @@ export function WebmailWorkspace({
         }
         case "r":
           if (selected) reply(false);
+          break;
+        case "a":
+          if (selected) reply(true);
+          break;
+        case "f":
+          if (selected) forward();
+          break;
+        case "Enter":
+          if (selected && t?.tagName !== "BUTTON") setMobileReading(true);
           break;
         case "s":
           if (selected) void toggleStar(selected);
@@ -779,7 +1099,7 @@ export function WebmailWorkspace({
                     setSearch("");
                   }
                 }}
-                placeholder="Search mail…"
+                placeholder="Search — try from: or subject:"
                 aria-label="Search mail"
                 autoCapitalize="none"
                 autoCorrect="off"
@@ -861,18 +1181,25 @@ export function WebmailWorkspace({
             ))}
           </nav>
           <div className="-mx-2.5 flex gap-1 overflow-x-auto px-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {(["all", "unread", "attachments", "starred"] as FilterPill[]).map((pill) => (
+            {(
+              [
+                ["all", "All"],
+                ["unread", "Unread"],
+                ["attachments", "Has attachment"],
+                ["starred", "Starred"],
+              ] as [FilterPill, string][]
+            ).map(([pill, label]) => (
               <button
                 key={pill}
                 onClick={() => applyFilter(pill)}
                 aria-pressed={filterPill === pill}
-                className={`flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium capitalize transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none sm:min-h-9 ${
+                className={`flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none sm:min-h-9 ${
                   filterPill === pill
                     ? "bg-[var(--accent)] text-white"
                     : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                {pill}
+                {label}
                 {pill !== "all" && filterCounts[pill] > 0 && (
                   <span
                     aria-hidden
@@ -883,6 +1210,21 @@ export function WebmailWorkspace({
                     {filterCounts[pill]}
                   </span>
                 )}
+              </button>
+            ))}
+            {(["from:", "subject:"] as const).map((op) => (
+              <button
+                key={op}
+                type="button"
+                title={`Filter by ${op.slice(0, -1)} — then type a name or word`}
+                onClick={() => {
+                  if (!search.toLowerCase().includes(op))
+                    setSearch((prev) => `${prev ? `${prev} ` : ""}${op}`);
+                  searchInputRef.current?.focus();
+                }}
+                className="flex min-h-10 shrink-0 items-center rounded-lg border border-[var(--border-hairline)] px-3 font-mono text-xs font-medium whitespace-nowrap text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none sm:min-h-9"
+              >
+                {op}
               </button>
             ))}
             <span role="status" className="sr-only">
@@ -914,15 +1256,25 @@ export function WebmailWorkspace({
         ) : visibleEmails.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-1.5 p-6 text-center">
             <Mail aria-hidden className="h-6 w-6 text-[var(--text-muted)]" />
-            <p className="text-sm text-[var(--text-muted)]">
+            <p className="text-sm font-medium text-[var(--text-secondary)]">
               {search
                 ? `No matches for “${search}”.`
                 : filterPill !== "all"
-                  ? `No ${filterPill} messages.`
-                  : activeMailbox
-                    ? `${activeMailbox.name} is empty.`
-                    : "Nothing here."}
+                  ? "No messages match this filter."
+                  : activeMailbox?.role === "inbox"
+                    ? "Inbox zero. Nothing waiting."
+                    : activeMailbox
+                      ? `${activeMailbox.name} is empty.`
+                      : "Nothing here."}
             </p>
+            {!search && filterPill === "all" && activeMailbox?.role !== "trash" && (
+              <button
+                onClick={() => openCompose()}
+                className="mt-1 flex min-h-10 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+              >
+                <PenSquare aria-hidden className="h-3.5 w-3.5" /> Compose
+              </button>
+            )}
             {(search || filterPill !== "all") && (
               <button
                 onClick={() => {
@@ -954,18 +1306,77 @@ export function WebmailWorkspace({
           >
             {visibleEmails.map((email) => {
               const unread = !email.keywords["$seen"];
+              const swipeDx = swipe?.id === email.id ? swipe.dx : 0;
+              const rightAction =
+                activeMailbox?.role === "trash"
+                  ? { role: "inbox", verb: "Restored", label: "Restore" }
+                  : activeMailbox?.role !== "archive"
+                    ? { role: "archive", verb: "Archived", label: "Archive" }
+                    : null;
+              const leftAction =
+                activeMailbox?.role !== "trash"
+                  ? { role: "trash", verb: "Moved to Trash", label: "Trash" }
+                  : null;
               return (
                 <li
                   key={email.id}
-                  className={`flex items-stretch transition-colors hover:bg-[var(--bg-hover)] ${
-                    email.id === selectedId
-                      ? "bg-[var(--accent-soft)] shadow-[inset_2px_0_0_var(--accent)]"
-                      : ""
-                  }`}
+                  className="relative overflow-hidden"
+                  onTouchStart={(e) => {
+                    const t = e.touches[0];
+                    touchRef.current = { id: email.id, x: t.clientX, y: t.clientY, dx: 0, horizontal: false };
+                  }}
+                  onTouchMove={(e) => {
+                    const start = touchRef.current;
+                    if (!start || start.id !== email.id) return;
+                    const t = e.touches[0];
+                    const dx = t.clientX - start.x;
+                    const dy = t.clientY - start.y;
+                    if (!start.horizontal && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5)
+                      start.horizontal = true;
+                    if (start.horizontal) {
+                      start.dx = Math.max(-120, Math.min(120, dx));
+                      setSwipe({ id: email.id, dx: start.dx });
+                    }
+                  }}
+                  onTouchEnd={() => {
+                    const start = touchRef.current;
+                    touchRef.current = null;
+                    setSwipe(null);
+                    if (!start?.horizontal) return;
+                    suppressClickRef.current = true;
+                    window.setTimeout(() => (suppressClickRef.current = false), 350);
+                    if (start.dx > 72 && rightAction)
+                      void moveEmail(email, rightAction.role, rightAction.verb);
+                    else if (start.dx < -72 && leftAction)
+                      void moveEmail(email, leftAction.role, leftAction.verb);
+                  }}
                 >
+                  <div
+                    aria-hidden
+                    className="absolute inset-0 flex items-center justify-between px-4 text-xs font-semibold"
+                  >
+                    <span className={swipeDx > 8 && rightAction ? "text-[var(--accent-text)]" : "text-transparent"}>
+                      {rightAction?.label ?? ""}
+                    </span>
+                    <span className={swipeDx < -8 && leftAction ? "text-rose-600 dark:text-rose-400" : "text-transparent"}>
+                      {leftAction?.label ?? ""}
+                    </span>
+                  </div>
+                  <div
+                    className={`relative flex items-stretch bg-[var(--bg-canvas)] transition-colors hover:bg-[var(--bg-hover)] ${
+                      swipeDx === 0 ? "transition-transform duration-150 motion-reduce:transition-none" : ""
+                    } ${
+                      email.id === selectedId
+                        ? "bg-[var(--accent-soft)] shadow-[inset_2px_0_0_var(--accent)]"
+                        : ""
+                    }`}
+                    style={swipeDx ? { transform: `translateX(${swipeDx}px)` } : undefined}
+                  >
                   <button
                     data-mail-row
-                    onClick={() => selectEmail(email)}
+                    onClick={() => {
+                      if (!suppressClickRef.current) selectEmail(email);
+                    }}
                     aria-current={email.id === selectedId ? "true" : undefined}
                     aria-label={`${unread ? "Unread, " : ""}${senderLabel(email)}, ${email.subject || "(no subject)"}, ${formatWhen(email.receivedAt)}${email.hasAttachment ? ", has attachment" : ""}`}
                     className="min-h-10 min-w-0 flex-1 px-3 py-2.5 text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] focus-visible:outline-none"
@@ -1023,6 +1434,7 @@ export function WebmailWorkspace({
                       className={`h-4 w-4 ${email.keywords["$flagged"] ? "fill-amber-400 text-amber-400" : ""}`}
                     />
                   </button>
+                  </div>
                 </li>
               );
             })}
@@ -1219,7 +1631,9 @@ export function WebmailWorkspace({
                   ["/", "Search"],
                   ["c", "Compose"],
                   ["j / k", "Next / previous message"],
-                  ["r", "Reply"],
+                  ["r / a", "Reply / reply all"],
+                  ["f", "Forward"],
+                  ["Enter", "Open message"],
                   ["s", "Star / unstar"],
                   ["u", "Mark read / unread"],
                   ["e", "Archive"],
@@ -1227,6 +1641,7 @@ export function WebmailWorkspace({
                   ["Ctrl/⌘ + Enter", "Send (in compose)"],
                   ["Esc", "Close compose / dialog"],
                   ["?", "This help"],
+                  ["Swipe → / ←", "Archive / Trash (touch)"],
                 ] as const
               ).map(([key, label]) => (
                 <div key={key} className="flex items-center justify-between gap-3 py-1">
@@ -1258,8 +1673,32 @@ export function WebmailWorkspace({
               void sendCompose();
             }
           }}
-          className="mx-pop fixed inset-0 z-50 flex flex-col overflow-hidden bg-[var(--bg-surface)] pt-[env(safe-area-inset-top)] sm:inset-auto sm:right-4 sm:bottom-4 sm:max-h-[calc(100dvh-2rem)] sm:w-[min(560px,calc(100vw-2rem))] sm:rounded-xl sm:border sm:border-[var(--border-hairline)] sm:pt-0 sm:shadow-md"
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes("Files")) {
+              e.preventDefault();
+              setDragOver(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget === e.target) setDragOver(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOver(false);
+            addFiles(e.dataTransfer.files);
+          }}
+          className={`mx-pop fixed inset-0 z-50 flex flex-col overflow-hidden bg-[var(--bg-surface)] pt-[env(safe-area-inset-top)] sm:inset-auto sm:right-4 sm:bottom-4 sm:max-h-[calc(100dvh-2rem)] sm:w-[min(560px,calc(100vw-2rem))] sm:rounded-xl sm:border sm:pt-0 sm:shadow-md ${
+            dragOver ? "border-2 border-dashed border-[var(--accent)]" : "sm:border-[var(--border-hairline)]"
+          }`}
         >
+          {dragOver && (
+            <p
+              role="status"
+              className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-[var(--accent-soft)]/80 text-sm font-semibold text-[var(--accent-text)]"
+            >
+              Drop files to attach (max {formatBytes(MAX_ATTACH_TOTAL)})
+            </p>
+          )}
           <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-3.5 py-2">
             <p id={composeTitleId} className="text-sm font-semibold text-[var(--text-primary)]">
               {compose.inReplyTo
@@ -1310,27 +1749,97 @@ export function WebmailWorkspace({
                   >
                     {label}
                   </label>
-                  <input
-                    id={`compose-${field}`}
-                    ref={(el) => {
-                      composeFieldRefs.current[field] = el;
-                      if (field === "to") composeToRef.current = el;
-                    }}
-                    value={compose[field]}
-                    onChange={(e) => {
-                      setCompose({ ...compose, [field]: e.target.value });
-                      if (composeError) setComposeError(null);
-                    }}
-                    placeholder={field === "to" ? "recipient@example.com" : ""}
-                    type="text"
-                    inputMode="email"
-                    autoComplete="email"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    aria-invalid={composeError ? true : undefined}
-                    className="h-10 min-w-0 flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 font-mono text-base text-[var(--text-primary)] transition-colors outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--ring)] sm:text-xs"
-                  />
+                  <div className="relative min-w-0 flex-1">
+                    <input
+                      id={`compose-${field}`}
+                      ref={(el) => {
+                        composeFieldRefs.current[field] = el;
+                        if (field === "to") composeToRef.current = el;
+                      }}
+                      value={compose[field]}
+                      role="combobox"
+                      aria-expanded={acMatches(field).length > 0}
+                      aria-controls={`compose-${field}-suggestions`}
+                      aria-autocomplete="list"
+                      onChange={(e) => {
+                        setCompose({ ...compose, [field]: e.target.value });
+                        setAcField(field);
+                        setAcIndex(0);
+                        if (composeError) setComposeError(null);
+                      }}
+                      onFocus={() => setAcField(field)}
+                      onBlur={() => window.setTimeout(() => setAcField(null), 150)}
+                      onKeyDown={(e) => {
+                        const matches = acMatches(field);
+                        if (matches.length === 0) return;
+                        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                          e.preventDefault();
+                          setAcIndex((i) =>
+                            e.key === "ArrowDown"
+                              ? Math.min(matches.length - 1, i + 1)
+                              : Math.max(0, i - 1),
+                          );
+                        } else if (e.key === "Enter" || e.key === "Tab") {
+                          e.preventDefault();
+                          pickSuggestion(field, matches[Math.min(acIndex, matches.length - 1)]);
+                        } else if (e.key === "Escape") {
+                          e.stopPropagation();
+                          setAcField(null);
+                        }
+                      }}
+                      placeholder={field === "to" ? "Name or email…" : ""}
+                      type="text"
+                      inputMode="email"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      aria-invalid={composeError ? true : undefined}
+                      className="h-10 w-full min-w-0 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 font-mono text-base text-[var(--text-primary)] transition-colors outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--ring)] sm:text-xs"
+                    />
+                    {acMatches(field).length > 0 && (
+                      <ul
+                        id={`compose-${field}-suggestions`}
+                        role="listbox"
+                        aria-label="Suggested recipients"
+                        className="absolute inset-x-0 top-full z-40 mt-1 max-h-56 overflow-y-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 shadow-md"
+                      >
+                        {acMatches(field).map((sgt, i) => (
+                          <li key={sgt.email} role="option" aria-selected={i === acIndex}>
+                            <button
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                pickSuggestion(field, sgt);
+                              }}
+                              onMouseEnter={() => setAcIndex(i)}
+                              className={`flex min-h-10 w-full items-center gap-2 rounded-md px-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none ${
+                                i === acIndex ? "bg-[var(--accent-soft)]" : ""
+                              }`}
+                            >
+                              <span
+                                aria-hidden
+                                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${avatarColorClass(sgt.name)}`}
+                              >
+                                {getInitials(sgt.name)}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[13px] font-medium text-[var(--text-primary)]">
+                                  {sgt.name}
+                                </span>
+                                <span className="block truncate font-mono text-[11px] text-[var(--text-muted)]">
+                                  {sgt.email}
+                                </span>
+                              </span>
+                              <span className="shrink-0 text-[10px] font-medium tracking-wide text-[var(--text-muted)] uppercase">
+                                {sgt.source}
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                   {field === "to" && !showCcBcc && (
                     <button
                       type="button"
@@ -1363,15 +1872,92 @@ export function WebmailWorkspace({
               ref={composeBodyRef}
               value={compose.body}
               onChange={(e) => setCompose({ ...compose, body: e.target.value })}
+              onPaste={(e) => {
+                if (e.clipboardData.files.length > 0) {
+                  e.preventDefault();
+                  addFiles(e.clipboardData.files);
+                }
+              }}
               rows={10}
               placeholder="Write your message…"
               aria-label="Message body"
               className="min-h-36 w-full flex-1 resize-none rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-base text-[var(--text-primary)] transition-colors outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--ring)] sm:min-h-44 sm:resize-y sm:text-[13px]"
             />
-            <p className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-              <Paperclip className="h-3.5 w-3.5" /> No attachments yet
-              <InfoTip side="top" label="Attachments are unavailable — the panel has no upload endpoint yet." />
-            </p>
+            {attachments.length > 0 && (
+              <ul className="space-y-1.5" aria-label="Attached files">
+                {attachments.map((a) => (
+                  <li
+                    key={a.id}
+                    className="flex min-h-10 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[13px] text-[var(--text-secondary)]"
+                  >
+                    <Paperclip aria-hidden className="h-4 w-4 shrink-0" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{a.file.name}</span>
+                      {a.progress < 100 ? (
+                        <span
+                          role="progressbar"
+                          aria-label={`Reading ${a.file.name}`}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={a.progress}
+                          className="mt-1 block h-1 overflow-hidden rounded bg-[var(--bg-hover)]"
+                        >
+                          <span className="block h-full bg-[var(--accent)]" style={{ width: `${a.progress}%` }} />
+                        </span>
+                      ) : (
+                        <span className="block text-[11px] text-[var(--text-muted)]">{formatBytes(a.file.size)}</span>
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}
+                      aria-label={`Remove ${a.file.name}`}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+                    >
+                      <X aria-hidden className="h-4 w-4" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+              >
+                <Paperclip aria-hidden className="h-3.5 w-3.5" /> Attach files
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                aria-label="Choose files to attach"
+                onChange={(e) => {
+                  if (e.target.files) addFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <span className="text-[11px] text-[var(--text-muted)]">
+                or drop / paste files · max {formatBytes(MAX_ATTACH_TOTAL)}
+              </span>
+              {attachments.length > 0 && (
+                <span className="flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                  Can't send attachments yet
+                  <InfoTip
+                    side="top"
+                    label="Files are checked and staged here, but the server has no upload support yet, so sending is blocked until they are removed."
+                  />
+                </span>
+              )}
+              {autosavedAt && composeHasContent(compose) && (
+                <span role="status" className="ml-auto text-[11px] text-[var(--text-muted)]">
+                  Draft saved{" "}
+                  {new Date(autosavedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                </span>
+              )}
+            </div>
           </div>
           <div className="flex items-center gap-2 border-t border-[var(--border-hairline)] px-3.5 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:pb-2.5">
             <button
@@ -1397,13 +1983,59 @@ export function WebmailWorkspace({
               Save draft
             </button>
             <button
-              onClick={closeCompose}
+              onClick={discardCompose}
               disabled={sending}
               className="min-h-10 rounded-lg px-3 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
             >
               Discard
             </button>
           </div>
+        </div>
+      )}
+
+      {!compose && storedDraft && !pendingSend && (
+        <div className="mx-pop fixed bottom-4 left-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 shadow-md">
+          <FileText aria-hidden className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+          <span className="min-w-0 truncate text-[13px] text-[var(--text-secondary)]">
+            Unsent draft
+            {storedDraft.compose.subject ? `: “${storedDraft.compose.subject}”` : ""}
+          </span>
+          <button
+            onClick={() => openCompose(storedDraft.compose)}
+            className="min-h-10 shrink-0 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+          >
+            Resume
+          </button>
+          <button
+            onClick={clearStoredDraft}
+            className="min-h-10 shrink-0 rounded-lg px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+          >
+            Discard
+          </button>
+        </div>
+      )}
+
+      {pendingSend && (
+        <div
+          role="status"
+          className="mx-pop fixed right-4 bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 shadow-md sm:left-auto sm:w-96"
+        >
+          <Loader2 aria-hidden className="h-4 w-4 shrink-0 animate-spin text-[var(--text-muted)] motion-reduce:animate-none" />
+          <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--text-secondary)]">
+            Sending in {pendingSend.seconds}s…
+          </span>
+          <button
+            onClick={undoPendingSend}
+            className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+          >
+            <Undo2 aria-hidden className="h-3.5 w-3.5" /> Undo
+          </button>
+          <button
+            onClick={flushPendingSend}
+            className="min-h-10 shrink-0 rounded-lg px-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+          >
+            Send now
+          </button>
         </div>
       )}
     </div>

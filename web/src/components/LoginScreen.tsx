@@ -4,6 +4,38 @@ import { MailoxLogo } from "./MailoxLogo";
 import { mailoxApi, setStoredApiKey } from "../lib/api";
 import { isAdminUser, type CurrentUser } from "../types/api";
 
+const REMEMBER_KEY = "mailox_remember_email";
+
+function rememberedEmail(): string {
+  try {
+    return localStorage.getItem(REMEMBER_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** Plain-language sign-in errors (never raw HTTP / server jargon). */
+function plainLoginError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : "";
+  const status = (err as { status?: number } | null)?.status;
+  if (/totp|2fa|two-factor|authenticator|one-time/i.test(raw)) {
+    return "That 2FA code didn't work. Wait for a fresh code in your authenticator app and try again.";
+  }
+  if (status === 429 || /rate|too many|locked|lockout|try again later/i.test(raw)) {
+    return "Too many sign-in tries. Wait a few minutes, then try again.";
+  }
+  if (status === 401 || status === 403 || /invalid|incorrect|wrong|credential|unauthorized|forbidden/i.test(raw)) {
+    return "Email or password is wrong. Check both (and Caps Lock) and try again.";
+  }
+  if (/failed to fetch|network|load failed|offline/i.test(raw)) {
+    return "Can't reach the mail server. Check your connection and try again.";
+  }
+  if (status !== undefined && status >= 500) {
+    return "The mail server hit a problem. Wait a moment and try again.";
+  }
+  return raw && raw.length <= 160 ? raw : "Sign-in failed. Please try again.";
+}
+
 interface LoginScreenProps {
   onSuccess: (target: "/webmail" | "/admin/overview", user: CurrentUser) => void;
 }
@@ -28,7 +60,8 @@ function InfoTip({ label, text, end = false }: { label: string; text: string; en
 }
 
 export function LoginScreen({ onSuccess }: LoginScreenProps) {
-  const [username, setUsername] = useState("");
+  const [username, setUsername] = useState(rememberedEmail);
+  const [rememberEmail, setRememberEmail] = useState(() => rememberedEmail() !== "");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [totp, setTotp] = useState("");
@@ -39,6 +72,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
   const [capsLock, setCapsLock] = useState(false);
   const [showApiKeyValue, setShowApiKeyValue] = useState(false);
   const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
   const totpRef = useRef<HTMLInputElement>(null);
   const apiKeyRef = useRef<HTMLInputElement>(null);
 
@@ -46,7 +80,9 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
   // scrolls the form before the user has seen the screen.
   useEffect(() => {
     if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
-      usernameRef.current?.focus();
+      // Remembered email: go straight to the password field.
+      if (rememberedEmail()) passwordRef.current?.focus();
+      else usernameRef.current?.focus();
     }
   }, []);
 
@@ -63,6 +99,18 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
 
   const finish = (user: CurrentUser) => {
     onSuccess(isAdminUser(user) ? "/admin/overview" : "/webmail", user);
+  };
+
+  const persistRememberedEmail = () => {
+    try {
+      if (rememberEmail && username.trim()) {
+        localStorage.setItem(REMEMBER_KEY, username.trim());
+      } else {
+        localStorage.removeItem(REMEMBER_KEY);
+      }
+    } catch {
+      // storage unavailable; sign-in still works
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -94,9 +142,11 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
           expires_at: login.expires_at,
         };
       }
+      persistRememberedEmail();
       finish(user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign-in failed. Please try again.");
+      setError(plainLoginError(err));
+      passwordRef.current?.select();
     } finally {
       setSubmitting(null);
     }
@@ -117,11 +167,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
       finish(user);
     } catch (err) {
       setStoredApiKey("");
-      setError(
-        err instanceof Error
-          ? `API key rejected: ${err.message}`
-          : "API key rejected. Please check the key and try again."
-      );
+      setError("That API key was rejected. Check the key and try again.");
     } finally {
       setSubmitting(null);
     }
@@ -131,6 +177,9 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
 
   return (
     <div className="grid min-h-dvh bg-[var(--bg-canvas)] lg:grid-cols-[1fr_520px]">
+      <a href="#login-main" className="mx-skip-link">
+        Skip to sign-in form
+      </a>
       {/* ZenPanel split-screen brand panel */}
       <div className="relative hidden overflow-hidden bg-[#161950] p-10 text-white lg:flex lg:flex-col lg:justify-between">
         <div className="flex items-center gap-3">
@@ -147,7 +196,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
         </div>
         <div aria-hidden className="pointer-events-none absolute -right-32 -bottom-32 h-96 w-96 rounded-full bg-[#465fff]/30 blur-3xl" />
       </div>
-      <main className="flex items-center justify-center px-4 py-8 pb-[max(2rem,env(safe-area-inset-bottom))]">
+      <main id="login-main" tabIndex={-1} className="flex items-center justify-center px-4 py-8 pb-[max(2rem,env(safe-area-inset-bottom))] outline-none">
       <div className="mx-pop w-full max-w-[380px]">
         <div className="mb-6 flex items-center gap-3">
           <span aria-hidden className="shrink-0">
@@ -204,6 +253,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
             </label>
             <div className="relative">
               <input
+                ref={passwordRef}
                 id="login-password"
                 name="password"
                 type={showPassword ? "text" : "password"}
@@ -279,6 +329,22 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               placeholder="000000"
               className="mx-input font-mono text-base tracking-[0.3em] sm:text-sm"
             />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <label className="flex min-h-10 cursor-pointer items-center gap-2 text-[13px] font-medium text-[var(--text-secondary)]">
+              <input
+                type="checkbox"
+                checked={rememberEmail}
+                disabled={busy}
+                onChange={(e) => setRememberEmail(e.target.checked)}
+                className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+              />
+              Remember my email
+            </label>
+            <span className="text-xs text-[var(--text-muted)]">
+              Forgot password? Ask your admin to reset it.
+            </span>
           </div>
 
           <button
