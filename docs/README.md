@@ -21,6 +21,7 @@ Mailox is a Rust mail suite: a control plane with an admin panel and webmail, pl
 | [Architecture](architecture.md) | Engines, data flow, ports, storage |
 | [Configuration reference](configuration-reference.md) | Environment variables and config files |
 | [AI agent guide](ai-agent-guide.md) | Exact commands and API calls for AI agents installing/operating Mailox |
+| [Feature comparison](feature-comparison.md) | Full mailox vs Mailcow + SOGo comparison (66 rows), where each is ahead |
 
 ## Quick path
 
