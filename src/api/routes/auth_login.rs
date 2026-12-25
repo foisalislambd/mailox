@@ -279,8 +279,8 @@ pub async fn me(
         &state.config.server.trusted_proxy_cidrs,
     );
     let cookie_token = extract_cookie(&headers, SESSION_COOKIE_NAME);
-    let identity = match cookie_token {
-        Some(token) => match resolve_identity_for_token(&state, Some(token), ip).await {
+    let identity = if let Some(token) = cookie_token {
+        match resolve_identity_for_token(&state, Some(token), ip).await {
             Ok(identity) => identity,
             Err(cookie_err) => {
                 // Stale cookie but a usable API credential: fall back so
@@ -288,19 +288,17 @@ pub async fn me(
                 // cookie. A *valid* cookie (incl. impersonation) always
                 // wins above.
                 let mut headers = headers.clone();
-                match extract_token_from_headers(&mut headers) {
-                    Some(fallback) => {
-                        resolve_identity_for_token(&state, Some(fallback), ip).await?
-                    }
-                    None => return Err(cookie_err),
+                if let Some(fallback) = extract_token_from_headers(&mut headers) {
+                    resolve_identity_for_token(&state, Some(fallback), ip).await?
+                } else {
+                    return Err(cookie_err);
                 }
             }
-        },
-        None => {
-            let mut headers = headers.clone();
-            let token = extract_token_from_headers(&mut headers);
-            resolve_identity_for_token(&state, token, ip).await?
         }
+    } else {
+        let mut headers = headers.clone();
+        let token = extract_token_from_headers(&mut headers);
+        resolve_identity_for_token(&state, token, ip).await?
     };
     Ok(Json(match identity.admin {
         Some(admin) => MeResponse {
@@ -334,19 +332,18 @@ pub async fn change_password(
     }
     // Browser session first: a stored API key must not shadow the cookie
     // (it is not a session token, so the lookup below would just fail).
-    let session = match cookie_session(&state, &headers).await? {
-        Some(session) => session,
-        None => {
-            let mut headers = headers.clone();
-            let token = extract_token_from_headers(&mut headers)
-                .ok_or_else(|| unauthorized("login required"))?;
-            state
-                .repo
-                .find_session_by_hash(&hash_token(&token))
-                .await?
-                .filter(|s| s.expires_at > Utc::now())
-                .ok_or_else(|| unauthorized("session expired"))?
-        }
+    let session = if let Some(session) = cookie_session(&state, &headers).await? {
+        session
+    } else {
+        let mut headers = headers.clone();
+        let token = extract_token_from_headers(&mut headers)
+            .ok_or_else(|| unauthorized("login required"))?;
+        state
+            .repo
+            .find_session_by_hash(&hash_token(&token))
+            .await?
+            .filter(|s| s.expires_at > Utc::now())
+            .ok_or_else(|| unauthorized("session expired"))?
     };
     if let Some(impersonator) = &session.impersonated_by {
         append_audit_log_logged(
