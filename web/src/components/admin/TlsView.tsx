@@ -21,20 +21,17 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-function InfoTip({ text, label = "More info" }: { text: string; label?: string }) {
+function InfoTip({ text, label = "More info", end = false }: { text: string; label?: string; end?: boolean }) {
   return (
-    <span className="group relative inline-flex shrink-0 align-middle">
+    <span className="mx-tip shrink-0 align-middle">
       <button
         type="button"
         aria-label={label}
-        className="-my-2 inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent-text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+        className="-my-2 -mx-1 inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent-text)]"
       >
-        <Info className="h-4 w-4" />
+        <Info className="h-3.5 w-3.5" />
       </button>
-      <span
-        role="tooltip"
-        className="pointer-events-none absolute top-full left-0 z-30 mt-1 w-60 max-w-[75vw] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-left text-[11px] leading-relaxed font-normal whitespace-normal text-[var(--text-secondary)] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
-      >
+      <span role="tooltip" className={`mx-tip-bubble${end ? " mx-tip-bubble-end" : ""}`}>
         {text}
       </span>
     </span>
@@ -71,6 +68,10 @@ export function TlsView({ store }: { store: MailoxStore }) {
   const handleCreatePolicy = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!destination.trim() || busy) return;
+    if (policy === "fingerprint" && !params.trim()) {
+      store.notify("Fingerprint policy needs the certificate fingerprint in Params", "error");
+      return;
+    }
     setBusy(true);
     try {
       const created = await mailoxApi.createTlsPolicy({
@@ -102,11 +103,11 @@ export function TlsView({ store }: { store: MailoxStore }) {
   };
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-4">
-      <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5">
-        <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3">
+      <section className="mx-card p-3.5 sm:p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-500/12 text-emerald-700 dark:text-emerald-400">
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)]">
               <Lock className="h-5 w-5" />
             </div>
             <div>
@@ -116,13 +117,13 @@ export function TlsView({ store }: { store: MailoxStore }) {
               </h2>
             </div>
           </div>
-          <button type="button" onClick={() => void handleReload()} disabled={busy} className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50 sm:w-auto">
+          <button type="button" onClick={() => void handleReload()} disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto">
             <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
             Reload Certificates
           </button>
         </div>
         {loadedDomains !== null && (
-          <div className="mt-4 border-t border-[var(--border-hairline)] pt-4 text-xs">
+          <div className="mt-3 border-t border-[var(--border-hairline)] pt-3 text-xs">
             {loadedDomains.length === 0 ? (
               <span className="text-amber-700 dark:text-amber-400">
                 Last reload loaded no domains. Check the cert directory.
@@ -139,54 +140,54 @@ export function TlsView({ store }: { store: MailoxStore }) {
         )}
       </section>
 
-      <section className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-        <div className="border-b border-[var(--border-hairline)] px-4 py-3.5 sm:px-5">
+      <section className="mx-card overflow-hidden">
+        <div className="border-b border-[var(--border-hairline)] px-3.5 py-3">
           <h3 className="flex items-center text-sm font-semibold text-[var(--text-primary)]">
-            Outbound Policies
+            Outbound Policies ({store.tlsPolicies.length})
             <InfoTip label="About TLS policies" text="Per-destination policy for outbound SMTP (encrypt, DANE, verify, …). Editing isn’t available yet — delete and recreate to change one." />
           </h3>
         </div>
-        <form onSubmit={handleCreatePolicy} className="flex flex-col gap-2 border-b border-[var(--border-hairline)] p-4 text-xs sm:flex-row sm:flex-wrap sm:items-center">
-          <input required value={destination} onChange={(e) => setDestination(e.target.value)} placeholder="Destination domain" className="w-full min-w-0 flex-1 sm:w-auto sm:min-w-[200px] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] min-h-10 px-3 py-2 font-mono outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
-          <select aria-label="TLS policy mode" value={policy} onChange={(e) => setPolicy(e.target.value as TlsPolicyMode)} className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] min-h-10 px-3 py-2 font-mono outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25">
+        <form onSubmit={handleCreatePolicy} className="flex flex-col gap-2 border-b border-[var(--border-hairline)] p-3.5 text-xs sm:flex-row sm:flex-wrap sm:items-center">
+          <input required value={destination} onChange={(e) => setDestination(e.target.value)} placeholder="Destination domain" aria-label="Destination domain" className="mx-input min-h-10 min-w-0 flex-1 font-mono text-xs sm:w-auto sm:min-w-[200px]" />
+          <select aria-label="TLS policy mode" value={policy} onChange={(e) => setPolicy(e.target.value as TlsPolicyMode)} className="mx-input min-h-10 font-mono text-xs sm:w-auto">
             {POLICY_MODES.map((m) => <option key={m} value={m}>{m}</option>)}
           </select>
-          <input value={params} onChange={(e) => setParams(e.target.value)} placeholder="Params (optional)" className="w-full min-w-0 flex-1 sm:w-auto sm:min-w-[180px] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] min-h-10 px-3 py-2 font-mono outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
+          <input value={params} onChange={(e) => setParams(e.target.value)} required={policy === "fingerprint"} placeholder={policy === "fingerprint" ? "Fingerprint (required)" : "Params (optional)"} aria-label="TLS policy params" className="mx-input min-h-10 min-w-0 flex-1 font-mono text-xs sm:w-auto sm:min-w-[180px]" />
           <label className="flex min-h-10 items-center gap-1.5 text-[var(--text-secondary)]">
             <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" />
             Active
           </label>
-          <button type="submit" disabled={busy} className="inline-flex min-h-10 w-full items-center justify-center gap-1 rounded-lg bg-[var(--accent)] px-3.5 py-2 font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50 sm:w-auto">
+          <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto">
             <Plus className="h-3.5 w-3.5" /> Add Policy
           </button>
         </form>
         <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] text-left text-xs">
+            <table className="mx-table w-full min-w-[680px] text-xs">
           <thead>
-            <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px] font-semibold text-[var(--text-muted)]">
-              <th className="px-4 py-2.5 sm:px-5">Destination</th>
-              <th className="px-3 py-2.5">Mode</th>
-              <th className="px-3 py-2.5">Params</th>
-              <th className="px-3 py-2.5">Status</th>
-              <th className="px-4 py-2.5 sm:px-5 text-right">Actions</th>
+            <tr className="bg-[var(--bg-canvas)]">
+              <th>Destination</th>
+              <th>Mode</th>
+              <th scope="col" className="hidden md:table-cell">Params</th>
+              <th>Status</th>
+              <th className="text-right">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[var(--border-hairline)]">
+          <tbody>
             {store.tlsPolicies.length === 0 ? (
-              <tr><td colSpan={5} className="py-12 text-center text-xs text-[var(--text-muted)]">No TLS policies yet.</td></tr>
+              <tr><td colSpan={5} className="py-10 text-center text-xs text-[var(--text-muted)]">No TLS policies yet.</td></tr>
             ) : (
               store.tlsPolicies.map((p) => (
                 <tr key={p.id}>
-                  <td className="px-4 py-3 sm:px-5 font-mono font-semibold">{p.destination}</td>
-                  <td className="px-3 py-3 font-mono text-[var(--accent-text)]">{p.policy}</td>
-                  <td className="px-3 py-3 font-mono text-[var(--text-secondary)]">{p.params || "—"}</td>
-                  <td className="px-3 py-3">
-                    <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${p.active ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"}`}>
+                  <td className="font-mono font-semibold break-all">{p.destination}</td>
+                  <td className="font-mono text-[var(--accent-text)]">{p.policy}</td>
+                  <td className="hidden font-mono break-all text-[var(--text-secondary)] md:table-cell">{p.params || "—"}</td>
+                  <td>
+                    <span className={`mx-badge ${p.active ? "bg-success-500/10 text-emerald-700 dark:text-emerald-300" : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"}`}>
                       {p.active ? "Active" : "Inactive"}
                     </span>
                   </td>
-                  <td className="px-4 py-3 sm:px-5 text-right">
-                    <button type="button" onClick={() => void handleDeletePolicy(p.id, p.destination)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600" title="Delete TLS policy">
+                  <td className="text-right">
+                    <button type="button" onClick={() => void handleDeletePolicy(p.id, p.destination)} className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500" title="Delete TLS policy" aria-label={`Delete TLS policy for ${p.destination}`}>
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </td>

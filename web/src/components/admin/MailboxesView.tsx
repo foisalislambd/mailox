@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, Copy, KeyRound, Plus, Search, Trash2, X,
+import { Check, Copy, Eye, EyeOff, KeyRound, Plus, Search, Trash2, X,
   Info,
 } from "lucide-react";
 import { mailoxApi } from "../../lib/api";
@@ -14,18 +14,15 @@ function errMsg(e: unknown): string {
 
 function InfoTip({ text, label = "More info" }: { text: string; label?: string }) {
   return (
-    <span className="group relative inline-flex shrink-0 align-middle">
+    <span className="mx-tip shrink-0 align-middle">
       <button
         type="button"
         aria-label={label}
-        className="-my-2 inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent-text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+        className="-my-2 -mx-1 inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent-text)]"
       >
         <Info className="h-4 w-4" />
       </button>
-      <span
-        role="tooltip"
-        className="pointer-events-none absolute top-full left-0 z-30 mt-1 w-60 max-w-[calc(100vw-3rem)] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-left text-[11px] leading-relaxed font-normal whitespace-normal text-[var(--text-secondary)] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
-      >
+      <span role="tooltip" className="mx-tip-bubble">
         {text}
       </span>
     </span>
@@ -49,6 +46,9 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
   const [appPwLabel, setAppPwLabel] = useState("");
   const [generatedSecret, setGeneratedSecret] = useState<string | null>(null);
   const [copiedClient, setCopiedClient] = useState(false);
+  const [copiedSecret, setCopiedSecret] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [sortBy, setSortBy] = useState<"name" | "quota">("name");
 
   const host = window.location.hostname;
 
@@ -56,14 +56,31 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
     if (!domain && store.domains[0]) setDomain(store.domains[0].domain);
   }, [domain, store.domains]);
 
+  useEffect(() => {
+    if (!addOpen && !inspectedName) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (addOpen) setAddOpen(false);
+      else setInspectedName(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [addOpen, inspectedName]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return store.mailboxes.filter((m) => {
+    return [...store.mailboxes]
+      .sort((a, b) =>
+        sortBy === "quota"
+          ? b.used_bytes / Math.max(1, b.quota_bytes) - a.used_bytes / Math.max(1, a.quota_bytes)
+          : a.username.localeCompare(b.username)
+      )
+      .filter((m) => {
       if (domainFilter !== "all" && m.domain !== domainFilter) return false;
       if (!q) return true;
       return `${m.username} ${m.display_name} ${m.domain}`.toLowerCase().includes(q);
-    });
-  }, [store.mailboxes, search, domainFilter]);
+      });
+  }, [store.mailboxes, search, domainFilter, sortBy]);
 
   // Always render the drawer from live store data, not a stale snapshot.
   const inspected = inspectedName
@@ -155,13 +172,20 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
   );
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-4">
+    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <div className="relative min-w-0 flex-1 sm:flex-none">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search…" aria-label="Search mailboxes" className="min-h-10 w-full rounded-lg sm:w-64 border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-2 pr-3 pl-8 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search…" aria-label="Search mailboxes" className="min-h-10 w-full rounded-lg sm:w-64 border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-2 pr-10 pl-8 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
+            {search && (
+              <button type="button" onClick={() => setSearch("")} aria-label="Clear search" className="absolute top-1/2 right-0 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)]"><X className="h-3.5 w-3.5" /></button>
+            )}
           </div>
+          <select aria-label="Sort mailboxes" value={sortBy} onChange={(e) => setSortBy(e.target.value as "name" | "quota")} className="min-h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25">
+            <option value="name">Sort: name</option>
+            <option value="quota">Sort: quota used</option>
+          </select>
           <select aria-label="Filter by domain" value={domainFilter} onChange={(e) => setDomainFilter(e.target.value)} className="min-h-10 min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 font-mono text-xs sm:flex-none text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25">
             <option value="all">All domains ({store.domains.length})</option>
             {store.domains.map((d) => (
@@ -174,17 +198,76 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
           onClick={() => setAddOpen(true)}
           disabled={store.domains.length === 0}
           title={store.domains.length === 0 ? "Create a domain first" : undefined}
-          className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50 sm:w-auto"
+          className="mx-btn mx-btn-primary w-full sm:w-auto"
         >
           <Plus className="h-3.5 w-3.5" /> Add Mailbox
         </button>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+      <p aria-live="polite" className="text-xs text-[var(--text-muted)]">
+        {filtered.length} of {store.mailboxes.length} mailboxes
+      </p>
+
+      {/* Mobile: stacked cards, no horizontal scroll */}
+      <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] md:hidden">
+        {filtered.length === 0 ? (
+          <div className="px-4 py-8 text-center text-xs text-[var(--text-muted)]">
+            {store.mailboxes.length === 0
+              ? store.domains.length === 0
+                ? "No mailboxes yet. Create a domain first, then add mailboxes."
+                : "No mailboxes yet."
+              : "No mailboxes match your search/filter."}
+          </div>
+        ) : (
+          <ul className="divide-y divide-[var(--border-hairline)]">
+            {filtered.map((mb) => {
+              const pct = Math.min(100, Math.round((mb.used_bytes / Math.max(1, mb.quota_bytes)) * 100));
+              return (
+                <li key={mb.username} className="flex items-stretch gap-1 px-3.5 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() => { setInspectedName(mb.username); setGeneratedSecret(null); }}
+                    aria-label={`Open mailbox ${mb.username}`}
+                    className="min-w-0 flex-1 py-0.5 text-left"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${avatarColorClass(mb.display_name || mb.username)}`}>
+                        {getInitials(mb.display_name || mb.username)}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block font-mono text-xs font-semibold break-all text-[var(--text-primary)]">{mb.username}</span>
+                        <span className="block truncate text-[11px] text-[var(--text-muted)]">{mb.display_name}</span>
+                      </span>
+                      <span className={`ml-auto shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${mb.active ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300" : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"}`}>
+                        {mb.active ? "Active" : "Suspended"}
+                      </span>
+                    </span>
+                    <span className="mt-2 block">
+                      <span className="flex items-center justify-between font-mono text-[11px]">
+                        <span className="text-[var(--text-primary)]">{formatBytes(mb.used_bytes)}</span>
+                        <span className="text-[var(--text-muted)]">/ {formatBytes(mb.quota_bytes)} ({pct}%)</span>
+                      </span>
+                      <span role="progressbar" aria-label={`Quota used ${pct}%`} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} className="mt-1 block h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                        <span className={`block h-full rounded-full ${pct >= 80 ? "bg-amber-500" : "bg-[var(--accent)]"}`} style={{ width: `${pct}%` }} />
+                      </span>
+                    </span>
+                    <span className="mt-2 block">{protocolBadges(mb)}</span>
+                  </button>
+                  <button type="button" onClick={() => void handleDelete(mb.username)} aria-label={`Delete mailbox ${mb.username}`} className="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center self-start rounded-lg text-[var(--text-muted)] transition-colors hover:bg-rose-500/10 hover:text-rose-600">
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      <div className="hidden overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] md:block">
         <div className="overflow-x-auto">
             <table className="w-full min-w-[680px] text-left text-xs">
           <thead>
-            <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px] font-semibold text-[var(--text-muted)]">
+            <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[11px] font-semibold tracking-wide text-[var(--text-secondary)] uppercase">
               <th className="px-4 py-2.5 sm:px-5">Mailbox</th>
               <th className="px-3 py-2.5">Quota</th>
               <th className="px-3 py-2.5">Protocols</th>
@@ -195,7 +278,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
           <tbody className="divide-y divide-[var(--border-hairline)]">
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={5} className="py-12 text-center text-xs text-[var(--text-muted)]">
+                <td colSpan={5} className="py-8 text-center text-xs text-[var(--text-muted)]">
                   {store.mailboxes.length === 0
                     ? store.domains.length === 0
                       ? "No mailboxes yet. Create a domain first, then add mailboxes."
@@ -215,7 +298,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
                           {getInitials(mb.display_name || mb.username)}
                         </div>
                         <div>
-                          <div className="font-mono text-xs font-semibold break-all text-[var(--text-primary)]">{mb.username}</div>
+                          <button type="button" onClick={(e) => { e.stopPropagation(); setInspectedName(mb.username); setGeneratedSecret(null); }} aria-label={`Open mailbox ${mb.username}`} className="min-h-10 text-left font-mono text-xs font-semibold break-all text-[var(--text-primary)] hover:text-[var(--accent-text)] hover:underline">{mb.username}</button>
                           <div className="text-[11px] text-[var(--text-muted)]">{mb.display_name}</div>
                         </div>
                       </div>
@@ -226,7 +309,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
                           <span className="text-[var(--text-primary)]">{formatBytes(mb.used_bytes)}</span>
                           <span className="text-[var(--text-muted)]">/ {formatBytes(mb.quota_bytes)} ({pct}%)</span>
                         </div>
-                        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+                        <div role="progressbar" aria-label={`Quota used ${pct}%`} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                           <div className={`h-full rounded-full ${highUsage ? "bg-amber-500" : "bg-[var(--accent)]"}`} style={{ width: `${pct}%` }} />
                         </div>
                       </div>
@@ -245,7 +328,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
                       </div>
                     </td>
                     <td className="px-4 py-3 sm:px-5 text-right">
-                      <button type="button" onClick={(e) => { e.stopPropagation(); void handleDelete(mb.username); }} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600" title="Delete mailbox">
+                      <button type="button" onClick={(e) => { e.stopPropagation(); void handleDelete(mb.username); }} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600" title="Delete mailbox" aria-label={`Delete mailbox ${mb.username}`}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </td>
@@ -259,18 +342,18 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
       </div>
 
       {inspected && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/30 backdrop-blur-[1px]" role="dialog" aria-modal="true" aria-label={`Mailbox ${inspected.username}`} onClick={() => setInspectedName(null)}>
-          <div onClick={(e) => e.stopPropagation()} className="flex h-dvh w-full max-w-md flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-lg">
-            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-4 sm:px-5">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/30 backdrop-blur-[1px] sm:items-stretch sm:justify-end" role="dialog" aria-modal="true" aria-label={`Mailbox ${inspected.username}`} onClick={() => setInspectedName(null)}>
+          <div onClick={(e) => e.stopPropagation()} className="mx-pop flex max-h-[92dvh] w-full flex-col rounded-t-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-sm sm:h-dvh sm:max-h-none sm:max-w-md sm:rounded-none sm:border-y-0 sm:border-r-0">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-3">
               <div className="min-w-0">
                 <h2 className="font-mono text-sm font-semibold break-all text-[var(--text-primary)]">{inspected.username}</h2>
                 <p className="text-xs text-[var(--text-muted)]">{inspected.display_name}</p>
               </div>
-              <button type="button" onClick={() => setInspectedName(null)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"><X className="h-4 w-4" /></button>
+              <button type="button" onClick={() => setInspectedName(null)} aria-label="Close mailbox details" className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"><X className="h-4 w-4" /></button>
             </div>
 
-            <div className="min-h-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto p-4 sm:p-5 text-xs">
-              <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
+            <div className="min-h-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto p-3.5 text-xs">
+              <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-[var(--text-primary)]">Quota</span>
                   <span className="font-mono text-[var(--text-secondary)]">{formatBytes(inspected.used_bytes)} / {formatBytes(inspected.quota_bytes)}</span>
@@ -283,18 +366,21 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
 
               <MailboxFeatures key={inspected.username} mailbox={inspected} store={store} />
 
-              <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
+              <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
                 <div className="mb-2 flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
                   <KeyRound className="h-3.5 w-3.5 text-[var(--accent)]" /> App Passwords
                   <InfoTip label="About app passwords" text="For mail clients (IMAP/SMTP/DAV). The secret is shown once — copy it when created." />
                 </div>
                 <div className="flex gap-2">
-                  <input value={appPwLabel} onChange={(e) => setAppPwLabel(e.target.value)} placeholder="Label, e.g. Thunderbird" className="min-h-10 min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 text-xs outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
+                  <input value={appPwLabel} onChange={(e) => setAppPwLabel(e.target.value)} placeholder="Label, e.g. Thunderbird" aria-label="App password label" className="min-h-10 min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 text-xs outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
                   <button type="button" onClick={() => void handleGenerateAppPassword()} disabled={busy || !appPwLabel.trim()} className="rounded-lg bg-[var(--accent)] min-h-10 px-3 py-2 font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 transition-colors">Create</button>
                 </div>
                 {generatedSecret && (
-                  <div className="mt-2.5 rounded-lg border border-emerald-500/25 bg-emerald-500/10 p-2.5 font-mono text-[11px] break-all text-emerald-800 dark:text-emerald-200">
-                    Copy now, it will not be shown again: <span className="font-semibold">{generatedSecret}</span>
+                  <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 p-2.5 font-mono text-[11px] break-all text-emerald-800 dark:text-emerald-200">
+                    <span className="min-w-0 flex-1">Copy now, it will not be shown again: <span className="font-semibold">{generatedSecret}</span></span>
+                    <button type="button" aria-label="Copy app password" onClick={() => { void navigator.clipboard?.writeText(generatedSecret).then(() => { setCopiedSecret(true); window.setTimeout(() => setCopiedSecret(false), 1500); }).catch(() => store.notify("Copy failed", "error")); }} className="-my-1 inline-flex min-h-10 shrink-0 items-center gap-1 rounded-lg px-2 font-sans font-semibold hover:bg-emerald-500/10">
+                      {copiedSecret ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{copiedSecret ? "Copied" : "Copy"}
+                    </button>
                   </div>
                 )}
                 <div className="mt-3 space-y-1.5">
@@ -309,7 +395,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
                             <div className="font-medium text-[var(--text-primary)]">{ap.label}</div>
                             <div className="font-mono text-[10px] text-[var(--text-muted)]">{ap.protocols.join(" · ")}{ap.active ? "" : " · inactive"}</div>
                           </div>
-                          <button type="button" onClick={() => void handleRevokeAppPassword(ap.id, ap.label)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600" title="Revoke app password">
+                          <button type="button" onClick={() => void handleRevokeAppPassword(ap.id, ap.label)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600" title="Revoke app password" aria-label={`Revoke app password ${ap.label}`}>
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
@@ -336,7 +422,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
                 </div>
               </div>
 
-              <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
+              <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="flex items-center font-semibold text-[var(--text-primary)]">Client Settings<InfoTip label="About client settings" text="Host is this panel’s hostname. If your mail hostname differs, use the one from the DNS page." /></span>
                   <button
@@ -368,34 +454,40 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
       )}
 
       {addOpen && (
-        <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/35 backdrop-blur-[1px] sm:items-center sm:p-4" onClick={() => setAddOpen(false)}>
-          <form onSubmit={handleCreate} onClick={(e) => e.stopPropagation()} className="max-h-full w-full max-w-md overflow-y-auto border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-lg sm:max-h-[90vh] sm:rounded-xl sm:p-5">
-            <div className="mb-4 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/35 backdrop-blur-[1px] sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label="New mailbox" onClick={() => setAddOpen(false)}>
+          <form onSubmit={handleCreate} onClick={(e) => e.stopPropagation()} className="mx-pop max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-sm sm:max-h-[90vh] sm:rounded-xl sm:pb-4">
+            <div className="mb-3 flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">New Mailbox</h2>
-              <button type="button" onClick={() => setAddOpen(false)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)]"><X className="h-4 w-4" /></button>
+              <button type="button" onClick={() => setAddOpen(false)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]" aria-label="Close"><X className="h-4 w-4" /></button>
             </div>
             <div className="space-y-3 text-xs">
               <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
-                <input required placeholder="local-part" value={localPart} onChange={(e) => setLocalPart(e.target.value)} className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] min-h-10 px-3 py-2 font-mono outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
-                <select value={domain} onChange={(e) => setDomain(e.target.value)} className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] min-h-10 px-3 py-2 font-mono outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25">
+                <label className="block"><span className="mx-label">Local part</span><input required autoFocus placeholder="local-part" autoComplete="off" autoCapitalize="none" spellCheck={false} pattern="[A-Za-z0-9._%+\-]+" title="Letters, numbers, dots, underscores, hyphens" value={localPart} onChange={(e) => setLocalPart(e.target.value)} className="mx-input font-mono" /></label>
+                <label className="block"><span className="mx-label">Domain</span><select value={domain} onChange={(e) => setDomain(e.target.value)} className="mx-input font-mono">
                   {store.domains.map((d) => <option key={d.domain} value={d.domain}>@{d.domain}</option>)}
-                </select>
+                </select></label>
               </div>
-              <input placeholder="Display name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] min-h-10 px-3 py-2 outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
+              <label className="block"><span className="mx-label">Display name</span><input placeholder="Display name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="mx-input" /></label>
               <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
-                <input required type="password" placeholder="Initial password" value={password} onChange={(e) => setPassword(e.target.value)} className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] min-h-10 px-3 py-2 outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
-                <label className="flex items-center gap-2 text-[var(--text-secondary)]">
-                  <input type="number" min={1} max={1000} value={quotaGb} onChange={(e) => setQuotaGb(Number(e.target.value))} className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] min-h-10 px-3 py-2 font-mono outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
-                  GB quota
+                <label className="block"><span className="mx-label">Initial password</span>
+                  <span className="relative block">
+                    <input required type={showPassword ? "text" : "password"} placeholder="Initial password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className="mx-input pr-11" />
+                    <button type="button" onClick={() => setShowPassword((v) => !v)} aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} className="absolute top-1/2 right-0 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </span>
+                </label>
+                <label className="block"><span className="mx-label">Quota (GB)</span>
+                  <input type="number" min={1} max={1000} value={quotaGb} onChange={(e) => setQuotaGb(Math.max(0, Number(e.target.value) || 0))} className="mx-input font-mono" />
                 </label>
               </div>
               <label className="flex min-h-10 items-center gap-2 text-[var(--text-secondary)]">
                 <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Active
               </label>
             </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button type="button" onClick={() => setAddOpen(false)} className="rounded-lg border border-[var(--border-hairline)] min-h-10 px-3.5 py-2 font-medium text-[var(--text-secondary)]">Cancel</button>
-              <button type="submit" disabled={busy} className="rounded-lg bg-[var(--accent)] min-h-10 px-4 py-2 font-medium text-white disabled:opacity-50">{busy ? "Creating…" : "Create"}</button>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setAddOpen(false)} className="mx-btn mx-btn-outline">Cancel</button>
+              <button type="submit" disabled={busy} className="mx-btn mx-btn-primary">{busy ? "Creating…" : "Create"}</button>
             </div>
           </form>
         </div>

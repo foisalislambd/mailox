@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { KeyRound, Pencil, Plus, ShieldCheck, Trash2,
+import { Check, Copy, KeyRound, Pencil, Plus, ShieldCheck, Trash2,
   Info,
 } from "lucide-react";
 import { ensureCsrfToken, getStoredApiKey, mailoxApi } from "../../lib/api";
@@ -10,26 +10,42 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-function InfoTip({ text, label = "More info" }: { text: string; label?: string }) {
+function InfoTip({ text, label = "More info", end = false }: { text: string; label?: string; end?: boolean }) {
   return (
-    <span className="group relative inline-flex shrink-0 align-middle">
+    <span className="mx-tip shrink-0 align-middle">
       <button
         type="button"
         aria-label={label}
-        className="-my-2 inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent-text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+        className="-my-2 -mx-1 inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent-text)]"
       >
-        <Info className="h-4 w-4" />
+        <Info className="h-3.5 w-3.5" />
       </button>
-      <span
-        role="tooltip"
-        className="pointer-events-none absolute top-full left-0 z-30 mt-1 w-60 max-w-[75vw] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-left text-[11px] leading-relaxed font-normal whitespace-normal text-[var(--text-secondary)] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
-      >
+      <span role="tooltip" className={`mx-tip-bubble${end ? " mx-tip-bubble-end" : ""}`}>
         {text}
       </span>
     </span>
   );
 }
 
+
+function CopyBtn({ value, label, notify }: { value: string; label: string; notify: (t: string, tone: "error") => void }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={() => {
+        void navigator.clipboard?.writeText(value)
+          .then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1500); })
+          .catch(() => notify("Copy failed — select the value and copy it manually", "error"));
+      }}
+      className="-my-1 inline-flex min-h-10 shrink-0 items-center gap-1 rounded-lg px-2 font-sans text-[11px] font-semibold hover:bg-emerald-500/10"
+    >
+      {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+      {copied ? "Copied" : "Copy"}
+    </button>
+  );
+}
 
 // Endpoints that exist in the backend but have no mailoxApi method yet
 // (TOTP verify/delete, API-key creation, own-password change). Call them
@@ -61,10 +77,9 @@ async function directRequest<T>(path: string, method: "POST" | "DELETE", body?: 
   return (await res.json()) as T;
 }
 
-const inputCls =
-  "min-h-10 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] min-h-10 px-2.5 py-2 font-mono outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25";
-const sectionCls = "overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]";
-const sectionHeadCls = "border-b border-[var(--border-hairline)] px-4 py-3.5 sm:px-5";
+const inputCls = "mx-input min-h-10 font-mono text-xs";
+const sectionCls = "mx-card overflow-hidden";
+const sectionHeadCls = "border-b border-[var(--border-hairline)] px-3.5 py-3";
 
 interface TotpEnrollment {
   username: string;
@@ -176,6 +191,8 @@ export function AccessView({ store }: { store: MailoxStore }) {
     setAdminActive(admin.active);
     setAdminPassword("");
     store.notify(`Editing ${username}: enter a password to save (the API requires it on every save)`, "info");
+    document.getElementById("admin-form")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    window.setTimeout(() => document.getElementById("admin-password")?.focus(), 300);
   };
 
   const handleCreateOAuth = (e: React.FormEvent) => {
@@ -283,7 +300,7 @@ export function AccessView({ store }: { store: MailoxStore }) {
   };
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-4">
+    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3">
       {/* Admins */}
       <section className={sectionCls}>
         <div className={sectionHeadCls}>
@@ -292,57 +309,57 @@ export function AccessView({ store }: { store: MailoxStore }) {
             <InfoTip label="About admins" text="Super admins see everything; domain admins are limited to their allowed domains (empty = all). Saving an admin always requires a password." />
           </h2>
         </div>
-        <form onSubmit={handleSaveAdmin} className="flex flex-col gap-2 border-b border-[var(--border-hairline)] p-4 text-xs sm:flex-row sm:flex-wrap sm:items-center">
-          <input required value={adminUsername} onChange={(e) => setAdminUsername(e.target.value)} placeholder="Username" className={`${inputCls} w-full sm:w-44`} />
-          <input required type="password" value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} placeholder={editingAdmin ? "New password (required to save)" : "Password"} className={`${inputCls} w-full font-sans sm:w-52`} />
-          <select aria-label="Admin role" value={adminRole} onChange={(e) => setAdminRole(e.target.value as AdminRole)} className={inputCls}>
+        <form id="admin-form" onSubmit={handleSaveAdmin} className="flex flex-col gap-2 border-b border-[var(--border-hairline)] p-3.5 text-xs sm:flex-row sm:flex-wrap sm:items-center">
+          <input required value={adminUsername} onChange={(e) => setAdminUsername(e.target.value)} placeholder="Username" aria-label="Username" className={`${inputCls} w-full sm:w-44`} />
+          <input id="admin-password" required type="password" autoComplete="new-password" aria-label="Admin password" value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} placeholder={editingAdmin ? "New password (required to save)" : "Password"} className={`${inputCls} w-full font-sans sm:w-52`} />
+          <select aria-label="Admin role" value={adminRole} onChange={(e) => setAdminRole(e.target.value as AdminRole)} className={`${inputCls} sm:w-auto`}>
             <option value="domain_admin">domain_admin</option>
             <option value="super_admin">super_admin</option>
           </select>
-          <input value={adminDomains} onChange={(e) => setAdminDomains(e.target.value)} placeholder="Allowed domains (empty = all)" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[240px]`} />
+          <input value={adminDomains} onChange={(e) => setAdminDomains(e.target.value)} placeholder="Allowed domains (empty = all)" aria-label="Allowed domains (empty = all)" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[240px]`} />
           <label className="flex min-h-10 items-center gap-1.5 text-[var(--text-secondary)]">
             <input type="checkbox" checked={adminActive} onChange={(e) => setAdminActive(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Active
           </label>
-          <button type="submit" disabled={busy} className="inline-flex min-h-10 w-full items-center justify-center gap-1 rounded-lg bg-[var(--accent)] px-3.5 py-2 font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50 sm:w-auto">
+          <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto">
             <Plus className="h-3.5 w-3.5" /> {editingAdmin ? "Save Admin" : "Add Admin"}
           </button>
           {editingAdmin && (
-            <button type="button" onClick={() => { setEditingAdmin(null); setAdminUsername(""); setAdminPassword(""); setAdminDomains(""); }} className="rounded-lg border border-[var(--border-hairline)] min-h-10 px-3 py-2 font-medium text-[var(--text-secondary)]">Cancel edit</button>
+            <button type="button" onClick={() => { setEditingAdmin(null); setAdminUsername(""); setAdminPassword(""); setAdminDomains(""); }} className="mx-btn mx-btn-ghost w-full sm:w-auto">Cancel edit</button>
           )}
         </form>
         <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] text-left text-xs">
+            <table className="mx-table w-full min-w-[680px] text-xs">
           <thead>
-            <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px] font-semibold text-[var(--text-muted)]">
-              <th className="px-4 py-2.5 sm:px-5">Username</th>
-              <th className="px-3 py-2.5">Role</th>
-              <th className="px-3 py-2.5">Domains</th>
-              <th className="px-3 py-2.5">Status</th>
-              <th className="px-4 py-2.5 sm:px-5 text-right">Actions</th>
+            <tr className="bg-[var(--bg-canvas)]">
+              <th>Username</th>
+              <th>Role</th>
+              <th scope="col" className="hidden md:table-cell">Domains</th>
+              <th>Status</th>
+              <th className="text-right">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[var(--border-hairline)]">
+          <tbody>
             {store.admins.length === 0 ? (
-              <tr><td colSpan={5} className="py-12 text-center text-xs text-[var(--text-muted)]">No admin users returned by the API.</td></tr>
+              <tr><td colSpan={5} className="py-10 text-center text-xs text-[var(--text-muted)]">No admin users returned by the API.</td></tr>
             ) : (
               store.admins.map((a) => (
                 <tr key={a.username}>
-                  <td className="px-4 py-3 sm:px-5 font-mono font-semibold text-[var(--text-primary)]">{a.username}</td>
-                  <td className="px-3 py-3 font-mono text-[var(--accent-text)]">{a.role}</td>
-                  <td className="px-3 py-3 font-mono text-[var(--text-secondary)]">{a.allowed_domains.length ? a.allowed_domains.join(", ") : "All (*)"}</td>
-                  <td className="px-3 py-3">
-                    <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${a.active ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"}`}>
+                  <td className="font-mono font-semibold text-[var(--text-primary)]">{a.username}</td>
+                  <td className="font-mono text-[var(--accent-text)]">{a.role}</td>
+                  <td className="hidden font-mono break-all text-[var(--text-secondary)] md:table-cell">{a.allowed_domains.length ? a.allowed_domains.join(", ") : "All (*)"}</td>
+                  <td>
+                    <span className={`mx-badge ${a.active ? "bg-success-500/10 text-emerald-700 dark:text-emerald-300" : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"}`}>
                       {a.active ? "Active" : "Inactive"}
                     </span>
                   </td>
-                  <td className="px-4 py-3 sm:px-5 text-right">
-                    <button type="button" onClick={() => startEditAdmin(a.username)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]" title="Edit admin">
+                  <td className="text-right">
+                    <button type="button" onClick={() => startEditAdmin(a.username)} className="mx-icon-btn text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]" title="Edit admin" aria-label={`Edit admin ${a.username}`}>
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
                     <button
                       type="button"
-                      title="Delete admin"
-                      className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600"
+                      title="Delete admin" aria-label={`Delete admin ${a.username}`}
+                      className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500"
                       onClick={() => {
                         if (!window.confirm(`Delete admin ${a.username}?`)) return;
                         void run("Failed to delete admin", async () => {
@@ -364,33 +381,33 @@ export function AccessView({ store }: { store: MailoxStore }) {
       </section>
 
       {/* TOTP + own password */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <section className={sectionCls}>
           <div className={sectionHeadCls}>
             <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
-              <ShieldCheck className="h-4 w-4 text-emerald-500" /> Two-Factor (TOTP)
+              <ShieldCheck className="h-4 w-4 text-success-500" /> Two-Factor (TOTP)
               <InfoTip label="About two-factor" text="Enroll a user, add the secret/otpauth URI to an authenticator app, then verify a code to activate it." />
             </h3>
           </div>
-          <div className="space-y-3 p-4 text-xs">
+          <div className="space-y-3 p-3.5 text-xs">
             <div className="flex flex-wrap items-center gap-2">
-              <input value={totpUsername} onChange={(e) => setTotpUsername(e.target.value)} placeholder="Username" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[180px]`} />
-              <button type="button" onClick={handleEnrollTotp} disabled={busy || !totpUsername.trim()} className="min-h-10 flex-1 rounded-lg bg-[var(--accent)] px-3.5 py-2 font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50 sm:flex-none">Enroll</button>
-              <button type="button" onClick={handleDeleteTotp} disabled={busy || !totpUsername.trim()} className="min-h-10 flex-1 rounded-lg border border-[var(--border-strong)] px-3.5 py-2 font-medium text-[var(--text-primary)] transition-colors hover:bg-rose-500/10 hover:text-rose-600 disabled:opacity-50 sm:flex-none">Remove 2FA</button>
+              <input value={totpUsername} onChange={(e) => setTotpUsername(e.target.value)} placeholder="Username" aria-label="Username" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[180px]`} />
+              <button type="button" onClick={handleEnrollTotp} disabled={busy || !totpUsername.trim()} className="mx-btn mx-btn-primary flex-1 sm:flex-none">Enroll</button>
+              <button type="button" onClick={handleDeleteTotp} disabled={busy || !totpUsername.trim()} className="mx-btn mx-btn-outline flex-1 hover:bg-error-500/10 hover:text-error-500 sm:flex-none">Remove 2FA</button>
             </div>
             {enrollment && (
-              <div className="space-y-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 p-3 font-mono text-[11px] break-all text-emerald-800 dark:text-emerald-200">
+              <div className="space-y-2 rounded-lg border border-success-500/30 bg-success-500/10 p-3 font-mono text-[11px] break-all text-emerald-800 dark:text-emerald-200">
                 <div>User: <span className="font-semibold">{enrollment.username}</span></div>
-                <div>Secret (base32): <span className="font-semibold">{enrollment.secret_base32}</span></div>
-                <div>otpauth URI: <span className="font-semibold">{enrollment.otpauth_uri}</span></div>
+                <div className="flex items-start justify-between gap-2"><span className="min-w-0">Secret (base32): <span className="font-semibold">{enrollment.secret_base32}</span></span><CopyBtn value={enrollment.secret_base32} label="Copy TOTP secret" notify={store.notify} /></div>
+                <div className="flex items-start justify-between gap-2"><span className="min-w-0">otpauth URI: <span className="font-semibold">{enrollment.otpauth_uri}</span></span><CopyBtn value={enrollment.otpauth_uri} label="Copy otpauth URI" notify={store.notify} /></div>
                 {enrollment.recovery_codes.length > 0 && (
-                  <div>Recovery codes (save these): <span className="font-semibold">{enrollment.recovery_codes.join(" · ")}</span></div>
+                  <div className="flex items-start justify-between gap-2"><span className="min-w-0">Recovery codes (save these): <span className="font-semibold">{enrollment.recovery_codes.join(" · ")}</span></span><CopyBtn value={enrollment.recovery_codes.join("\n")} label="Copy recovery codes" notify={store.notify} /></div>
                 )}
               </div>
             )}
             <div className="flex flex-wrap items-center gap-2">
-              <input value={totpCode} onChange={(e) => setTotpCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" className={`${inputCls} w-full sm:w-36`} />
-              <button type="button" onClick={handleVerifyTotp} disabled={busy || !totpUsername.trim() || !totpCode.trim()} className="min-h-10 flex-1 rounded-lg border border-[var(--border-strong)] px-3.5 py-2 font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 sm:flex-none">Verify code</button>
+              <input value={totpCode} onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" aria-label="6-digit code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" className={`${inputCls} w-full sm:w-36`} />
+              <button type="button" onClick={handleVerifyTotp} disabled={busy || !totpUsername.trim() || !totpCode.trim()} className="mx-btn mx-btn-outline flex-1 sm:flex-none">Verify code</button>
               {totpVerified === true && <span className="font-medium text-emerald-700 dark:text-emerald-400">Verified ✓</span>}
               {totpVerified === false && <span className="font-medium text-rose-700 dark:text-rose-400">Not verified</span>}
             </div>
@@ -404,45 +421,45 @@ export function AccessView({ store }: { store: MailoxStore }) {
               <InfoTip label="About your password" text="Changes the signed-in account’s password. New password: at least 10 characters." />
             </h3>
           </div>
-          <form onSubmit={handleChangePassword} className="flex flex-col gap-2 p-4 text-xs sm:flex-row sm:flex-wrap sm:items-center">
-            <input required type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} placeholder="Current password" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[180px] font-sans`} />
-            <input required type="password" minLength={10} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="New password (min 10 chars)" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[180px] font-sans`} />
-            <button type="submit" disabled={busy} className="min-h-10 w-full rounded-lg bg-[var(--accent)] px-3.5 py-2 font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50 sm:w-auto">Change</button>
+          <form onSubmit={handleChangePassword} className="flex flex-col gap-2 p-3.5 text-xs sm:flex-row sm:flex-wrap sm:items-center">
+            <input required type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} placeholder="Current password" aria-label="Current password" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[180px] font-sans`} />
+            <input required type="password" autoComplete="new-password" minLength={10} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="New password (min 10 chars)" aria-label="New password (min 10 chars)" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[180px] font-sans`} />
+            <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto">Change</button>
           </form>
         </section>
       </div>
 
       {/* OAuth + App passwords */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <section className={sectionCls}>
           <div className={sectionHeadCls}>
-            <h3 className="text-sm font-semibold text-[var(--text-primary)]">OAuth Clients ({store.oauthClients.length})</h3>
+            <h3 className="flex items-center text-sm font-semibold text-[var(--text-primary)]">OAuth Clients ({store.oauthClients.length})<InfoTip label="About OAuth clients" text="The client secret is shown once at creation — copy it then." /></h3>
           </div>
-          <form onSubmit={handleCreateOAuth} className="space-y-2 border-b border-[var(--border-hairline)] p-4 text-xs">
-            <input required value={oauthName} onChange={(e) => setOauthName(e.target.value)} placeholder="Client name" className={`${inputCls} w-full font-sans`} />
-            <input value={oauthRedirects} onChange={(e) => setOauthRedirects(e.target.value)} placeholder="Redirect URIs, comma-separated" className={`${inputCls} w-full`} />
+          <form onSubmit={handleCreateOAuth} className="space-y-2 border-b border-[var(--border-hairline)] p-3.5 text-xs">
+            <input required value={oauthName} onChange={(e) => setOauthName(e.target.value)} placeholder="Client name" aria-label="Client name" className={`${inputCls} w-full font-sans`} />
+            <input value={oauthRedirects} onChange={(e) => setOauthRedirects(e.target.value)} placeholder="Redirect URIs, comma-separated" aria-label="Redirect URIs, comma-separated" className={`${inputCls} w-full`} />
             <div className="flex flex-col gap-2 sm:flex-row">
-              <input value={oauthScopes} onChange={(e) => setOauthScopes(e.target.value)} placeholder="Scopes, comma-separated" className={`${inputCls} min-w-0 flex-1`} />
-              <button type="submit" disabled={busy} className="inline-flex min-h-10 w-full items-center justify-center gap-1 rounded-lg bg-[var(--accent)] px-3.5 py-2 font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50 sm:w-auto"><Plus className="h-3.5 w-3.5" /> Create</button>
+              <input value={oauthScopes} onChange={(e) => setOauthScopes(e.target.value)} placeholder="Scopes, comma-separated" aria-label="Scopes, comma-separated" className={`${inputCls} min-w-0 flex-1`} />
+              <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto"><Plus className="h-3.5 w-3.5" /> Create</button>
             </div>
             {newClientSecret && (
-              <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 p-2.5 font-mono text-[11px] break-all text-emerald-800 dark:text-emerald-200">
-                Client ID: <span className="font-semibold">{newClientSecret.clientId}</span><br />
-                Client secret (copy now): <span className="font-semibold">{newClientSecret.secret}</span>
+              <div className="rounded-lg border border-success-500/30 bg-success-500/10 p-2.5 font-mono text-[11px] break-all text-emerald-800 dark:text-emerald-200">
+                <div className="flex items-start justify-between gap-2"><span className="min-w-0">Client ID: <span className="font-semibold">{newClientSecret.clientId}</span></span><CopyBtn value={newClientSecret.clientId} label="Copy client ID" notify={store.notify} /></div>
+                <div className="flex items-start justify-between gap-2"><span className="min-w-0">Client secret (copy now): <span className="font-semibold">{newClientSecret.secret}</span></span><CopyBtn value={newClientSecret.secret} label="Copy client secret" notify={store.notify} /></div>
               </div>
             )}
           </form>
           <div className="divide-y divide-[var(--border-hairline)] text-xs">
             {store.oauthClients.length === 0 ? (
-              <div className="py-10 text-center text-[var(--text-muted)]">No OAuth clients yet.</div>
+              <div className="py-8 text-center text-[var(--text-muted)]">No OAuth clients yet.</div>
             ) : (
               store.oauthClients.map((c) => (
-                <div key={c.client_id} className="flex items-start justify-between gap-3 px-4 py-3.5 sm:px-5">
+                <div key={c.client_id} className="flex items-start justify-between gap-3 px-3.5 py-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-[var(--text-primary)]">{c.name}</span>
                       <span className="font-mono text-[11px] text-[var(--text-muted)]">{c.client_id}</span>
-                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${c.active ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"}`}>{c.active ? "Active" : "Inactive"}</span>
+                      <span className={`mx-badge ${c.active ? "bg-success-500/10 text-emerald-700 dark:text-emerald-300" : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"}`}>{c.active ? "Active" : "Inactive"}</span>
                     </div>
                     <div className="mt-1 font-mono text-[11px] break-all text-[var(--text-secondary)]">
                       Scopes: {c.allowed_scopes.length ? c.allowed_scopes.join(" · ") : "—"}
@@ -453,8 +470,8 @@ export function AccessView({ store }: { store: MailoxStore }) {
                   </div>
                   <button
                     type="button"
-                    title="Delete OAuth client"
-                    className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600"
+                    title="Delete OAuth client" aria-label={`Delete OAuth client ${c.name}`}
+                    className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500"
                     onClick={() => {
                       if (!window.confirm(`Delete OAuth client ${c.name}?`)) return;
                       void run("Failed to delete OAuth client", async () => {
@@ -476,29 +493,30 @@ export function AccessView({ store }: { store: MailoxStore }) {
           <div className={sectionHeadCls}>
             <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
               <KeyRound className="h-4 w-4 text-[var(--accent)]" /> App Passwords ({store.appPasswords.length})
+              <InfoTip label="About app passwords" text="Per-mailbox passwords for IMAP, SMTP and DAV clients. Shown once at creation." />
             </h3>
           </div>
-          <form onSubmit={handleCreateAppPassword} className="space-y-2 border-b border-[var(--border-hairline)] p-4 text-xs">
+          <form onSubmit={handleCreateAppPassword} className="space-y-2 border-b border-[var(--border-hairline)] p-3.5 text-xs">
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
               <select aria-label="Mailbox" value={appPwMailbox} onChange={(e) => setAppPwMailbox(e.target.value)} disabled={store.mailboxes.length === 0} className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[200px] disabled:opacity-50`}>
                 {store.mailboxes.length === 0 && <option value="">No mailboxes yet</option>}
                 {store.mailboxes.map((m) => <option key={m.username} value={m.username}>{m.username}</option>)}
               </select>
-              <input required value={appPwLabel} onChange={(e) => setAppPwLabel(e.target.value)} placeholder="Label, e.g. Thunderbird" className={`${inputCls} min-w-0 flex-1 font-sans`} />
-              <button type="submit" disabled={busy || !appPwMailbox} className="inline-flex min-h-10 w-full items-center justify-center gap-1 rounded-lg bg-[var(--accent)] px-3.5 py-2 font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50 sm:w-auto"><Plus className="h-3.5 w-3.5" /> Create</button>
+              <input required value={appPwLabel} onChange={(e) => setAppPwLabel(e.target.value)} placeholder="Label, e.g. Thunderbird" aria-label="Label, e.g. Thunderbird" className={`${inputCls} min-w-0 flex-1 font-sans`} />
+              <button type="submit" disabled={busy || !appPwMailbox} className="mx-btn mx-btn-primary w-full sm:w-auto"><Plus className="h-3.5 w-3.5" /> Create</button>
             </div>
             {newAppSecret && (
-              <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 p-2.5 font-mono text-[11px] break-all text-emerald-800 dark:text-emerald-200">
-                App password (copy now): <span className="font-semibold">{newAppSecret}</span>
+              <div className="rounded-lg border border-success-500/30 bg-success-500/10 p-2.5 font-mono text-[11px] break-all text-emerald-800 dark:text-emerald-200">
+                <span className="flex items-start justify-between gap-2"><span className="min-w-0">App password (copy now): <span className="font-semibold">{newAppSecret}</span></span><CopyBtn value={newAppSecret} label="Copy app password" notify={store.notify} /></span>
               </div>
             )}
           </form>
           <div className="divide-y divide-[var(--border-hairline)] text-xs">
             {store.appPasswords.length === 0 ? (
-              <div className="py-10 text-center text-[var(--text-muted)]">No app passwords yet.</div>
+              <div className="py-8 text-center text-[var(--text-muted)]">No app passwords yet.</div>
             ) : (
               store.appPasswords.map((ap) => (
-                <div key={ap.id} className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+                <div key={ap.id} className="flex items-center justify-between gap-3 px-3.5 py-3">
                   <div>
                     <div className="font-medium text-[var(--text-primary)]">{ap.label}</div>
                     <div className="font-mono text-[11px] break-all text-[var(--text-muted)]">{ap.mailbox_username}{ap.active ? "" : " · inactive"}</div>
@@ -511,8 +529,8 @@ export function AccessView({ store }: { store: MailoxStore }) {
                     </div>
                     <button
                       type="button"
-                      title="Revoke app password"
-                      className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600"
+                      title="Revoke app password" aria-label={`Revoke app password ${ap.label} for ${ap.mailbox_username}`}
+                      className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500"
                       onClick={() => {
                         if (!window.confirm(`Revoke app password “${ap.label}” for ${ap.mailbox_username}?`)) return;
                         void run("Failed to revoke app password", async () => {
@@ -540,24 +558,27 @@ export function AccessView({ store }: { store: MailoxStore }) {
             <InfoTip label="About API keys" text="Each key is shown once at creation — copy it then and treat it like a password." />
           </h3>
         </div>
-        <form onSubmit={handleCreateApiKey} className="flex flex-col gap-2 p-4 text-xs sm:flex-row sm:flex-wrap sm:items-center">
-          <input required value={apiKeyLabel} onChange={(e) => setApiKeyLabel(e.target.value)} placeholder="Label" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[180px] font-sans`} />
-          <input required value={apiKeyOwner} onChange={(e) => setApiKeyOwner(e.target.value)} placeholder="Owner username" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[180px]`} />
+        <form onSubmit={handleCreateApiKey} className="flex flex-col gap-2 p-3.5 text-xs sm:flex-row sm:flex-wrap sm:items-center">
+          <input required value={apiKeyLabel} onChange={(e) => setApiKeyLabel(e.target.value)} placeholder="Label" aria-label="Label" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[180px] font-sans`} />
+          <input required value={apiKeyOwner} onChange={(e) => setApiKeyOwner(e.target.value)} placeholder="Owner username" aria-label="Owner username" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[180px]`} />
           <label className="flex min-h-10 items-center gap-1.5 text-[var(--text-secondary)]">
             <input type="checkbox" checked={apiKeyReadOnly} onChange={(e) => setApiKeyReadOnly(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Read-only
           </label>
-          <input value={apiKeyExpiryDays} onChange={(e) => setApiKeyExpiryDays(e.target.value)} placeholder="Expires in days (optional)" inputMode="numeric" className={`${inputCls} w-full sm:w-[170px]`} />
-          <button type="submit" disabled={busy} className="inline-flex min-h-10 w-full items-center justify-center gap-1 rounded-lg bg-[var(--accent)] px-3.5 py-2 font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50 sm:w-auto"><Plus className="h-3.5 w-3.5" /> Create Key</button>
+          <input type="number" min={1} max={3650} value={apiKeyExpiryDays} onChange={(e) => setApiKeyExpiryDays(e.target.value)} placeholder="Expires in days (optional)" aria-label="Expires in days (optional)" inputMode="numeric" className={`${inputCls} w-full sm:w-[170px]`} />
+          <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto"><Plus className="h-3.5 w-3.5" /> Create Key</button>
         </form>
         {newApiKey && (
-          <div className="mx-4 mb-4 rounded-lg border border-emerald-500/25 bg-emerald-500/10 p-2.5 font-mono text-[11px] break-all text-emerald-800 dark:text-emerald-200">
-            API key (copy now, shown once): <span className="font-semibold">{newApiKey}</span>
+          <div className="mx-3.5 mb-3.5 rounded-lg border border-success-500/30 bg-success-500/10 p-2.5 font-mono text-[11px] break-all text-emerald-800 dark:text-emerald-200">
+            <span className="flex items-start justify-between gap-2"><span className="min-w-0">API key (copy now, shown once): <span className="font-semibold">{newApiKey}</span></span><CopyBtn value={newApiKey} label="Copy API key" notify={store.notify} /></span>
           </div>
+        )}
+        {apiKeys.length === 0 && !newApiKey && (
+          <p className="px-3.5 pb-3.5 text-xs text-[var(--text-muted)]">No API keys listed. Keys appear here for super admins.</p>
         )}
         {apiKeys.length > 0 && (
           <div className="divide-y divide-[var(--border-hairline)] border-t border-[var(--border-hairline)] text-xs">
             {apiKeys.map((k) => (
-              <div key={k.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+              <div key={k.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 hover:bg-[var(--bg-hover)]">
                 <span className="text-[var(--text-primary)]">
                   <span className="font-medium">{k.label}</span>{" "}
                   <span className="text-[var(--text-muted)]">
@@ -568,10 +589,10 @@ export function AccessView({ store }: { store: MailoxStore }) {
                   </span>
                 </span>
                 <span className="flex gap-2">
-                  <button type="button" disabled={busy} onClick={() => void run("Failed to update API key", async () => { await mailoxApi.setApiKeyActive(k.id, !k.active); await loadApiKeys(); })} className="rounded-lg border border-[var(--border-strong)] min-h-10 px-2.5 py-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 transition-colors">
+                  <button type="button" disabled={busy} onClick={() => { if (k.active && !window.confirm(`Revoke API key “${k.label}”? Clients using it will stop working.`)) return; void run("Failed to update API key", async () => { await mailoxApi.setApiKeyActive(k.id, !k.active); await loadApiKeys(); store.notify(k.active ? `Revoked API key “${k.label}”` : `Reactivated API key “${k.label}”`, "info"); }); }} className="mx-btn mx-btn-outline min-h-10 px-2.5 py-1.5 text-xs">
                     {k.active ? "Revoke" : "Reactivate"}
                   </button>
-                  <button type="button" disabled={busy} onClick={() => void run("Failed to delete API key", async () => { await mailoxApi.deleteApiKey(k.id); await loadApiKeys(); })} className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] min-h-10 px-2.5 py-2 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 transition-colors">
+                  <button type="button" disabled={busy} onClick={() => { if (!window.confirm(`Delete API key “${k.label}” permanently?`)) return; void run("Failed to delete API key", async () => { await mailoxApi.deleteApiKey(k.id); await loadApiKeys(); store.notify(`Deleted API key “${k.label}”`, "info"); }); }} className="inline-flex items-center gap-1 mx-btn mx-btn-outline min-h-10 px-2.5 py-1.5 text-xs hover:bg-error-500/10 hover:text-error-500">
                     <Trash2 className="h-3.5 w-3.5" /> Delete
                   </button>
                 </span>

@@ -12,18 +12,15 @@ function errMsg(e: unknown): string {
 
 function InfoTip({ text, label = "More info" }: { text: string; label?: string }) {
   return (
-    <span className="group relative inline-flex shrink-0 align-middle">
+    <span className="mx-tip shrink-0 align-middle">
       <button
         type="button"
         aria-label={label}
-        className="-my-2 inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent-text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+        className="-my-2 -mx-1 inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent-text)]"
       >
         <Info className="h-4 w-4" />
       </button>
-      <span
-        role="tooltip"
-        className="pointer-events-none absolute top-full left-0 z-30 mt-1 w-60 max-w-[75vw] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-left text-[11px] leading-relaxed font-normal whitespace-normal text-[var(--text-secondary)] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
-      >
+      <span role="tooltip" className="mx-tip-bubble">
         {text}
       </span>
     </span>
@@ -57,6 +54,7 @@ export default function DnsView({ store }: { store: MailoxStore }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<string>("all");
   const requestSeq = useRef(0);
 
   // Default to the first real domain once the list loads (unless URL named one).
@@ -97,10 +95,17 @@ export default function DnsView({ store }: { store: MailoxStore }) {
   };
 
   const okCount = data?.records.filter((r) => r.status === "ok").length ?? 0;
+  const visibleRecords = (data?.records ?? []).filter(
+    (r) => statusFilter === "all" || r.status === statusFilter
+  );
+  const statusCounts = (data?.records ?? []).reduce<Record<string, number>>((acc, r) => {
+    acc[r.status] = (acc[r.status] ?? 0) + 1;
+    return acc;
+  }, {});
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3 sm:space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Globe className="h-4 w-4 text-[var(--accent)]" />
           <select
@@ -118,7 +123,7 @@ export default function DnsView({ store }: { store: MailoxStore }) {
           </select>
           <InfoTip label="About DNS records" text="Publish these records at your DNS provider, then re-check. Missing = not found, mismatch = different value found, unknown = check could not complete." />
           {data && (
-            <span className="min-w-0 text-xs break-all text-[var(--text-secondary)]">
+            <span aria-live="polite" className="min-w-0 text-xs break-all text-[var(--text-secondary)]">
               Host <span className="font-mono font-semibold text-[var(--text-primary)]">{data.hostname}</span>
               {data.public_ip && (
                 <> · IP <span className="font-mono font-semibold text-[var(--text-primary)]">{data.public_ip}</span></>
@@ -134,7 +139,7 @@ export default function DnsView({ store }: { store: MailoxStore }) {
           type="button"
           onClick={() => void fetchDns(domain)}
           disabled={loading || !domain}
-          className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50 sm:w-auto"
+          className="mx-btn mx-btn-primary w-full sm:w-auto"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
           {loading ? "Checking…" : "Re-check"}
@@ -142,30 +147,82 @@ export default function DnsView({ store }: { store: MailoxStore }) {
       </div>
 
       {store.domains.length === 0 && !domain ? (
-        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-16 text-center text-xs text-[var(--text-muted)]">
+        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-10 text-center text-xs text-[var(--text-muted)]">
           No domains yet. Create one first.
         </div>
       ) : error ? (
-        <div className="rounded-xl border border-rose-500/25 bg-rose-500/10 px-4 py-4 sm:px-5 text-xs text-rose-800 dark:text-rose-200">
+        <div role="alert" className="rounded-xl border border-rose-500/25 bg-rose-500/10 px-4 py-4 sm:px-5 text-xs text-rose-800 dark:text-rose-200">
           Failed to load DNS records{domain ? ` for ${domain}` : ""}: {error}
           <button type="button" onClick={() => void fetchDns(domain)} className="ml-3 inline-flex min-h-10 items-center font-semibold underline">
             Retry
           </button>
         </div>
       ) : loading && !data ? (
-        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-16 text-center text-xs text-[var(--text-muted)]">
-          Checking DNS records for {domain}…
+        <div role="status" aria-label={`Checking DNS records for ${domain}`} className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+          {[0, 1, 2, 3].map((i) => <span key={i} className="mx-skeleton block h-10 w-full" />)}
         </div>
       ) : data && data.records.length === 0 ? (
-        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-16 text-center text-xs text-[var(--text-muted)]">
+        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-10 text-center text-xs text-[var(--text-muted)]">
           The server returned no DNS records for {data.domain}.
         </div>
       ) : data ? (
         <>
-          <div className="overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by status">
+            {["all", ...Object.keys(statusCounts)].map((st) => (
+              <button key={st} type="button" aria-pressed={statusFilter === st} onClick={() => setStatusFilter(st)}
+                className={`min-h-10 rounded-full border px-3 text-xs font-medium capitalize transition-colors ${statusFilter === st ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]" : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"}`}>
+                {st === "all" ? "All" : st} <span className="tabular-nums text-[var(--text-muted)]">{st === "all" ? data.records.length : statusCounts[st]}</span>
+              </button>
+            ))}
+            {visibleRecords.length === 0 && (
+              <span className="text-xs text-[var(--text-muted)]">No {statusFilter} records.</span>
+            )}
+          </div>
+          {/* Mobile: stacked record cards, no horizontal scroll */}
+          <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] md:hidden">
+            <ul className="divide-y divide-[var(--border-hairline)]">
+              {visibleRecords.map((rec, i) => {
+                const id = `${rec.record_type}-${rec.name}-${i}`;
+                return (
+                  <li key={id} className="px-3.5 py-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[var(--text-primary)]">{rec.record_type}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize ${STATUS_STYLES[rec.status] ?? STATUS_STYLES.unknown}`}>{rec.status}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${rec.required ? "bg-[var(--accent-soft)] text-[var(--accent-text)]" : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"}`}>
+                        {rec.required ? "Required" : "Optional"}
+                      </span>
+                      {rec.priority != null && (
+                        <span className="font-mono text-[11px] text-[var(--text-secondary)]">Priority {rec.priority}</span>
+                      )}
+                    </div>
+                    <div className="mt-1.5 flex items-start gap-1">
+                      <span className="min-w-0 flex-1 font-mono text-xs break-all text-[var(--text-primary)]">{rec.name}</span>
+                      <button type="button" onClick={() => void copyValue(`${id}-name`, rec.name)} aria-label={`Copy name ${rec.name}`} className="-my-2 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]">
+                        {copiedId === `${id}-name` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+                    <div className="flex items-start gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-2">
+                      <code className="min-w-0 flex-1 font-mono text-[11.5px] break-all text-[var(--text-primary)]">{rec.value}</code>
+                      <button type="button" onClick={() => void copyValue(`${id}-value`, rec.value)} aria-label={`Copy ${rec.record_type} value`} className="-my-1.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]">
+                        {copiedId === `${id}-value` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+                    <div className="mt-1.5 text-[11px] text-[var(--text-secondary)]">
+                      {rec.purpose}
+                      {rec.note && <InfoTip label={`About ${rec.record_type} record`} text={rec.note} />}
+                    </div>
+                    <div className="mt-1 font-mono text-[11px] break-all text-[var(--text-muted)]">
+                      Found: {rec.found.length ? rec.found.join(" · ") : "—"}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          <div className="hidden overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] md:block">
             <table className="w-full min-w-[900px] text-left text-xs">
               <thead>
-                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px] font-semibold text-[var(--text-muted)]">
+                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[11px] font-semibold tracking-wide text-[var(--text-secondary)] uppercase">
                   <th className="px-4 py-2.5 sm:px-5">Type</th>
                   <th className="px-3 py-2.5">Name</th>
                   <th className="px-3 py-2.5">Value</th>
@@ -177,7 +234,7 @@ export default function DnsView({ store }: { store: MailoxStore }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
-                {data.records.map((rec, i) => {
+                {visibleRecords.map((rec, i) => {
                   const id = `${rec.record_type}-${rec.name}-${i}`;
                   return (
                     <tr key={id} className="align-top hover:bg-[var(--bg-hover)]/45 transition-colors">
@@ -187,7 +244,7 @@ export default function DnsView({ store }: { store: MailoxStore }) {
                       <td className="px-3 py-3">
                         <div className="flex items-start gap-1.5">
                           <span className="font-mono break-all text-[var(--text-primary)]">{rec.name}</span>
-                          <button type="button" onClick={() => void copyValue(`${id}-name`, rec.name)} className="-my-2 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)]" title="Copy name">
+                          <button type="button" onClick={() => void copyValue(`${id}-name`, rec.name)} className="-my-2 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)]" title="Copy name" aria-label={`Copy name ${rec.name}`}>
                             {copiedId === `${id}-name` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                           </button>
                         </div>
@@ -195,7 +252,7 @@ export default function DnsView({ store }: { store: MailoxStore }) {
                       <td className="max-w-[380px] px-3 py-3">
                         <div className="flex items-start gap-1.5">
                           <code className="min-w-0 flex-1 font-mono text-[11.5px] break-all text-[var(--text-primary)]">{rec.value}</code>
-                          <button type="button" onClick={() => void copyValue(`${id}-value`, rec.value)} className="-my-2 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)]" title="Copy value">
+                          <button type="button" onClick={() => void copyValue(`${id}-value`, rec.value)} className="-my-2 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)]" title="Copy value" aria-label={`Copy ${rec.record_type} value`}>
                             {copiedId === `${id}-value` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                           </button>
                         </div>
@@ -233,6 +290,10 @@ export default function DnsView({ store }: { store: MailoxStore }) {
                 current <span className="font-mono break-all">{ptr.found[0] ?? "not set"}</span>
                 {" "}→ should be <span className="font-mono break-all">{ptr.value}</span>.{" "}
                 {ptr.note ?? data.ptr_note}
+                <button type="button" onClick={() => void copyValue("ptr-value", ptr.value)} className="ml-2 inline-flex min-h-10 items-center gap-1 font-semibold underline">
+                  {copiedId === "ptr-value" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedId === "ptr-value" ? "Copied" : "Copy expected PTR"}
+                </button>
               </div>
             );
           })()}
