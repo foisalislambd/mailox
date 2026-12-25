@@ -296,6 +296,21 @@ pub fn build_router(state: AppState) -> Router {
         .route("/tls/reload", post(routes::mailq::reload_tls_certs))
         .route("/webmail/jmap", post(routes::ui::webmail_jmap_proxy))
         .route("/webmail/dav/summary", get(routes::ui::webmail_dav_summary))
+        // Attachment upload is the one route allowed a large body: the
+        // route-level DefaultBodyLimit layer runs innermost (after the
+        // router-level 1 MiB layers below/above), so its extension value
+        // is the one extractors see for this route only. The handler
+        // additionally enforces the exact 25 MiB cap itself (413 JSON).
+        .route(
+            "/webmail/upload",
+            post(routes::ui::webmail_upload).layer(DefaultBodyLimit::max(
+                routes::ui::WEBMAIL_UPLOAD_MAX_BYTES + 64 * 1024,
+            )),
+        )
+        .route(
+            "/webmail/download/{blob_id}/{name}",
+            get(routes::ui::webmail_download),
+        )
         .layer(DefaultBodyLimit::max(middleware::API_BODY_LIMIT_BYTES));
 
     Router::new()

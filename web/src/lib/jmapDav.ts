@@ -312,6 +312,14 @@ export async function jmapDestroyEmail(emailId: string): Promise<void> {
   }
 }
 
+/** One attachment already uploaded to the mail store (see uploadAttachment). */
+export interface UploadedAttachment {
+  blobId: string;
+  name: string;
+  type: string;
+  size: number;
+}
+
 export interface ComposeInput {
   to: string[];
   cc: string[];
@@ -320,10 +328,98 @@ export interface ComposeInput {
   body: string;
   inReplyTo?: string | null;
   references?: string[];
+  attachments?: UploadedAttachment[];
+}
+
+/**
+ * Upload one compose attachment as raw bytes to
+ * POST /api/v1/webmail/upload (25 MiB server limit), reporting real
+ * upload progress (0-100) via XMLHttpRequest. Returns the blob reference
+ * to pass in ComposeInput.attachments. Throws with the server's message.
+ */
+export async function uploadAttachment(
+  file: File,
+  onProgress?: (percent: number) => void,
+): Promise<UploadedAttachment> {
+  const csrf = await ensureCsrfToken();
+  const apiKey = getStoredApiKey();
+  return new Promise<UploadedAttachment>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/v1/webmail/upload");
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    if (csrf) xhr.setRequestHeader("X-CSRF-Token", csrf);
+    if (apiKey) xhr.setRequestHeader("X-API-Key", apiKey);
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && onProgress) {
+        onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+      }
+    };
+    xhr.onload = () => {
+      let data: { blobId?: unknown; size?: unknown; type?: unknown; message?: string; error?: string } | null =
+        null;
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        /* non-JSON error body handled below */
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && data && typeof data.blobId === "string") {
+        onProgress?.(100);
+        resolve({
+          blobId: data.blobId,
+          name: file.name,
+          type: typeof data.type === "string" && data.type ? data.type : file.type || "application/octet-stream",
+          size: typeof data.size === "number" ? data.size : file.size,
+        });
+        return;
+      }
+      reject(
+        new Error(
+          data?.message ??
+            data?.error ??
+            (xhr.status === 413
+              ? `“${file.name}” is too large (25 MiB max per file).`
+              : `Upload of “${file.name}” failed (HTTP ${xhr.status}).`),
+        ),
+      );
+    };
+    xhr.onerror = () =>
+      reject(new Error(`Upload of “${file.name}” failed. Check your connection and retry.`));
+    xhr.onabort = () => reject(new Error(`Upload of “${file.name}” was cancelled.`));
+    xhr.send(file);
+  });
+}
+
+/**
+ * Same-origin download URL for a received attachment. With
+ * `{ inline: true }` image attachments render in place (reader preview);
+ * the server still forces download for non-image types.
+ */
+export function attachmentDownloadUrl(
+  att: Pick<JmapAttachment, "blobId" | "name">,
+  opts: { inline?: boolean } = {},
+): string | null {
+  if (!att.blobId) return null;
+  const url = `/api/v1/webmail/download/${encodeURIComponent(att.blobId)}/${encodeURIComponent(att.name ?? "attachment")}`;
+  return opts.inline ? `${url}?inline=1` : url;
 }
 
 function parseAddresses(list: string[]): JmapAddress[] {
   return list.map((email) => ({ name: null, email }));
+}
+
+
+/** Email/set create payload shared by send + draft-save. */
+function composeCreate(input: ComposeInput, draftsId: string): Record<string, unknown> {
+  const emailCreate = composeCreate(input, draftsId);
+  if (input.attachments?.length) {
+    emailCreate.attachments = input.attachments.map((a) => ({
+      blobId: a.blobId,
+      name: a.name,
+      type: a.type,
+    }));
+  }
+  return emailCreate;
 }
 
 /**
@@ -402,16 +498,7 @@ export async function jmapSaveDraft(
   input: ComposeInput,
   draftsMailboxId: string,
 ): Promise<string> {
-  const emailCreate: Record<string, unknown> = {
-    mailboxIds: { [draftsMailboxId]: true },
-    keywords: { $draft: true },
-    to: parseAddresses(input.to),
-    subject: input.subject,
-    bodyStructure: { type: "text/plain", partId: "body" },
-    bodyValues: { body: { value: input.body } },
-  };
-  if (input.cc.length) emailCreate.cc = parseAddresses(input.cc);
-  if (input.bcc.length) emailCreate.bcc = parseAddresses(input.bcc);
+  const emailCreate = composeCreate(input, draftsMailboxId);
   const responses = await jmap([["Email/set", { create: { draft: emailCreate } }, "c"]]);
   const args = responseFor(responses, "c");
   const created = (args.created ?? {}) as Record<string, { id?: string }>;

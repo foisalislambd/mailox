@@ -6,6 +6,8 @@ Webmail is part of the panel at `https://mail.example.com` — log in with a mai
 
 Features: folder list, read/search, compose with Cc/Bcc, drafts, threading, attachments, sieve filter and vacation settings, app passwords, TOTP/WebAuthn enrollment. It talks to the mail store over JMAP, so what you see is the real mailbox — no separate copy.
 
+Attachments: attach files in compose by picker, drag-and-drop, or paste (up to 10 files, 25 MiB total per message; the server rejects any single file over 25 MiB). Files upload with per-file progress when you send or save a draft, and are stored as blobs in the mail store. Received attachments can be downloaded from the message reader; image attachments also get an inline preview. The effective message-size limit still applies (25 MiB raw message, about 18.7 MB of binary attachment after base64 encoding).
+
 ## Calendar and contacts (CalDAV/CardDAV)
 
 davbay serves CalDAV and CardDAV for every mailbox:
