@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays,
   ChevronLeft,
@@ -32,7 +32,7 @@ import type { MailoxStore } from "../../lib/useMailoxData";
 type ViewMode = "month" | "week" | "day";
 
 const COLORS = [
-  "bg-indigo-500",
+  "bg-[var(--accent)]",
   "bg-emerald-500",
   "bg-amber-500",
   "bg-sky-500",
@@ -89,19 +89,61 @@ function InfoTip({
       <button
         type="button"
         aria-label={label}
-        title={label}
-        className="flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+        className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
       >
-        <Info className="h-4 w-4" />
+        <Info aria-hidden className="h-3.5 w-3.5" />
       </button>
       <span
         role="tooltip"
-        className={`pointer-events-none absolute z-40 hidden w-56 ${side === "top" ? "bottom-full mb-0.5" : "top-full mt-0.5"} rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 text-left text-[11px] leading-snug font-normal whitespace-normal text-[var(--text-secondary)] shadow-md group-hover:block group-focus-within:block ${align === "right" ? "right-0" : "left-0"}`}
+        className={`pointer-events-none absolute z-40 hidden w-56 max-w-[80vw] ${side === "top" ? "bottom-full mb-0.5" : "top-full mt-0.5"} rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 text-left text-[11px] leading-snug font-normal whitespace-normal text-[var(--text-secondary)] shadow-sm group-hover:block group-focus-within:block ${align === "right" ? "right-0" : "left-0"}`}
       >
         {label}
       </span>
     </span>
   );
+}
+
+/** Escape to close, Tab trapped inside, initial focus, focus restored. */
+function useDialog(open: boolean, onClose: () => void) {
+  const ref = useRef<HTMLDivElement | HTMLFormElement | null>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (!open) return;
+    const prev = document.activeElement as HTMLElement | null;
+    const node = ref.current;
+    const focusables = () =>
+      Array.from(
+        node?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+    (node?.querySelector<HTMLElement>("[data-autofocus]") ?? focusables()[0])?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        closeRef.current();
+      } else if (e.key === "Tab") {
+        const items = focusables();
+        if (items.length === 0) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      prev?.focus?.();
+    };
+  }, [open ]);
+  return ref;
 }
 
 export function CalendarWorkspace({ store }: { store: MailoxStore }) {
@@ -120,6 +162,10 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
   const [needsDefaultCalendar, setNeedsDefaultCalendar] = useState(false);
   const [creatingDefault, setCreatingDefault] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const hasLoadedRef = useRef(false);
+  const monthGridRef = useRef<HTMLDivElement>(null);
 
   const [newOpen, setNewOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -132,7 +178,9 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
   const [calendarHref, setCalendarHref] = useState("");
 
   const load = useCallback(async () => {
-    setLoading(true);
+    // Refresh must not unmount the workspace (focus/scroll/modal loss).
+    if (!hasLoadedRef.current) setLoading(true);
+    else setRefreshing(true);
     try {
       const me = await fetchWhoAmI();
       setWho(me);
@@ -163,10 +211,11 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
       setEvents(all);
       setError(null);
     } catch (e) {
-      setEvents([]);
       setError(e instanceof Error ? e.message : "Could not load calendar.");
     } finally {
+      hasLoadedRef.current = true;
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
@@ -180,7 +229,15 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
   );
 
   const eventsOn = useCallback(
-    (day: Date) => visibleEvents.filter((e) => sameDay(e.start, day)),
+    (day: Date) => {
+      const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+      const dayEnd = dayStart + 24 * 60 * 60 * 1000;
+      return visibleEvents.filter((e) => {
+        if (!e.end || e.end.getTime() <= e.start.getTime()) return sameDay(e.start, day);
+        // iCal DTEND is exclusive (all-day and timed alike).
+        return e.start.getTime() < dayEnd && e.end.getTime() > dayStart;
+      });
+    },
     [visibleEvents],
   );
 
@@ -204,9 +261,10 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
     const start = new Date(`${date}T${startTime}:00`);
     const end = new Date(`${date}T${endTime}:00`);
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
-      notify("End time must be after start time.", "error");
+      setFormError("End time must be after start time.");
       return;
     }
+    setFormError(null);
     const uid = newUid("event");
     const href = `${calendarHref.replace(/\/?$/, "/")}${uid.split("@")[0]}.ics`;
     setSaving(true);
@@ -217,8 +275,8 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
           title: title.trim(),
           start,
           end,
-          location,
-          description: notes,
+          location: location.trim(),
+          description: notes.trim(),
         }),
         contentType: "text/calendar; charset=utf-8",
       });
@@ -226,6 +284,9 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
       setTitle("");
       setLocation("");
       setNotes("");
+      // Show the day the event landed on, even if it was created elsewhere.
+      setCursor(start);
+      setSelectedDate(start);
       notify("Event created", "success");
       await load();
     } catch (e) {
@@ -246,6 +307,44 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
       notify(e instanceof Error ? e.message : "Could not delete event.", "error");
     }
   };
+
+  const openNewEvent = (day: Date) => {
+    setDate(dateInputValue(day));
+    setFormError(null);
+    setNewOpen(true);
+  };
+  const closeNewEvent = () => {
+    if (
+      (title.trim() || location.trim() || notes.trim()) &&
+      !window.confirm("Discard this event?")
+    )
+      return;
+    setNewOpen(false);
+  };
+  const detailDialogRef = useDialog(selectedEvent !== null, () => setSelectedEvent(null));
+  const newDialogRef = useDialog(newOpen, closeNewEvent);
+
+  // Shortcuts: t today, m/w/d views, n new event, ←/→ previous/next.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || newOpen || selectedEvent) return;
+      const t = e.target as HTMLElement | null;
+      if (
+        t &&
+        (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)
+      )
+        return;
+      if (e.key === "t") goToday();
+      else if (e.key === "m") setViewMode("month");
+      else if (e.key === "w") setViewMode("week");
+      else if (e.key === "d") setViewMode("day");
+      else if (e.key === "n" && calendars.length > 0) openNewEvent(selectedDate);
+      else if (e.key === "ArrowLeft" && t?.tagName !== "BUTTON") move(-1);
+      else if (e.key === "ArrowRight" && t?.tagName !== "BUTTON") move(1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   const move = (dir: number) => {
     if (viewMode === "month") {
@@ -301,23 +400,27 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
   };
 
   const inputCls =
-    "min-h-11 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-2 text-base text-[var(--text-primary)] transition-colors outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] sm:min-h-10 sm:text-sm";
+    "min-h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-2 text-base text-[var(--text-primary)] transition-colors outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--ring)] sm:text-[13px]";
   const iconBtn =
     "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none";
 
   if (loading) {
     return (
-      <div className="flex h-full items-center justify-center gap-2 text-sm text-[var(--text-secondary)]">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading calendar…
+      <div
+        role="status"
+        className="flex h-full items-center justify-center gap-2 text-sm text-[var(--text-secondary)]"
+      >
+        <Loader2 aria-hidden className="h-4 w-4 animate-spin motion-reduce:animate-none" />{" "}
+        Loading calendar…
       </div>
     );
   }
 
   if (who && !who.mailbox) {
     return (
-      <div className="flex h-full items-center justify-center p-8">
+      <div className="flex h-full items-center justify-center p-6">
         <div className="max-w-md space-y-2 text-center">
-          <CalendarDays className="mx-auto h-8 w-8 text-[var(--text-muted)]" />
+          <CalendarDays className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
           <p className="flex items-center justify-center gap-1 text-sm font-semibold text-[var(--text-primary)]">
             No mailbox
             <InfoTip label="This account has no mailbox or calendar. Sign in with a mailbox account to use the calendar." />
@@ -331,31 +434,36 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
     );
   }
 
-  const dayEventList = (day: Date) => {
+  const dayEventList = (day: Date, compactEmpty = false) => {
     const list = eventsOn(day);
     if (list.length === 0) {
-      return <p className="py-2 text-sm text-[var(--text-muted)]">No events.</p>;
+      return compactEmpty ? null : (
+        <p className="py-2 text-sm text-[var(--text-muted)]">No events.</p>
+      );
     }
     return (
-      <ul className="space-y-2">
+      <ul className="space-y-1.5">
         {list.map((e) => (
           <li key={e.href}>
             <button
               onClick={() => setSelectedEvent(e)}
-              className="min-h-10 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+              aria-label={`${e.title}, ${e.allDay ? "all day" : `${timeLabel(e.start)}${e.end && sameDay(e.start, e.end) ? ` to ${timeLabel(e.end)}` : ""}`}${e.location ? `, ${e.location}` : ""}`}
+              className="min-h-10 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 text-left transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
             >
               <span className="flex items-center gap-2">
-                <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${colorFor(e.calendarHref)}`} />
-                <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--text-primary)]">
+                <span aria-hidden className={`h-2.5 w-2.5 shrink-0 rounded-full ${colorFor(e.calendarHref)}`} />
+                <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--text-primary)]">
                   {e.title}
                 </span>
-                <span className="shrink-0 text-xs text-[var(--text-muted)]">
-                  {e.allDay ? "All day" : timeLabel(e.start)}
+                <span aria-hidden className="shrink-0 text-xs text-[var(--text-muted)] tabular-nums">
+                  {e.allDay
+                    ? "All day"
+                    : `${timeLabel(e.start)}${e.end && sameDay(e.start, e.end) ? `–${timeLabel(e.end)}` : ""}`}
                 </span>
               </span>
               {e.location && (
                 <span className="mt-0.5 flex items-center gap-1 pl-4 text-xs text-[var(--text-muted)]">
-                  <MapPin className="h-3 w-3" /> {e.location}
+                  <MapPin aria-hidden className="h-3 w-3 shrink-0" /> <span className="min-w-0 truncate">{e.location}</span>
                 </span>
               )}
             </button>
@@ -367,14 +475,11 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
 
   return (
     <div className="flex h-full w-full overflow-hidden bg-[var(--bg-canvas)]">
-      <aside className="hidden w-60 shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 lg:flex">
+      <aside className="hidden w-52 shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5 lg:flex">
         <button
-          onClick={() => {
-            setDate(dateInputValue(selectedDate));
-            setNewOpen(true);
-          }}
+          onClick={() => openNewEvent(selectedDate)}
           disabled={calendars.length === 0}
-          className="mb-3 flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-3 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
+          className="mb-2.5 flex min-h-10 items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-3 text-[13px] font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
           title={calendars.length === 0 ? "Create a calendar first" : undefined}
         >
           <Plus className="h-4 w-4" /> New event
@@ -387,7 +492,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
           {calendars.map((cal) => (
             <label
               key={cal.href}
-              className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg px-2 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg px-2 text-[13px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-within:ring-2 focus-within:ring-[var(--accent)]"
             >
               <input
                 type="checkbox"
@@ -408,9 +513,9 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
           <button
             onClick={() => void createDefault()}
             disabled={creatingDefault}
-            className="mt-2 flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--border-hairline)] px-3 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
+            className="mt-2 flex min-h-10 items-center justify-center gap-2 rounded-lg border border-[var(--border-hairline)] px-3 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
           >
-            {creatingDefault && <Loader2 className="h-4 w-4 animate-spin" />}
+            {creatingDefault && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
             Create my calendar
           </button>
         )}
@@ -433,31 +538,35 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
               <Copy className="h-3.5 w-3.5" />
             </button>
           </div>
-          {copied && <p className="px-1 text-[11px] text-emerald-600">Copied</p>}
+          {copied && (
+            <p role="status" className="px-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+              Copied
+            </p>
+          )}
         </div>
       </aside>
 
       <section className="flex min-w-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-hairline)] px-3 py-2 sm:gap-2 sm:px-4 sm:py-3">
-          <h2 className="order-first w-full min-w-0 truncate text-base font-semibold text-[var(--text-primary)] sm:order-none sm:w-auto sm:flex-1">
+        <header className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-hairline)] px-3 py-2 sm:px-3.5">
+          <h2 className="order-first w-full min-w-0 truncate text-[15px] font-semibold text-[var(--text-primary)] sm:order-none sm:w-auto sm:flex-1">
             {headerLabel}
           </h2>
-          <button onClick={goToday} className="min-h-10 rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none">
+          <button onClick={goToday} title="Today (t)" className="min-h-10 rounded-lg border border-[var(--border-hairline)] px-2.5 text-xs font-medium sm:min-h-9 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none">
             Today
           </button>
-          <button onClick={() => move(-1)} className={iconBtn} aria-label="Previous">
+          <button onClick={() => move(-1)} className={iconBtn} aria-label={`Previous ${viewMode}`} title={`Previous ${viewMode}`}>
             <ChevronLeft className="h-4 w-4" />
           </button>
-          <button onClick={() => move(1)} className={iconBtn} aria-label="Next">
+          <button onClick={() => move(1)} className={iconBtn} aria-label={`Next ${viewMode}`} title={`Next ${viewMode}`}>
             <ChevronRight className="h-4 w-4" />
           </button>
-          <div className="flex gap-1">
+          <div role="group" aria-label="Calendar view" className="flex gap-1">
             {(["month", "week", "day"] as ViewMode[]).map((mode) => (
               <button
                 key={mode}
                 onClick={() => setViewMode(mode)}
                 aria-pressed={viewMode === mode}
-                className={`min-h-10 rounded-full px-3.5 text-xs font-medium capitalize transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none ${
+                title={`${mode} view (${mode[0]})`} className={`min-h-10 rounded-lg px-3 text-xs font-medium capitalize transition-colors sm:min-h-9 focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none ${
                   viewMode === mode
                     ? "bg-[var(--accent)] text-white"
                     : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -467,17 +576,20 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
               </button>
             ))}
           </div>
-          <button onClick={() => void load()} title="Refresh" aria-label="Refresh" className={iconBtn}>
-            <RefreshCw className="h-4 w-4" />
+          <button
+            onClick={() => void load()}
+            title="Refresh"
+            aria-label="Refresh"
+            aria-busy={refreshing}
+            className={iconBtn}
+          >
+            <RefreshCw aria-hidden className={`h-4 w-4 ${refreshing ? "animate-spin motion-reduce:animate-none" : ""}`} />
           </button>
           <button
-            onClick={() => {
-              setDate(dateInputValue(selectedDate));
-              setNewOpen(true);
-            }}
+            onClick={() => openNewEvent(selectedDate)}
             disabled={calendars.length === 0}
             title={calendars.length === 0 ? "Create a calendar first" : undefined}
-            className="ml-auto flex min-h-10 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50 lg:hidden"
+            className="ml-auto flex min-h-10 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-[13px] font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50 lg:hidden"
           >
             <Plus className="h-4 w-4" /> Event
           </button>
@@ -488,7 +600,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
           {calendars.map((cal) => (
             <label
               key={cal.href}
-              className="flex min-h-10 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-[var(--border-hairline)] px-3 text-xs font-medium whitespace-nowrap text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)]"
+              className="flex min-h-10 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-[var(--border-hairline)] px-3 text-xs font-medium whitespace-nowrap text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-within:ring-2 focus-within:ring-[var(--accent)]"
             >
               <input
                 type="checkbox"
@@ -507,9 +619,9 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
             <button
               onClick={() => void createDefault()}
               disabled={creatingDefault}
-              className="flex min-h-10 shrink-0 items-center gap-2 rounded-full bg-[var(--accent)] px-3.5 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
+              className="flex min-h-10 shrink-0 items-center gap-2 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
             >
-              {creatingDefault && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {creatingDefault && <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />}
               Create my calendar
             </button>
           )}
@@ -525,25 +637,32 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
             >
               <Copy className="h-4 w-4" />
             </button>
-            {copied && <span className="text-[11px] font-medium text-emerald-600">Copied</span>}
+            {copied && (
+              <span role="status" className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                Copied
+              </span>
+            )}
           </span>
         </div>
 
-        {error ? (
-          <div className="space-y-3 p-6">
-            <p className="flex gap-2 text-sm text-rose-600">
-              <TriangleAlert className="h-4 w-4 shrink-0" /> {error}
-            </p>
+        {error && (
+          <div
+            role="alert"
+            className="mx-3 mt-2.5 flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium break-words text-rose-700 dark:text-rose-300"
+          >
+            <TriangleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 flex-1">{error}</span>
             <button
               onClick={() => void load()}
-              className="min-h-10 rounded-lg border border-[var(--border-hairline)] px-4 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+              className="-my-1 min-h-9 shrink-0 rounded-md px-2 font-semibold underline-offset-2 transition-colors hover:bg-rose-500/10 hover:underline focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:outline-none"
             >
               Retry
             </button>
           </div>
-        ) : viewMode === "month" ? (
+        )}
+        {viewMode === "month" ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-            <div className="min-w-0 p-2 sm:p-4 lg:flex-1 lg:overflow-y-auto">
+            <div className="min-w-0 p-2 sm:p-3 lg:flex-1 lg:overflow-y-auto">
               <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-[var(--text-muted)]">
                 {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
                   <div key={d} className="py-1">
@@ -552,21 +671,54 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
                   </div>
                 ))}
               </div>
-              <div className="grid grid-cols-7 gap-1">
+              <div
+                ref={monthGridRef}
+                role="group"
+                aria-label="Month days. Arrow keys move, Enter selects, double-click adds an event."
+                onKeyDown={(e) => {
+                  const delta =
+                    e.key === "ArrowRight" ? 1
+                    : e.key === "ArrowLeft" ? -1
+                    : e.key === "ArrowDown" ? 7
+                    : e.key === "ArrowUp" ? -7
+                    : 0;
+                  if (!delta) return;
+                  e.preventDefault();
+                  const next = addDays(selectedDate, delta);
+                  setSelectedDate(next);
+                  if (next.getMonth() !== cursor.getMonth())
+                    setCursor(new Date(next.getFullYear(), next.getMonth(), 1));
+                  window.requestAnimationFrame(() => {
+                    monthGridRef.current
+                      ?.querySelector<HTMLElement>(`[data-day="${dateInputValue(next)}"]`)
+                      ?.focus();
+                  });
+                }}
+                className="grid grid-cols-7 gap-1"
+              >
                 {monthCells.map((day) => {
                   const inMonth = day.getMonth() === cursor.getMonth();
                   const dayEvents = eventsOn(day);
                   return (
                     <button
                       key={day.toISOString()}
-                      onClick={() => setSelectedDate(day)}
+                      data-day={dateInputValue(day)}
+                      tabIndex={sameDay(day, selectedDate) ? 0 : -1}
+                      onClick={() => {
+                        setSelectedDate(day);
+                        if (!inMonth) setCursor(new Date(day.getFullYear(), day.getMonth(), 1));
+                      }}
+                      onDoubleClick={() => {
+                        if (calendars.length > 0) openNewEvent(day);
+                      }}
                       aria-pressed={sameDay(day, selectedDate)}
-                      aria-label={day.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}
-                      className={`min-h-14 rounded-lg border p-1.5 text-left align-top transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none sm:min-h-20 ${
+                      aria-current={sameDay(day, today) ? "date" : undefined}
+                      aria-label={`${day.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}${sameDay(day, today) ? ", today" : ""}, ${dayEvents.length} event${dayEvents.length === 1 ? "" : "s"}`}
+                      className={`min-h-12 rounded-lg border p-1.5 text-left align-top transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none sm:min-h-16 ${
                         sameDay(day, selectedDate)
                           ? "border-[var(--accent)] bg-[var(--accent-soft)]"
                           : "border-[var(--border-hairline)]"
-                      } ${inMonth ? "" : "opacity-40"} hover:bg-[var(--bg-hover)]`}
+                      } ${inMonth ? "" : "opacity-60"} hover:bg-[var(--bg-hover)]`}
                     >
                       <span
                         className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-xs ${
@@ -578,13 +730,18 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
                         {day.getDate()}
                       </span>
                       {dayEvents.length > 0 && (
-                        <span className="mt-1 flex flex-wrap gap-1 sm:hidden">
+                        <span aria-hidden className="mt-1 flex flex-wrap items-center gap-1 sm:hidden">
                           {dayEvents.slice(0, 4).map((e) => (
                             <span key={e.href} className={`h-1.5 w-1.5 rounded-full ${colorFor(e.calendarHref)}`} />
                           ))}
+                          {dayEvents.length > 4 && (
+                            <span className="text-[10px] text-[var(--text-muted)]">
+                              +{dayEvents.length - 4}
+                            </span>
+                          )}
                         </span>
                       )}
-                      <span className="mt-1 hidden space-y-0.5 sm:block">
+                      <span aria-hidden className="mt-1 hidden space-y-0.5 sm:block">
                         {dayEvents.slice(0, 3).map((e) => (
                           <span key={e.href} title={e.title} className="flex items-center gap-1 truncate text-[11px] text-[var(--text-secondary)]">
                             <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${colorFor(e.calendarHref)}`} />
@@ -602,8 +759,8 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
                 })}
               </div>
             </div>
-            <aside className="shrink-0 border-t border-[var(--border-hairline)] p-4 lg:w-72 lg:overflow-y-auto lg:border-t-0 lg:border-l">
-              <div className="mb-2 flex items-center justify-between gap-2">
+            <aside className="shrink-0 border-t border-[var(--border-hairline)] p-3 lg:w-64 lg:overflow-y-auto lg:border-t-0 lg:border-l">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
                 <h3 className="min-w-0 truncate text-sm font-semibold text-[var(--text-primary)]">
                   {selectedDate.toLocaleDateString([], {
                     weekday: "long",
@@ -612,10 +769,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
                   })}
                 </h3>
                 <button
-                  onClick={() => {
-                    setDate(dateInputValue(selectedDate));
-                    setNewOpen(true);
-                  }}
+                  onClick={() => openNewEvent(selectedDate)}
                   disabled={calendars.length === 0}
                   title={calendars.length === 0 ? "Create a calendar first" : "New event this day"}
                   aria-label="New event this day"
@@ -629,16 +783,16 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
           </div>
         ) : viewMode === "week" ? (
           <div className="min-h-0 flex-1 overflow-auto">
-            <div className="grid min-h-full min-w-[700px] grid-cols-7 divide-x divide-[var(--border-hairline)] sm:min-w-0">
+            <div className="grid min-h-full grid-cols-1 divide-y divide-[var(--border-hairline)] sm:grid-cols-7 sm:divide-x sm:divide-y-0">
             {weekDays.map((day) => (
-              <div key={day.toISOString()} className="min-w-0 p-2">
+              <div key={day.toISOString()} className="min-w-0 p-1.5">
                 <button
                   onClick={() => {
                     setSelectedDate(day);
                     setCursor(day);
                     setViewMode("day");
                   }}
-                  className={`mb-2 min-h-10 w-full rounded-lg px-2 text-left text-xs font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none ${
+                  className={`mb-1.5 min-h-10 w-full rounded-lg px-2 text-left text-xs font-semibold transition-colors sm:min-h-9 focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none ${
                     sameDay(day, today)
                       ? "bg-[var(--accent)] text-white"
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
@@ -646,32 +800,47 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
                 >
                   {day.toLocaleDateString([], { weekday: "short", day: "numeric" })}
                 </button>
-                {dayEventList(day)}
+                {dayEventList(day, true)}
               </div>
             ))}
             </div>
           </div>
         ) : (
-          <div className="mx-auto w-full max-w-2xl overflow-y-auto p-4 sm:p-6">
+          <div className="mx-auto w-full max-w-2xl overflow-y-auto p-3 sm:p-4">
             {dayEventList(cursor)}
+            <button
+              onClick={() => openNewEvent(cursor)}
+              disabled={calendars.length === 0}
+              title={calendars.length === 0 ? "Create a calendar first" : undefined}
+              className="mt-3 flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] px-3 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
+            >
+              <Plus aria-hidden className="h-4 w-4" /> New event
+            </button>
           </div>
         )}
       </section>
 
       {selectedEvent && (
-        <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/40 sm:items-center sm:p-4" onClick={() => setSelectedEvent(null)}>
+        <div className="mx-fade fixed inset-0 z-50 flex items-end justify-center bg-black/30 sm:items-center sm:p-4" onClick={() => setSelectedEvent(null)}>
           <div
-            className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 shadow-lg sm:rounded-xl"
+            ref={detailDialogRef as React.RefObject<HTMLDivElement>}
+            role="dialog"
+            aria-modal="true"
+            aria-label={selectedEvent.title}
+            className="mx-pop max-h-[92dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-md sm:rounded-xl sm:pb-4"
             onClick={(e) => e.stopPropagation()}
           >
+            <div aria-hidden className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)] sm:hidden" />
             <div className="flex items-start justify-between gap-3">
               <h3 className="min-w-0 text-base font-semibold break-words text-[var(--text-primary)]">{selectedEvent.title}</h3>
-              <button onClick={() => setSelectedEvent(null)} className={iconBtn} aria-label="Close">
-                <X className="h-4 w-4" />
+              <button data-autofocus onClick={() => setSelectedEvent(null)} className={iconBtn} aria-label="Close event details">
+                <X aria-hidden className="h-4 w-4" />
               </button>
             </div>
-            <dl className="mt-3 space-y-2 text-sm text-[var(--text-secondary)]">
+            <dl className="mt-2.5 space-y-1.5 text-[13px] text-[var(--text-secondary)]">
               <div>
+                <dt className="sr-only">When</dt>
+                <dd>
                 {selectedEvent.start.toLocaleString([], {
                   weekday: "short",
                   month: "short",
@@ -681,10 +850,14 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
                 })}
                 {selectedEvent.end && !selectedEvent.allDay && ` – ${timeLabel(selectedEvent.end)}`}
                 {selectedEvent.allDay && " (all day)"}
+                </dd>
               </div>
               <div className="flex items-center gap-2">
-                <span className={`h-2.5 w-2.5 rounded-full ${colorFor(selectedEvent.calendarHref)}`} />
-                {selectedEvent.calendarName}
+                <dt className="sr-only">Calendar</dt>
+                <dd className="flex items-center gap-2">
+                  <span aria-hidden className={`h-2.5 w-2.5 rounded-full ${colorFor(selectedEvent.calendarHref)}`} />
+                  {selectedEvent.calendarName}
+                </dd>
               </div>
               {selectedEvent.location && (
                 <div className="flex items-center gap-2">
@@ -704,16 +877,16 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
                 <p className="break-words whitespace-pre-wrap">{selectedEvent.description}</p>
               )}
             </dl>
-            <div className="mt-5 flex justify-end gap-2">
+            <div className="mt-4 flex justify-end gap-2">
               <button
                 onClick={() => void deleteEvent(selectedEvent)}
-                className="flex min-h-11 items-center gap-1.5 rounded-lg border border-rose-300 px-3 text-sm font-medium text-rose-600 transition-colors hover:bg-rose-500/10 focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:outline-none"
+                className="flex min-h-10 items-center gap-1.5 rounded-lg border border-rose-300 px-3 text-[13px] font-medium text-rose-600 transition-colors hover:bg-rose-500/10 focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:outline-none dark:border-rose-500/40 dark:text-rose-400"
               >
                 <Trash2 className="h-4 w-4" /> Delete event
               </button>
               <button
                 onClick={() => setSelectedEvent(null)}
-                className="min-h-11 rounded-lg bg-[var(--accent)] px-4 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+                className="min-h-10 rounded-lg bg-[var(--accent)] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
               >
                 Close
               </button>
@@ -723,24 +896,48 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
       )}
 
       {newOpen && (
-        <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/40 sm:items-center sm:p-4">
+        <div
+          className="mx-fade fixed inset-0 z-50 flex items-end justify-center bg-black/30 sm:items-center sm:p-4"
+          onClick={closeNewEvent}
+        >
           <form
+            ref={newDialogRef as React.RefObject<HTMLFormElement>}
+            role="dialog"
+            aria-modal="true"
+            aria-label="New event"
             onSubmit={(e) => void createEvent(e)}
-            className="max-h-[92dvh] w-full max-w-md space-y-3 overflow-y-auto rounded-t-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 shadow-lg sm:rounded-xl"
+            onClick={(e) => e.stopPropagation()}
+            className="mx-pop max-h-[92dvh] w-full max-w-md space-y-2.5 overflow-y-auto overscroll-contain rounded-t-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-md sm:rounded-xl sm:pb-4"
           >
+            <div aria-hidden className="mx-auto h-1 w-10 rounded-full bg-[var(--border-strong)] sm:hidden" />
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-[var(--text-primary)]">New event</h3>
-              <button type="button" onClick={() => setNewOpen(false)} className={iconBtn} aria-label="Close">
-                <X className="h-4 w-4" />
+              <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">New event</h3>
+              <button type="button" onClick={closeNewEvent} className={iconBtn} aria-label="Close new event">
+                <X aria-hidden className="h-4 w-4" />
               </button>
             </div>
-            <input
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Title"
-              required
-              className={inputCls}
-            />
+            {formError && (
+              <p
+                role="alert"
+                className="flex gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-300"
+              >
+                <TriangleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
+                {formError}
+              </p>
+            )}
+            <label className="block text-xs font-medium text-[var(--text-muted)]">
+              Title
+              <input
+                data-autofocus
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Event title"
+                required
+                autoComplete="off"
+                enterKeyHint="next"
+                className={`${inputCls} mt-1`}
+              />
+            </label>
             <label className="block text-xs font-medium text-[var(--text-muted)]">
               Calendar
               <select
@@ -759,28 +956,73 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
               Date
               <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required className={`${inputCls} mt-1`} />
             </label>
-            <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2">
               <label className="block text-xs font-medium text-[var(--text-muted)]">
                 Starts
-                <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} required className={`${inputCls} mt-1`} />
+                <input
+                  type="time"
+                  value={startTime}
+                  onChange={(e) => {
+                    setStartTime(e.target.value);
+                    setFormError(null);
+                    // Keep a 1-hour duration when the end would be invalid.
+                    if (e.target.value && endTime <= e.target.value) {
+                      const [h, m] = e.target.value.split(":").map(Number);
+                      const end = new Date(2000, 0, 1, h + 1, m);
+                      setEndTime(
+                        `${String(end.getHours()).padStart(2, "0")}:${String(end.getMinutes()).padStart(2, "0")}`,
+                      );
+                    }
+                  }}
+                  required
+                  className={`${inputCls} mt-1`}
+                />
               </label>
               <label className="block text-xs font-medium text-[var(--text-muted)]">
                 Ends
-                <input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} required className={`${inputCls} mt-1`} />
+                <input
+                  type="time"
+                  value={endTime}
+                  onChange={(e) => {
+                    setEndTime(e.target.value);
+                    setFormError(null);
+                  }}
+                  required
+                  aria-invalid={formError ? true : undefined}
+                  className={`${inputCls} mt-1`}
+                />
               </label>
             </div>
-            <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Location" className={inputCls} />
-            <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes" rows={3} className={inputCls} />
+            <label className="block text-xs font-medium text-[var(--text-muted)]">
+              Location
+              <input
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+                placeholder="Optional"
+                autoComplete="off"
+                className={`${inputCls} mt-1`}
+              />
+            </label>
+            <label className="block text-xs font-medium text-[var(--text-muted)]">
+              Notes
+              <textarea
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Optional"
+                rows={3}
+                className={`${inputCls} mt-1`}
+              />
+            </label>
             <div className="flex justify-end gap-2 pt-1">
-              <button type="button" onClick={() => setNewOpen(false)} className="min-h-11 rounded-lg px-3 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none">
+              <button type="button" onClick={closeNewEvent} className="min-h-10 rounded-lg px-3 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none">
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving || !title.trim() || !calendarHref}
-                className="flex min-h-11 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
+                className="flex min-h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
               >
-                {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+                {saving && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
                 Create event
               </button>
             </div>

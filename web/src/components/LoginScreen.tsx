@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { ArrowRight, Eye, EyeOff, Info, KeyRound, Loader2, ShieldCheck } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ArrowRight, Eye, EyeOff, Info, KeyRound, Loader2, ShieldCheck, TriangleAlert } from "lucide-react";
 import { MailoxLogo } from "./MailoxLogo";
 import { mailoxApi, setStoredApiKey } from "../lib/api";
 import { isAdminUser, type CurrentUser } from "../types/api";
@@ -9,16 +9,18 @@ interface LoginScreenProps {
 }
 
 function InfoTip({ label, text, end = false }: { label: string; text: string; end?: boolean }) {
+  const tipId = useId();
   return (
-    <span className="mx-tip">
+    <span className="mx-tip -my-1.5">
       <button
         type="button"
         aria-label={label}
-        className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+        aria-describedby={tipId}
+        className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
       >
-        <Info className="h-3.5 w-3.5" />
+        <Info aria-hidden className="h-3.5 w-3.5" />
       </button>
-      <span role="tooltip" className={`mx-tip-bubble ${end ? "mx-tip-bubble-end" : ""}`}>
+      <span id={tipId} role="tooltip" className={`mx-tip-bubble ${end ? "mx-tip-bubble-end" : ""}`}>
         {text}
       </span>
     </span>
@@ -33,7 +35,29 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
   const [showApiKey, setShowApiKey] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, setSubmitting] = useState<null | "password" | "apiKey">(null);
+  const [capsLock, setCapsLock] = useState(false);
+  const [showApiKeyValue, setShowApiKeyValue] = useState(false);
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const totpRef = useRef<HTMLInputElement>(null);
+  const apiKeyRef = useRef<HTMLInputElement>(null);
+
+  // Autofocus only with a fine pointer: on touch it pops the keyboard and
+  // scrolls the form before the user has seen the screen.
+  useEffect(() => {
+    if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+      usernameRef.current?.focus();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (showApiKey) apiKeyRef.current?.focus();
+  }, [showApiKey]);
+
+  const edit = (fn: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    fn(e.target.value);
+    if (error) setError(null);
+  };
 
   const hostname = window.location.hostname;
 
@@ -43,8 +67,13 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (totp && totp.length !== 6) {
+      setError("2FA code must be 6 digits, or leave it empty.");
+      totpRef.current?.focus();
+      return;
+    }
     setError(null);
-    setSubmitting(true);
+    setSubmitting("password");
     try {
       const login = await mailoxApi.login({
         username: username.trim(),
@@ -69,18 +98,19 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign-in failed. Please try again.");
     } finally {
-      setSubmitting(false);
+      setSubmitting(null);
     }
   };
 
-  const handleApiKeySignIn = async () => {
+  const handleApiKeySignIn = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     const key = apiKey.trim();
     if (!key) {
       setError("Enter an API key first.");
       return;
     }
     setError(null);
-    setSubmitting(true);
+    setSubmitting("apiKey");
     setStoredApiKey(key);
     try {
       const user = await mailoxApi.me();
@@ -93,15 +123,36 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
           : "API key rejected. Please check the key and try again."
       );
     } finally {
-      setSubmitting(false);
+      setSubmitting(null);
     }
   };
 
+  const busy = submitting !== null;
+
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-[var(--bg-canvas)] px-4 py-8">
-      <div className="mx-pop w-full max-w-[380px] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-sm sm:p-7">
+    <div className="grid min-h-dvh bg-[var(--bg-canvas)] lg:grid-cols-[1fr_520px]">
+      {/* ZenPanel split-screen brand panel */}
+      <div className="relative hidden overflow-hidden bg-[#161950] p-10 text-white lg:flex lg:flex-col lg:justify-between">
+        <div className="flex items-center gap-3">
+          <MailoxLogo size={36} />
+          <span className="text-lg font-semibold tracking-tight">Mailox</span>
+        </div>
+        <div className="max-w-md">
+          <p className="text-3xl font-semibold tracking-tight">Mail, domains and server — one console.</p>
+          <p className="mt-3 text-sm text-[#c2d6ff]">Webmail, calendar, contacts and full mail-server administration.</p>
+        </div>
+        <div className="flex items-center gap-2 text-xs text-[#9cb9ff]">
+          <ShieldCheck className="h-4 w-4" />
+          <span className="font-mono">{hostname}</span>
+        </div>
+        <div aria-hidden className="pointer-events-none absolute -right-32 -bottom-32 h-96 w-96 rounded-full bg-[#465fff]/30 blur-3xl" />
+      </div>
+      <main className="flex items-center justify-center px-4 py-8 pb-[max(2rem,env(safe-area-inset-bottom))]">
+      <div className="mx-pop w-full max-w-[380px]">
         <div className="mb-6 flex items-center gap-3">
-          <MailoxLogo size={34} />
+          <span aria-hidden className="shrink-0">
+            <MailoxLogo size={34} />
+          </span>
           <div className="min-w-0">
             <h1 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
               Sign in
@@ -112,10 +163,12 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
 
         {error && (
           <div
+            id="login-error"
             role="alert"
-            className="mx-fade mb-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs font-medium break-words text-rose-700 dark:text-rose-300"
+            className="mx-fade mb-4 flex gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs font-medium break-words text-rose-700 dark:text-rose-300"
           >
-            {error}
+            <TriangleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0">{error}</span>
           </div>
         )}
 
@@ -125,16 +178,23 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               Email / username
             </label>
             <input
+              ref={usernameRef}
               id="login-username"
+              name="username"
               type="text"
               autoComplete="username"
-              autoFocus
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="next"
               required
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "login-error" : undefined}
               value={username}
-              disabled={submitting}
-              onChange={(e) => setUsername(e.target.value)}
+              disabled={busy}
+              onChange={edit(setUsername)}
               placeholder="you@example.com"
-              className="mx-input"
+              className="mx-input text-base sm:text-sm"
             />
           </div>
 
@@ -145,23 +205,44 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
             <div className="relative">
               <input
                 id="login-password"
+                name="password"
                 type={showPassword ? "text" : "password"}
                 autoComplete="current-password"
+                enterKeyHint="go"
                 required
+                aria-invalid={error ? true : undefined}
+                aria-describedby={
+                  [error ? "login-error" : null, capsLock ? "login-capslock" : null]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
                 value={password}
-                disabled={submitting}
-                onChange={(e) => setPassword(e.target.value)}
-                className="mx-input pr-11"
+                disabled={busy}
+                onChange={edit(setPassword)}
+                onKeyDown={(e) => setCapsLock(e.getModifierState?.("CapsLock") ?? false)}
+                onKeyUp={(e) => setCapsLock(e.getModifierState?.("CapsLock") ?? false)}
+                onBlur={() => setCapsLock(false)}
+                className="mx-input pr-12 text-base sm:text-sm"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
                 aria-label={showPassword ? "Hide password" : "Show password"}
-                className="absolute top-1/2 right-1 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                aria-pressed={showPassword}
+                className="absolute top-1/2 right-1 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
               >
-                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {showPassword ? (
+                  <EyeOff aria-hidden className="h-4 w-4" />
+                ) : (
+                  <Eye aria-hidden className="h-4 w-4" />
+                )}
               </button>
             </div>
+            {capsLock && (
+              <p id="login-capslock" role="status" className="mt-1 text-xs font-medium text-amber-600 dark:text-amber-400">
+                Caps Lock is on
+              </p>
+            )}
           </div>
 
           <div>
@@ -176,40 +257,55 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               />
             </div>
             <input
+              ref={totpRef}
               id="login-totp"
+              name="totp"
               type="text"
               inputMode="numeric"
+              pattern="[0-9]*"
               autoComplete="one-time-code"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="go"
               maxLength={6}
+              aria-invalid={totp.length > 0 && totp.length !== 6 ? true : undefined}
               value={totp}
-              disabled={submitting}
-              onChange={(e) => setTotp(e.target.value)}
+              disabled={busy}
+              onChange={(e) => {
+                setTotp(e.target.value.replace(/\D/g, "").slice(0, 6));
+                if (error) setError(null);
+              }}
               placeholder="000000"
-              className="mx-input font-mono tracking-[0.3em]"
+              className="mx-input font-mono text-base tracking-[0.3em] sm:text-sm"
             />
           </div>
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={busy}
+            aria-busy={submitting === "password"}
             className="mx-btn mx-btn-primary group min-h-11 w-full text-sm"
           >
-            {submitting ? (
+            {submitting === "password" ? (
               <>
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 aria-hidden className="h-4 w-4 animate-spin motion-reduce:animate-none" />
                 Signing in…
               </>
             ) : (
               <>
                 Sign in
-                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+                <ArrowRight aria-hidden className="h-4 w-4 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
               </>
             )}
           </button>
         </form>
 
         {showApiKey && (
-          <div className="mx-fade mt-5 space-y-2.5 border-t border-[var(--border-hairline)] pt-5">
+          <form
+            onSubmit={(e) => void handleApiKeySignIn(e)}
+            className="mx-fade mt-5 space-y-2.5 border-t border-[var(--border-hairline)] pt-5"
+          >
             <div className="flex items-center justify-between">
               <label htmlFor="login-api-key" className="text-xs font-medium text-[var(--text-secondary)]">
                 Admin API key
@@ -220,48 +316,70 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                 text="For admins with an API key from Access settings. Normal users sign in above."
               />
             </div>
-            <input
-              id="login-api-key"
-              type="password"
-              autoComplete="off"
-              value={apiKey}
-              disabled={submitting}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder="Paste API key"
-              className="mx-input font-mono text-xs"
-            />
+            <div className="relative">
+              <input
+                ref={apiKeyRef}
+                id="login-api-key"
+                name="api-key"
+                type={showApiKeyValue ? "text" : "password"}
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="go"
+                value={apiKey}
+                disabled={busy}
+                onChange={edit(setApiKey)}
+                placeholder="Paste API key"
+                className="mx-input pr-12 font-mono text-base sm:text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => setShowApiKeyValue((v) => !v)}
+                aria-label={showApiKeyValue ? "Hide API key" : "Show API key"}
+                aria-pressed={showApiKeyValue}
+                className="absolute top-1/2 right-1 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+              >
+                {showApiKeyValue ? (
+                  <EyeOff aria-hidden className="h-4 w-4" />
+                ) : (
+                  <Eye aria-hidden className="h-4 w-4" />
+                )}
+              </button>
+            </div>
             <button
-              type="button"
-              disabled={submitting}
-              onClick={() => void handleApiKeySignIn()}
-              className="mx-btn mx-btn-outline w-full"
+              type="submit"
+              disabled={busy || !apiKey.trim()}
+              aria-busy={submitting === "apiKey"}
+              className="mx-btn mx-btn-outline min-h-11 w-full"
             >
-              {submitting ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+              {submitting === "apiKey" ? (
+                <Loader2 aria-hidden className="h-4 w-4 animate-spin motion-reduce:animate-none" />
               ) : (
-                <KeyRound className="h-4 w-4 text-[var(--text-secondary)]" />
+                <KeyRound aria-hidden className="h-4 w-4 text-[var(--text-secondary)]" />
               )}
               Sign in with API key
             </button>
-          </div>
+          </form>
         )}
 
-        <div className="mt-5 flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3 text-[11px] text-[var(--text-muted)]">
-          <span className="flex min-w-0 items-center gap-1">
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-            <span className="truncate">{hostname}</span>
-          </span>
+        <div className="mt-5 flex items-center justify-end border-t border-[var(--border-hairline)] pt-3 text-[11px] text-[var(--text-muted)]">
           <button
             type="button"
-            onClick={() => setShowApiKey((v) => !v)}
+            onClick={() => {
+              setShowApiKey((v) => !v);
+              setError(null);
+            }}
             aria-expanded={showApiKey}
-            className="-mr-2 flex min-h-10 shrink-0 items-center gap-1 rounded-md px-2 font-medium hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            aria-controls="login-api-key"
+            className="-mr-2 flex min-h-10 shrink-0 items-center gap-1 rounded-md px-2 font-medium hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
           >
-            <KeyRound className="h-3.5 w-3.5" />
+            <KeyRound aria-hidden className="h-3.5 w-3.5" />
             {showApiKey ? "Hide API key" : "Use API key"}
           </button>
         </div>
       </div>
+      </main>
     </div>
   );
 }

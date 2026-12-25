@@ -20,13 +20,20 @@ interface OverviewViewProps {
   onNavigate: (path: string) => void;
 }
 
+function fmtTime(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
 function InfoTip({ label, text }: { label: string; text: string }) {
   return (
     <span className="mx-tip">
       <button
         type="button"
         aria-label={label}
-        className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        className="-my-2 -mx-1 flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
       >
         <Info className="h-3.5 w-3.5" />
       </button>
@@ -110,10 +117,10 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
     store.mailboxes.length === 0;
 
   const attentionBtn =
-    "flex min-h-[52px] items-center justify-between gap-2 rounded-xl border px-4 py-3 text-left transition hover:border-[var(--border-strong)]";
+    "flex min-h-[52px] flex-1 items-center justify-between gap-2 rounded-xl border px-4 py-3 text-left transition hover:border-[var(--border-strong)] sm:min-w-[240px]";
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-4 sm:space-y-5">
+    <div className="mx-auto max-w-[1320px] space-y-3 sm:space-y-4">
       {/* Real counts from the API-backed store */}
       <section aria-label="Counts" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-6">
         {counts.map((item) => {
@@ -124,11 +131,11 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
               type="button"
               onClick={() => onNavigate(item.path)}
               aria-label={`${item.label}: ${item.value}. Open ${item.label}`}
-              className="group rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3.5 text-left transition hover:-translate-y-px hover:border-[var(--border-strong)] hover:shadow-sm active:translate-y-0 sm:px-4"
+              className="group min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-canvas)] sm:p-4"
             >
               <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent-text)]">
-                  <Icon className="h-3.5 w-3.5" />
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                  <Icon className="h-4 w-4" />
                 </span>
                 <span className="truncate">{item.label}</span>
                 <ArrowRight className="ml-auto h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-0 transition group-hover:opacity-100" />
@@ -136,7 +143,7 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
               {initialLoading ? (
                 <span className="mx-skeleton mt-2 block h-7 w-12" aria-hidden="true" />
               ) : (
-                <span className="mt-1.5 block font-mono text-2xl leading-none font-semibold text-[var(--text-primary)] tabular-nums">
+                <span className="mt-2 block text-[22px] leading-none font-semibold tracking-tight text-[var(--text-primary)] tabular-nums">
                   {item.value}
                 </span>
               )}
@@ -149,8 +156,8 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
       </section>
 
       {isEmptyInstall && (
-        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5">
-          <h2 className="flex items-center gap-1 text-[15px] font-semibold text-[var(--text-primary)]">
+        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+          <h2 className="flex items-center gap-1 text-sm font-semibold text-[var(--text-primary)]">
             Get started
             <InfoTip
               label="Getting started help"
@@ -183,7 +190,7 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
 
       {/* Needs attention — only real, currently-known problems */}
       {(quarantineCount > 0 || deferredCount > 0 || (dnsLoaded && missingDnsCount > 0)) && (
-        <section aria-label="Needs attention" className="grid grid-cols-1 gap-2.5 sm:gap-3 md:grid-cols-3">
+        <section aria-label="Needs attention" className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:gap-3">
           {dnsLoaded && missingDnsCount > 0 && (
             <button
               type="button"
@@ -236,8 +243,8 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
 
       {/* Service health — exactly what the health endpoint reports */}
       <section className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-2.5 sm:px-5">
-          <h2 className="flex items-center gap-1 text-[15px] font-semibold text-[var(--text-primary)]">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-2 sm:px-5">
+          <h2 className="flex items-center gap-1 text-sm font-semibold text-[var(--text-primary)]">
             Service Health
             <InfoTip
               label="About service health"
@@ -272,7 +279,7 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
               ))}
             </div>
           ) : (
-            <div className="px-5 py-8 text-center text-[13px] text-[var(--text-muted)]">
+            <div className="px-4 py-6 text-center text-[13px] text-[var(--text-muted)]">
               No service health reported.
             </div>
           )
@@ -281,7 +288,7 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
             {store.services.map((svc) => (
               <li
                 key={svc.name}
-                className="flex flex-col gap-1.5 px-4 py-3 transition-colors hover:bg-[var(--bg-hover)]/40 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2 sm:px-5"
+                className="flex flex-col gap-1 px-4 py-2.5 transition-colors hover:bg-[var(--bg-hover)]/40 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2 sm:px-5"
               >
                 <span className="flex min-w-0 items-start gap-2.5 sm:items-center">
                   <span
@@ -306,8 +313,8 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
                 </span>
                 <span className="flex shrink-0 items-center gap-3 pl-[18px] sm:pl-0">
                   {svc.checked_at && (
-                    <span className="font-mono text-[11px] break-all text-[var(--text-muted)]">
-                      {svc.checked_at}
+                    <span className="font-mono text-[11px] whitespace-nowrap text-[var(--text-muted)]" title={svc.checked_at}>
+                      {fmtTime(svc.checked_at)}
                     </span>
                   )}
                   <span
@@ -331,8 +338,8 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
 
       {/* Recent activity — real audit log entries only */}
       <section className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-2.5 sm:px-5">
-          <h2 className="flex items-center gap-1 text-[15px] font-semibold text-[var(--text-primary)]">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-2 sm:px-5">
+          <h2 className="flex items-center gap-1 text-sm font-semibold text-[var(--text-primary)]">
             Recent Activity
             <InfoTip
               label="About recent activity"
@@ -357,7 +364,7 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
               ))}
             </div>
           ) : (
-            <div className="px-5 py-8 text-center text-[13px] text-[var(--text-muted)]">
+            <div className="px-4 py-6 text-center text-[13px] text-[var(--text-muted)]">
               <Mail className="mx-auto mb-2 h-5 w-5 opacity-50" />
               No activity yet.
             </div>
@@ -367,13 +374,13 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
             {/* Mobile: stacked rows, no horizontal scroll */}
             <ul className="divide-y divide-[var(--border-hairline)] md:hidden">
               {store.auditLogs.slice(0, 8).map((entry) => (
-                <li key={entry.id} className="px-4 py-3">
+                <li key={entry.id} className="px-4 py-2.5">
                   <div className="flex items-baseline justify-between gap-3">
                     <span className="min-w-0 truncate text-[13px] font-semibold text-[var(--text-primary)]">
                       {entry.action}
                     </span>
-                    <span className="shrink-0 font-mono text-[11px] text-[var(--text-muted)]">
-                      {entry.created_at}
+                    <span className="shrink-0 font-mono text-[11px] text-[var(--text-muted)]" title={entry.created_at}>
+                      {fmtTime(entry.created_at)}
                     </span>
                   </div>
                   <div className="mt-0.5 truncate font-mono text-xs text-[var(--text-secondary)]">
@@ -393,8 +400,8 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
             <div className="hidden overflow-x-auto md:block">
               <table className="w-full text-left text-[13px]">
                 <thead>
-                  <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px] font-semibold tracking-wider text-[var(--text-secondary)] uppercase">
-                    <th className="px-5 py-2.5">Time</th>
+                  <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[11px] font-semibold tracking-wide text-[var(--text-secondary)] uppercase">
+                    <th scope="col" className="px-5 py-2.5">Time</th>
                     <th className="px-3 py-2.5">Actor</th>
                     <th className="px-3 py-2.5">Action</th>
                     <th className="px-3 py-2.5">Target</th>
@@ -404,8 +411,8 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
                 <tbody className="divide-y divide-[var(--border-hairline)]">
                   {store.auditLogs.slice(0, 8).map((entry) => (
                     <tr key={entry.id} className="transition-colors hover:bg-[var(--bg-hover)]/50">
-                      <td className="px-5 py-2.5 font-mono text-xs whitespace-nowrap text-[var(--text-secondary)]">
-                        {entry.created_at}
+                      <td className="px-5 py-2.5 font-mono text-xs whitespace-nowrap text-[var(--text-secondary)]" title={entry.created_at}>
+                        {fmtTime(entry.created_at)}
                       </td>
                       <td className="px-3 py-2.5 font-mono text-xs whitespace-nowrap text-[var(--text-primary)]">
                         {entry.actor}

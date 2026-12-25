@@ -19,20 +19,17 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-function InfoTip({ text, label = "More info" }: { text: string; label?: string }) {
+function InfoTip({ text, label = "More info", end = false }: { text: string; label?: string; end?: boolean }) {
   return (
-    <span className="group relative inline-flex shrink-0 align-middle">
+    <span className="mx-tip shrink-0 align-middle">
       <button
         type="button"
         aria-label={label}
-        className="-my-2 inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent-text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+        className="-my-2 -mx-1 inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent-text)]"
       >
-        <Info className="h-4 w-4" />
+        <Info className="h-3.5 w-3.5" />
       </button>
-      <span
-        role="tooltip"
-        className="pointer-events-none absolute top-full left-0 z-30 mt-1 w-60 max-w-[75vw] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-left text-[11px] leading-relaxed font-normal whitespace-normal text-[var(--text-secondary)] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
-      >
+      <span role="tooltip" className={`mx-tip-bubble${end ? " mx-tip-bubble-end" : ""}`}>
         {text}
       </span>
     </span>
@@ -79,18 +76,22 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
   const [banHours, setBanHours] = useState(24);
 
   const [policies, setPolicies] = useState<SpamPolicy[]>([]);
+  const [policiesLoading, setPoliciesLoading] = useState(true);
   const [policiesError, setPoliciesError] = useState<string | null>(null);
   const [policyScope, setPolicyScope] = useState("");
   const [policyKind, setPolicyKind] = useState<"whitelist" | "blacklist">("whitelist");
   const [policyValue, setPolicyValue] = useState("");
 
   const loadPolicies = useCallback(async () => {
+    setPoliciesLoading(true);
     try {
       const items = await policiesRequest<SpamPolicy[]>("/api/v1/policies", "GET");
       setPolicies(items);
       setPoliciesError(null);
     } catch (err) {
       setPoliciesError(errMsg(err));
+    } finally {
+      setPoliciesLoading(false);
     }
   }, []);
 
@@ -167,15 +168,15 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
     }
   };
 
-  const inputCls = "min-h-10 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] min-h-10 px-2.5 py-2 font-mono outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25";
+  const inputCls = "mx-input min-h-10 font-mono text-xs";
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-4">
+    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3">
       {/* Spam policies (whitelist / blacklist) */}
-      <section className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-4 py-3.5 sm:px-5">
+      <section className="mx-card overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-3.5 py-3">
           <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-emerald-500" />
+            <ShieldCheck className="h-4 w-4 text-success-500" />
             <div>
               <h2 className="flex items-center text-sm font-semibold text-[var(--text-primary)]">
                 Sender Policies ({policies.length})
@@ -183,51 +184,54 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
               </h2>
             </div>
           </div>
-          <button type="button" onClick={() => void loadPolicies()} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]">
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+          <button type="button" onClick={() => void loadPolicies()} disabled={policiesLoading} className="mx-btn mx-btn-outline">
+            <RefreshCw className={`h-3.5 w-3.5 ${policiesLoading ? "animate-spin" : ""}`} /> Refresh
           </button>
         </div>
-        <form onSubmit={handleCreatePolicy} className="flex flex-col gap-2 border-b border-[var(--border-hairline)] p-4 text-xs sm:flex-row sm:flex-wrap sm:items-center">
-          <input required value={policyScope} onChange={(e) => setPolicyScope(e.target.value)} placeholder="Scope (domain or mailbox)" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[200px]`} />
-          <select aria-label="Policy kind" value={policyKind} onChange={(e) => setPolicyKind(e.target.value as "whitelist" | "blacklist")} className={inputCls}>
+        <form onSubmit={handleCreatePolicy} className="flex flex-col gap-2 border-b border-[var(--border-hairline)] p-3.5 text-xs sm:flex-row sm:flex-wrap sm:items-center">
+          <input required value={policyScope} onChange={(e) => setPolicyScope(e.target.value)} placeholder="Scope (domain or mailbox)" aria-label="Scope (domain or mailbox)" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[200px]`} />
+          <select aria-label="Policy kind" value={policyKind} onChange={(e) => setPolicyKind(e.target.value as "whitelist" | "blacklist")} className={`${inputCls} sm:w-auto`}>
             <option value="whitelist">whitelist</option>
             <option value="blacklist">blacklist</option>
           </select>
-          <input required value={policyValue} onChange={(e) => setPolicyValue(e.target.value)} placeholder="Sender address or domain" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[220px]`} />
-          <button type="submit" disabled={busy} className="inline-flex min-h-10 w-full items-center justify-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-2 font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50 sm:w-auto">
+          <input required value={policyValue} onChange={(e) => setPolicyValue(e.target.value)} placeholder="Sender address or domain" aria-label="Sender address or domain" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[220px]`} />
+          <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto">
             <Plus className="h-3.5 w-3.5" /> Add Policy
           </button>
         </form>
         {policiesError ? (
-          <div className="px-4 py-4 sm:px-5 text-xs text-rose-700 dark:text-rose-400">
-            Failed to load spam policies: {policiesError}
+          <div role="alert" className="flex flex-wrap items-center gap-2 px-4 py-4 sm:px-5 text-xs text-rose-700 dark:text-rose-400">
+            <span>Failed to load spam policies: {policiesError}</span>
+            <button type="button" onClick={() => void loadPolicies()} className="inline-flex min-h-10 items-center font-semibold underline">Retry</button>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] text-left text-xs">
+            <table className="mx-table w-full min-w-[680px] text-xs">
             <thead>
-              <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px] font-semibold text-[var(--text-muted)]">
-                <th className="px-4 py-2.5 sm:px-5">Scope</th>
-                <th className="px-3 py-2.5">Kind</th>
-                <th className="px-3 py-2.5">Sender</th>
-                <th className="px-3 py-2.5">Status</th>
-                <th className="px-4 py-2.5 sm:px-5 text-right">Actions</th>
+              <tr className="bg-[var(--bg-canvas)]">
+                <th>Scope</th>
+                <th>Kind</th>
+                <th>Sender</th>
+                <th>Status</th>
+                <th className="text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[var(--border-hairline)]">
-              {policies.length === 0 ? (
-                <tr><td colSpan={5} className="py-12 text-center text-xs text-[var(--text-muted)]">No sender policies yet.</td></tr>
+            <tbody>
+              {policiesLoading && policies.length === 0 ? (
+                <tr><td colSpan={5} className="px-4 py-4"><span role="status" aria-label="Loading sender policies" className="mx-skeleton block h-10 w-full" /></td></tr>
+              ) : policies.length === 0 ? (
+                <tr><td colSpan={5} className="py-10 text-center text-xs text-[var(--text-muted)]">No sender policies yet.</td></tr>
               ) : (
                 policies.map((p) => (
-                  <tr key={p.id} className="hover:bg-[var(--bg-hover)]/45 transition-colors">
-                    <td className="px-4 py-3 sm:px-5 font-mono text-[var(--text-secondary)]">{p.scope}</td>
-                    <td className="px-3 py-3">
-                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${p.kind === "whitelist" ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" : "bg-rose-500/12 text-rose-700 dark:text-rose-300"}`}>{p.kind}</span>
+                  <tr key={p.id}>
+                    <td className="font-mono break-all text-[var(--text-secondary)]">{p.scope}</td>
+                    <td>
+                      <span className={`mx-badge ${p.kind === "whitelist" ? "bg-success-500/10 text-emerald-700 dark:text-emerald-300" : "bg-error-500/10 text-rose-700 dark:text-rose-300"}`}>{p.kind}</span>
                     </td>
-                    <td className="px-3 py-3 font-mono font-semibold text-[var(--text-primary)]">{p.value}</td>
-                    <td className="px-3 py-3 text-[var(--text-secondary)]">{p.active ? "Active" : "Inactive"}</td>
-                    <td className="px-4 py-3 sm:px-5 text-right">
-                      <button type="button" onClick={() => void handleDeletePolicy(p.id, p.value)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600" title="Delete policy">
+                    <td className="font-mono font-semibold break-all text-[var(--text-primary)]">{p.value}</td>
+                    <td className="text-[var(--text-secondary)]">{p.active ? "Active" : "Inactive"}</td>
+                    <td className="text-right">
+                      <button type="button" onClick={() => void handleDeletePolicy(p.id, p.value)} className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500" title="Delete policy" aria-label={`Delete ${p.kind} policy for ${p.value}`}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </td>
@@ -241,50 +245,50 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
       </section>
 
       {/* IP bans */}
-      <section className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-        <div className="border-b border-[var(--border-hairline)] px-4 py-3.5 sm:px-5">
+      <section className="mx-card overflow-hidden">
+        <div className="border-b border-[var(--border-hairline)] px-3.5 py-3">
           <h2 className="flex items-center text-sm font-semibold text-[var(--text-primary)]">
             IP Bans ({store.bans.length})
             <InfoTip label="About IP bans" text="Active IP blocks reported by the server, including Fail2Ban bans. Add a manual ban with the form below." />
           </h2>
         </div>
-        <form onSubmit={handleBan} className="flex flex-col gap-2 border-b border-[var(--border-hairline)] p-4 text-xs sm:flex-row sm:flex-wrap sm:items-center">
-          <input required value={banIp} onChange={(e) => setBanIp(e.target.value)} placeholder="IPv4 / IPv6" className={`${inputCls} w-full sm:w-40`} />
-          <input value={banService} onChange={(e) => setBanService(e.target.value)} placeholder="Service" className={`${inputCls} w-full sm:w-32`} />
-          <input value={banReason} onChange={(e) => setBanReason(e.target.value)} placeholder="Reason" className="min-h-10 w-full rounded-lg sm:w-48 border border-[var(--border-strong)] bg-[var(--bg-canvas)] min-h-10 px-2.5 py-2 outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
+        <form onSubmit={handleBan} className="flex flex-col gap-2 border-b border-[var(--border-hairline)] p-3.5 text-xs sm:flex-row sm:flex-wrap sm:items-center">
+          <input required value={banIp} onChange={(e) => setBanIp(e.target.value)} placeholder="IPv4 / IPv6" aria-label="IPv4 / IPv6" className={`${inputCls} w-full sm:w-40`} />
+          <input value={banService} onChange={(e) => setBanService(e.target.value)} placeholder="Service" aria-label="Service" className={`${inputCls} w-full sm:w-32`} />
+          <input value={banReason} onChange={(e) => setBanReason(e.target.value)} placeholder="Reason" aria-label="Reason" className="mx-input min-h-10 text-xs sm:w-48" />
           <label className="flex items-center gap-1.5 text-[var(--text-secondary)]">
-            <input type="number" min={1} max={8760} value={banHours} onChange={(e) => setBanHours(Number(e.target.value))} className={`${inputCls} w-20`} />
+            <input type="number" min={1} max={8760} value={banHours} onChange={(e) => setBanHours(Math.max(0, Number(e.target.value) || 0))} className={`${inputCls} w-20`} />
             hours
           </label>
-          <button type="submit" disabled={busy} className="inline-flex min-h-10 w-full items-center justify-center gap-1 rounded-lg bg-rose-600 px-3 py-2 font-medium text-white transition-colors hover:bg-rose-700 disabled:opacity-50 sm:w-auto">
+          <button type="submit" disabled={busy} className="mx-btn w-full bg-error-500 text-white hover:opacity-90 sm:w-auto">
             <Plus className="h-3.5 w-3.5" /> Ban IP
           </button>
         </form>
         <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] text-left text-xs">
+            <table className="mx-table w-full min-w-[680px] text-xs">
           <thead>
-            <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px] font-semibold text-[var(--text-muted)]">
-              <th className="px-4 py-2.5 sm:px-5">IP</th>
-              <th className="px-3 py-2.5">Service</th>
-              <th className="px-3 py-2.5">Reason</th>
-              <th className="px-3 py-2.5">Banned</th>
-              <th className="px-3 py-2.5">Expires</th>
-              <th className="px-4 py-2.5 sm:px-5 text-right">Actions</th>
+            <tr className="bg-[var(--bg-canvas)]">
+              <th>IP</th>
+              <th>Service</th>
+              <th>Reason</th>
+              <th scope="col" className="hidden md:table-cell">Banned</th>
+              <th>Expires</th>
+              <th className="text-right">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-[var(--border-hairline)]">
+          <tbody>
             {store.bans.length === 0 ? (
-              <tr><td colSpan={6} className="py-12 text-center text-xs text-[var(--text-muted)]">No active IP bans.</td></tr>
+              <tr><td colSpan={6} className="py-10 text-center text-xs text-[var(--text-muted)]">No active IP bans.</td></tr>
             ) : (
               store.bans.map((b) => (
-                <tr key={`${b.ip}-${b.service}`} className="hover:bg-[var(--bg-hover)]/45 transition-colors">
-                  <td className="px-4 py-3 sm:px-5 font-mono font-semibold text-rose-700 dark:text-rose-400">{b.ip}</td>
-                  <td className="px-3 py-3 font-mono text-[var(--text-secondary)]">{b.service}</td>
-                  <td className="px-3 py-3 text-[var(--text-primary)]">{b.reason}</td>
-                  <td className="px-3 py-3 font-mono text-[var(--text-muted)]">{formatShortTime(b.banned_at)}</td>
-                  <td className="px-3 py-3 font-mono text-[var(--text-muted)]">{formatShortTime(b.expires_at)}</td>
-                  <td className="px-4 py-3 sm:px-5 text-right">
-                    <button type="button" onClick={() => void handleUnban(b.ip)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-emerald-500/10 hover:text-emerald-600" title="Unban IP">
+                <tr key={`${b.ip}-${b.service}`}>
+                  <td className="font-mono font-semibold break-all text-rose-700 dark:text-rose-400">{b.ip}</td>
+                  <td className="font-mono text-[var(--text-secondary)]">{b.service}</td>
+                  <td className="text-[var(--text-primary)]">{b.reason}</td>
+                  <td className="hidden font-mono whitespace-nowrap text-[var(--text-muted)] md:table-cell" title={b.banned_at}>{formatShortTime(b.banned_at)}</td>
+                  <td className="font-mono whitespace-nowrap text-[var(--text-muted)]" title={b.expires_at}>{formatShortTime(b.expires_at)}</td>
+                  <td className="text-right">
+                    <button type="button" onClick={() => void handleUnban(b.ip)} className="mx-icon-btn text-[var(--text-muted)] hover:bg-success-500/10 hover:text-success-600" title="Unban IP" aria-label={`Unban IP ${b.ip}`}>
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </td>

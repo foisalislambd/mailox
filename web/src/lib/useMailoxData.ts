@@ -102,9 +102,12 @@ export function useMailoxData() {
   const notify = useCallback((text: string, tone: ToastMessage["tone"] = "info") => {
     const id = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev.slice(-3), { id, tone, text }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 3600);
+    window.setTimeout(
+      () => {
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+      },
+      tone === "error" ? 9000 : 4000,
+    );
   }, []);
 
   const resetData = useCallback(() => {

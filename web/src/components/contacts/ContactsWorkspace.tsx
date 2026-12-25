@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Building2,
@@ -51,19 +51,61 @@ function InfoTip({
       <button
         type="button"
         aria-label={label}
-        title={label}
-        className="flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+        className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
       >
-        <Info className="h-4 w-4" />
+        <Info aria-hidden className="h-3.5 w-3.5" />
       </button>
       <span
         role="tooltip"
-        className={`pointer-events-none absolute z-40 hidden w-56 ${side === "top" ? "bottom-full mb-0.5" : "top-full mt-0.5"} rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 text-left text-[11px] leading-snug font-normal whitespace-normal text-[var(--text-secondary)] shadow-md group-hover:block group-focus-within:block ${align === "right" ? "right-0" : "left-0"}`}
+        className={`pointer-events-none absolute z-40 hidden w-56 max-w-[80vw] ${side === "top" ? "bottom-full mb-0.5" : "top-full mt-0.5"} rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 text-left text-[11px] leading-snug font-normal whitespace-normal text-[var(--text-secondary)] shadow-sm group-hover:block group-focus-within:block ${align === "right" ? "right-0" : "left-0"}`}
       >
         {label}
       </span>
     </span>
   );
+}
+
+/** Escape to close, Tab trapped inside, initial focus, focus restored. */
+function useDialog(open: boolean, onClose: () => void) {
+  const ref = useRef<HTMLFormElement | null>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (!open) return;
+    const prev = document.activeElement as HTMLElement | null;
+    const node = ref.current;
+    const focusables = () =>
+      Array.from(
+        node?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+    (node?.querySelector<HTMLElement>("[data-autofocus]") ?? focusables()[0])?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        closeRef.current();
+      } else if (e.key === "Tab") {
+        const items = focusables();
+        if (items.length === 0) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      prev?.focus?.();
+    };
+  }, [open ]);
+  return ref;
 }
 
 export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps) {
@@ -80,6 +122,12 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
   const [needsDefaultBook, setNeedsDefaultBook] = useState(false);
   const [creatingDefault, setCreatingDefault] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const hasLoadedRef = useRef(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const emailInputRef = useRef<HTMLInputElement>(null);
 
   const [addOpen, setAddOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -93,7 +141,9 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
   const [bookHref, setBookHref] = useState("");
 
   const load = useCallback(async () => {
-    setLoading(true);
+    // Refresh must not unmount the workspace (focus/scroll/modal loss).
+    if (!hasLoadedRef.current) setLoading(true);
+    else setRefreshing(true);
     try {
       const me = await fetchWhoAmI();
       setWho(me);
@@ -122,10 +172,11 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
       );
       setError(null);
     } catch (e) {
-      setContacts([]);
       setError(e instanceof Error ? e.message : "Could not load contacts.");
     } finally {
+      hasLoadedRef.current = true;
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
@@ -138,6 +189,9 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
     for (const c of contacts) for (const g of c.categories) set.add(g);
     return ["All", ...[...set].sort()];
   }, [contacts]);
+
+  const groupCount = (g: string) =>
+    g === "All" ? contacts.length : contacts.filter((c) => c.categories.includes(g)).length;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -169,6 +223,12 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
   const addContact = async (ev: React.FormEvent) => {
     ev.preventDefault();
     if (!name.trim() || !bookHref) return;
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setFormError("Enter a valid email address, or leave it empty.");
+      emailInputRef.current?.focus();
+      return;
+    }
+    setFormError(null);
     const uid = newUid("contact");
     const href = `${bookHref.replace(/\/?$/, "/")}${uid.split("@")[0]}.vcf`;
     setSaving(true);
@@ -177,12 +237,12 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
         body: buildVCard({
           uid,
           name: name.trim(),
-          email,
-          phone,
-          organization,
-          role,
-          notes,
-          category,
+          email: email.trim(),
+          phone: phone.trim(),
+          organization: organization.trim(),
+          role: role.trim(),
+          notes: notes.trim(),
+          category: category.trim(),
         }),
         contentType: "text/vcard; charset=utf-8",
       });
@@ -195,6 +255,9 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
       setCategory("");
       setNotes("");
       notify(`Added ${name.trim()}`, "success");
+      // Clear filters so the new contact is actually the one displayed.
+      setSearch("");
+      setGroup("All");
       await load();
       setSelectedHref(href);
       setMobileDetail(true);
@@ -217,6 +280,50 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
     }
   };
 
+  const closeAdd = () => {
+    if (
+      (name.trim() || email.trim() || phone.trim() || organization.trim() || notes.trim()) &&
+      !window.confirm("Discard this contact?")
+    )
+      return;
+    setAddOpen(false);
+  };
+  const addDialogRef = useDialog(addOpen, closeAdd);
+
+  const copyField = async (field: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      window.setTimeout(() => setCopiedField(null), 2000);
+    } catch {
+      notify("Could not copy to clipboard.", "error");
+    }
+  };
+
+  // Shortcuts: / search, n new contact. Ignored while typing / dialog open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || addOpen) return;
+      const t = e.target as HTMLElement | null;
+      if (
+        t &&
+        (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)
+      )
+        return;
+      if (e.key === "/") {
+        e.preventDefault();
+        setMobileDetail(false);
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      } else if (e.key === "n" && books.length > 0) {
+        setFormError(null);
+        setAddOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   const carddavPath = who ? `/dav/addressbooks/${encodeURIComponent(who.username)}/` : "";
   const copyCarddav = async () => {
     try {
@@ -229,23 +336,27 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
   };
 
   const inputCls =
-    "min-h-11 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-2 text-base text-[var(--text-primary)] transition-colors outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] sm:min-h-10 sm:text-sm";
+    "min-h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-2 text-base text-[var(--text-primary)] transition-colors outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--ring)] sm:text-[13px]";
   const iconBtn =
     "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none";
 
   if (loading) {
     return (
-      <div className="flex h-full items-center justify-center gap-2 text-sm text-[var(--text-secondary)]">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading contacts…
+      <div
+        role="status"
+        className="flex h-full items-center justify-center gap-2 text-sm text-[var(--text-secondary)]"
+      >
+        <Loader2 aria-hidden className="h-4 w-4 animate-spin motion-reduce:animate-none" />{" "}
+        Loading contacts…
       </div>
     );
   }
 
   if (who && !who.mailbox) {
     return (
-      <div className="flex h-full items-center justify-center p-8">
+      <div className="flex h-full items-center justify-center p-6">
         <div className="max-w-md space-y-2 text-center">
-          <Users className="mx-auto h-8 w-8 text-[var(--text-muted)]" />
+          <Users className="mx-auto h-6 w-6 text-[var(--text-muted)]" />
           <p className="flex items-center justify-center gap-1 text-sm font-semibold text-[var(--text-primary)]">
             No mailbox
             <InfoTip label="This account has no mailbox or address book. Sign in with a mailbox account to use contacts." />
@@ -262,129 +373,228 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
   return (
     <div className="flex h-full w-full overflow-hidden bg-[var(--bg-canvas)]">
       <section
-        className={`${mobileDetail ? "hidden md:flex" : "flex"} w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] md:w-80`}
+        className={`${mobileDetail ? "hidden md:flex" : "flex"} w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] md:w-[19rem]`}
         aria-label="Contacts"
       >
-        <div className="space-y-2 border-b border-[var(--border-hairline)] p-3">
+        <div className="space-y-2 border-b border-[var(--border-hairline)] p-2.5">
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
               <input
+                ref={searchInputRef}
+                type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && search) {
+                    e.stopPropagation();
+                    setSearch("");
+                  }
+                }}
                 placeholder="Search contacts…"
                 aria-label="Search contacts"
-                className="h-11 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] pr-3 pl-8 text-base text-[var(--text-primary)] transition-colors outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] md:h-10 md:text-sm"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="search"
+                className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] pr-10 pl-8 text-base text-[var(--text-primary)] transition-colors outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--ring)] md:text-[13px] [&::-webkit-search-cancel-button]:hidden"
               />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    searchInputRef.current?.focus();
+                  }}
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-0.5 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+                >
+                  <X aria-hidden className="h-4 w-4" />
+                </button>
+              )}
             </div>
             <button
               onClick={() => void load()}
               title="Refresh"
               aria-label="Refresh"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none md:h-10 md:w-10"
+              aria-busy={refreshing}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
             >
-              <RefreshCw className="h-4 w-4" />
+              <RefreshCw aria-hidden className={`h-4 w-4 ${refreshing ? "animate-spin motion-reduce:animate-none" : ""}`} />
             </button>
             <button
-              onClick={() => setAddOpen(true)}
+              onClick={() => {
+                setFormError(null);
+                setAddOpen(true);
+              }}
               disabled={books.length === 0}
-              title={books.length === 0 ? "Create an address book first" : "Add contact"}
-              className="flex min-h-11 shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-3 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50 md:min-h-10 md:text-xs"
+              title={books.length === 0 ? "Create an address book first" : "Add contact (n)"}
+              className="flex min-h-10 shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-3 text-[13px] font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50 md:text-xs"
             >
               <Plus className="h-3.5 w-3.5" /> Add
             </button>
           </div>
           {groups.length > 1 && (
-            <div className="-mx-3 flex gap-1 overflow-x-auto px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="-mx-2.5 flex gap-1 overflow-x-auto px-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {groups.map((g) => (
                 <button
                   key={g}
                   onClick={() => setGroup(g)}
                   aria-pressed={group === g}
-                  className={`min-h-10 shrink-0 rounded-full px-3.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none ${
+                  className={`flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none sm:min-h-9 ${
                     group === g
                       ? "bg-[var(--accent)] text-white"
                       : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                   }`}
                 >
                   {g}
+                  <span
+                    aria-hidden
+                    className={`rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${
+                      group === g ? "bg-white/25 text-white" : "bg-[var(--bg-hover)] text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {groupCount(g)}
+                  </span>
                 </button>
               ))}
             </div>
           )}
         </div>
 
-        {error ? (
-          <div className="space-y-3 p-4">
-            <p className="flex gap-2 text-sm text-rose-600">
-              <TriangleAlert className="h-4 w-4 shrink-0" /> {error}
-            </p>
+        <span role="status" className="sr-only">
+          {filtered.length} contact{filtered.length === 1 ? "" : "s"}
+        </span>
+        {error && (
+          <div
+            role="alert"
+            className="mx-2.5 mt-2.5 flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium break-words text-rose-700 dark:text-rose-300"
+          >
+            <TriangleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 flex-1">{error}</span>
             <button
               onClick={() => void load()}
-              className="min-h-10 rounded-lg border border-[var(--border-hairline)] px-4 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+              className="-my-1 min-h-9 shrink-0 rounded-md px-2 font-semibold underline-offset-2 transition-colors hover:bg-rose-500/10 hover:underline focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:outline-none"
             >
               Retry
             </button>
           </div>
-        ) : filtered.length === 0 ? (
-          <div className="space-y-3 p-4">
-            <div className="flex flex-col items-center gap-2 py-6 text-center">
-              <Users className="h-8 w-8 text-[var(--text-muted)]" />
+        )}
+        {filtered.length === 0 ? (
+          <div className="space-y-2.5 p-3">
+            <div className="flex flex-col items-center gap-1.5 py-4 text-center">
+              <Users className="h-6 w-6 text-[var(--text-muted)]" />
               <p className="text-sm text-[var(--text-muted)]">
-                {search || group !== "All"
-                  ? "No matches."
-                  : books.length === 0
-                    ? "No address book yet."
-                    : "No contacts yet."}
+                {search
+                  ? `No matches for “${search}”.`
+                  : group !== "All"
+                    ? `No contacts in ${group}.`
+                    : books.length === 0
+                      ? "No address book yet."
+                      : "No contacts yet."}
               </p>
+              {(search || group !== "All") && (
+                <button
+                  onClick={() => {
+                    setSearch("");
+                    setGroup("All");
+                  }}
+                  className="mt-1 min-h-10 rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+                >
+                  {search ? "Clear search" : "Show all"}
+                </button>
+              )}
+              {!search && group === "All" && books.length > 0 && (
+                <button
+                  onClick={() => {
+                    setFormError(null);
+                    setAddOpen(true);
+                  }}
+                  className="mt-1 flex min-h-10 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+                >
+                  <Plus aria-hidden className="h-3.5 w-3.5" /> Add contact
+                </button>
+              )}
             </div>
             {needsDefaultBook && (
               <button
                 onClick={() => void createDefault()}
                 disabled={creatingDefault}
-                className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-[var(--border-hairline)] px-3 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
+                className="flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-[var(--border-hairline)] px-3 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
               >
-                {creatingDefault && <Loader2 className="h-4 w-4 animate-spin" />}
+                {creatingDefault && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
                 Create my address book
               </button>
             )}
           </div>
         ) : (
-          <ul className="min-h-0 flex-1 divide-y divide-[var(--border-hairline)] overflow-y-auto">
-            {filtered.map((c) => (
-              <li key={c.href}>
+          <ul
+            aria-busy={refreshing}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+              const items = Array.from(
+                e.currentTarget.querySelectorAll<HTMLButtonElement>("[data-contact-row]"),
+              );
+              const i = items.indexOf(document.activeElement as HTMLButtonElement);
+              const next = items[i + (e.key === "ArrowDown" ? 1 : -1)];
+              if (next) {
+                e.preventDefault();
+                next.focus();
+              }
+            }}
+            className="min-h-0 flex-1 divide-y divide-[var(--border-hairline)] overflow-y-auto"
+          >
+            {filtered.map((c, idx) => {
+              const letter = (c.name.trim()[0] ?? "#").toUpperCase();
+              const prevLetter =
+                idx > 0 ? (filtered[idx - 1].name.trim()[0] ?? "#").toUpperCase() : null;
+              return (
+              <Fragment key={c.href}>
+                {letter !== prevLetter && (
+                  <li
+                    aria-hidden
+                    className="sticky top-0 z-10 bg-[var(--bg-surface)] px-3 py-1 text-[11px] font-semibold tracking-wider text-[var(--text-muted)] uppercase"
+                  >
+                    {letter}
+                  </li>
+                )}
+              <li>
                 <button
+                  data-contact-row
                   onClick={() => {
                     setSelectedHref(c.href);
                     setMobileDetail(true);
                   }}
                   aria-current={selected?.href === c.href ? "true" : undefined}
-                  className={`flex min-h-10 w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] focus-visible:outline-none ${
+                  className={`flex min-h-10 w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] focus-visible:outline-none ${
                     selected?.href === c.href
-                      ? "bg-[var(--accent-soft)] shadow-[inset_3px_0_0_var(--accent)]"
+                      ? "bg-[var(--accent-soft)] shadow-[inset_2px_0_0_var(--accent)]"
                       : ""
                   }`}
                 >
                   <span
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${avatarColorClass(c.name)}`}
+                    aria-hidden
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${avatarColorClass(c.name)}`}
                   >
                     {getInitials(c.name)}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-[var(--text-primary)]">
+                    <span className="block truncate text-[13px] font-medium text-[var(--text-primary)]">
                       {c.name}
                     </span>
                     <span className="block truncate font-mono text-xs text-[var(--text-muted)]">
-                      {c.email || c.phone || c.organization}
+                      {c.email || c.phone || c.organization || c.bookName}
                     </span>
                   </span>
                 </button>
               </li>
-            ))}
+              </Fragment>
+              );
+            })}
           </ul>
         )}
 
-        <div className="space-y-1 border-t border-[var(--border-hairline)] p-3">
+        <div className="space-y-0.5 border-t border-[var(--border-hairline)] px-3 py-2">
           <p className="flex items-center text-[10px] font-semibold tracking-wider text-[var(--text-muted)] uppercase">
             CardDAV
             <InfoTip side="top" label="Sync phone/desktop contacts apps with this URL and your mailbox login." />
@@ -402,7 +612,11 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
               <Copy className="h-3.5 w-3.5" />
             </button>
           </div>
-          {copied && <p className="text-[11px] text-emerald-600">Copied</p>}
+          {copied && (
+            <p role="status" className="text-[11px] text-emerald-600 dark:text-emerald-400">
+              Copied
+            </p>
+          )}
           <p className="text-[11px] text-[var(--text-muted)]">
             {contacts.length} contact{contacts.length === 1 ? "" : "s"}
           </p>
@@ -414,29 +628,30 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
         aria-label="Contact details"
       >
         {!selected ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
-            <User className="h-8 w-8 text-[var(--text-muted)]" />
+          <div className="flex h-full flex-col items-center justify-center gap-1.5 p-6 text-center">
+            <User className="h-6 w-6 text-[var(--text-muted)]" />
             <p className="text-sm text-[var(--text-muted)]">
               {error ? "Contacts could not be loaded." : "Select a contact."}
             </p>
           </div>
         ) : (
-          <div className="mx-auto w-full max-w-xl p-4 sm:p-6">
+          <div className="mx-auto w-full max-w-xl p-3 sm:p-4">
             <button
               onClick={() => setMobileDetail(false)}
               className="-ml-2 mb-2 flex min-h-10 items-center gap-1 rounded-lg px-2 text-sm font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none md:hidden"
             >
               <ArrowLeft className="h-4 w-4" /> Contacts
             </button>
-            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-6">
-            <div className="flex flex-col items-start gap-3 min-[420px]:flex-row min-[420px]:items-center min-[420px]:gap-4">
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5">
+            <div className="flex flex-col items-start gap-3 min-[420px]:flex-row min-[420px]:items-center">
               <span
-                className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-lg font-semibold ${avatarColorClass(selected.name)}`}
+                aria-hidden
+                className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-base font-semibold ${avatarColorClass(selected.name)}`}
               >
                 {getInitials(selected.name)}
               </span>
               <div className="min-w-0">
-                <h2 className="text-lg font-semibold break-words text-[var(--text-primary)]">
+                <h2 className="text-base font-semibold break-words text-[var(--text-primary)]">
                   {selected.name}
                 </h2>
                 {(selected.role || selected.organization) && (
@@ -448,13 +663,30 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
               </div>
             </div>
 
-            <dl className="mt-6 space-y-3 text-sm">
+            <dl className="mt-4 space-y-2.5 text-sm">
               {selected.email && (
-                <div className="flex min-h-10 flex-wrap items-center gap-3">
-                  <Mail className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
-                  <span className="min-w-0 flex-1 font-mono text-xs break-all text-[var(--text-primary)]">
+                <div className="flex min-h-10 flex-wrap items-center gap-2">
+                  <Mail aria-hidden className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                  <a
+                    href={`mailto:${selected.email}`}
+                    className="flex min-h-10 min-w-0 flex-1 items-center font-mono text-xs break-all text-[var(--text-primary)] hover:underline focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+                  >
                     {selected.email}
-                  </span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void copyField("email", selected.email)}
+                    aria-label="Copy email address"
+                    title="Copy email address"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+                  >
+                    <Copy aria-hidden className="h-4 w-4" />
+                  </button>
+                  {copiedField === "email" && (
+                    <span role="status" className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                      Copied
+                    </span>
+                  )}
                   <button
                     onClick={() => onSendEmail(selected.email)}
                     className="min-h-10 shrink-0 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
@@ -464,11 +696,28 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                 </div>
               )}
               {selected.phone && (
-                <div className="flex items-center gap-3">
-                  <Phone className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
-                  <a href={`tel:${selected.phone}`} className="flex min-h-10 items-center font-mono text-xs break-all text-[var(--text-primary)] hover:underline focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none">
+                <div className="flex items-center gap-2">
+                  <Phone aria-hidden className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                  <a
+                    href={`tel:${selected.phone.replace(/[^+\d]/g, "")}`}
+                    className="flex min-h-10 min-w-0 flex-1 items-center font-mono text-xs break-all text-[var(--text-primary)] hover:underline focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+                  >
                     {selected.phone}
                   </a>
+                  <button
+                    type="button"
+                    onClick={() => void copyField("phone", selected.phone)}
+                    aria-label="Copy phone number"
+                    title="Copy phone number"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+                  >
+                    <Copy aria-hidden className="h-4 w-4" />
+                  </button>
+                  {copiedField === "phone" && (
+                    <span role="status" className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                      Copied
+                    </span>
+                  )}
                 </div>
               )}
               {selected.organization && (
@@ -499,10 +748,10 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
               )}
             </dl>
 
-            <div className="mt-6 border-t border-[var(--border-hairline)] pt-4">
+            <div className="mt-4 border-t border-[var(--border-hairline)] pt-3">
               <button
                 onClick={() => void deleteContact(selected)}
-                className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-rose-300 px-3 text-sm font-medium text-rose-600 transition-colors hover:bg-rose-500/10 focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:outline-none sm:w-auto"
+                className="flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-rose-300 px-3 text-[13px] font-medium text-rose-600 transition-colors hover:bg-rose-500/10 focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:outline-none dark:border-rose-500/40 dark:text-rose-400 sm:w-auto"
               >
                 <Trash2 className="h-4 w-4" /> Delete contact
               </button>
@@ -513,25 +762,112 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
       </section>
 
       {addOpen && (
-        <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/40 sm:items-center sm:p-4">
+        <div
+          className="mx-fade fixed inset-0 z-50 flex items-end justify-center bg-black/30 sm:items-center sm:p-4"
+          onClick={closeAdd}
+        >
           <form
+            ref={addDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add contact"
             onSubmit={(e) => void addContact(e)}
-            className="max-h-[92dvh] w-full max-w-md space-y-3 overflow-y-auto rounded-t-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 shadow-lg sm:rounded-xl"
+            onClick={(e) => e.stopPropagation()}
+            className="mx-pop max-h-[92dvh] w-full max-w-md space-y-2.5 overflow-y-auto overscroll-contain rounded-t-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-md sm:rounded-xl sm:pb-4"
           >
+            <div aria-hidden className="mx-auto h-1 w-10 rounded-full bg-[var(--border-strong)] sm:hidden" />
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-[var(--text-primary)]">Add contact</h3>
-              <button type="button" onClick={() => setAddOpen(false)} className={iconBtn} aria-label="Close">
-                <X className="h-4 w-4" />
+              <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">Add contact</h3>
+              <button type="button" onClick={closeAdd} className={iconBtn} aria-label="Close add contact">
+                <X aria-hidden className="h-4 w-4" />
               </button>
             </div>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" required className={inputCls} />
-            <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" type="email" className={inputCls} />
-            <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Phone" className={inputCls} />
-            <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
-              <input value={organization} onChange={(e) => setOrganization(e.target.value)} placeholder="Organization" className={inputCls} />
-              <input value={role} onChange={(e) => setRole(e.target.value)} placeholder="Role / title" className={inputCls} />
+            {formError && (
+              <p
+                role="alert"
+                className="flex gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-300"
+              >
+                <TriangleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
+                {formError}
+              </p>
+            )}
+            <label className="block text-xs font-medium text-[var(--text-muted)]">
+              Name
+              <input
+                data-autofocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Full name"
+                required
+                autoComplete="name"
+                enterKeyHint="next"
+                className={`${inputCls} mt-1`}
+              />
+            </label>
+            <label className="block text-xs font-medium text-[var(--text-muted)]">
+              Email
+              <input
+                ref={emailInputRef}
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (formError) setFormError(null);
+                }}
+                placeholder="name@example.com"
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                aria-invalid={formError ? true : undefined}
+                className={`${inputCls} mt-1`}
+              />
+            </label>
+            <label className="block text-xs font-medium text-[var(--text-muted)]">
+              Phone
+              <input
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+880…"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                className={`${inputCls} mt-1`}
+              />
+            </label>
+            <div className="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2">
+              <label className="block text-xs font-medium text-[var(--text-muted)]">
+                Organization
+                <input
+                  value={organization}
+                  onChange={(e) => setOrganization(e.target.value)}
+                  placeholder="Optional"
+                  autoComplete="organization"
+                  className={`${inputCls} mt-1`}
+                />
+              </label>
+              <label className="block text-xs font-medium text-[var(--text-muted)]">
+                Role / title
+                <input
+                  value={role}
+                  onChange={(e) => setRole(e.target.value)}
+                  placeholder="Optional"
+                  autoComplete="organization-title"
+                  className={`${inputCls} mt-1`}
+                />
+              </label>
             </div>
-            <input value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Group (e.g. Personal)" className={inputCls} />
+            <label className="block text-xs font-medium text-[var(--text-muted)]">
+              Group
+              <input
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                placeholder="e.g. Personal"
+                autoComplete="off"
+                className={`${inputCls} mt-1`}
+              />
+            </label>
             <label className="block text-xs font-medium text-[var(--text-muted)]">
               Address book
               <select value={bookHref} onChange={(e) => setBookHref(e.target.value)} className={`${inputCls} mt-1`}>
@@ -542,17 +878,26 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                 ))}
               </select>
             </label>
-            <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes" rows={3} className={inputCls} />
+            <label className="block text-xs font-medium text-[var(--text-muted)]">
+              Notes
+              <textarea
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Optional"
+                rows={3}
+                className={`${inputCls} mt-1`}
+              />
+            </label>
             <div className="flex justify-end gap-2 pt-1">
-              <button type="button" onClick={() => setAddOpen(false)} className="min-h-11 rounded-lg px-3 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none">
+              <button type="button" onClick={closeAdd} className="min-h-10 rounded-lg px-3 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none">
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving || !name.trim() || !bookHref}
-                className="flex min-h-11 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
+                className="flex min-h-10 items-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
               >
-                {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+                {saving && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
                 Add contact
               </button>
             </div>
