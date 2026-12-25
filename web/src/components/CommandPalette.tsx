@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Calendar,
@@ -14,6 +14,7 @@ import {
   PenSquare,
   Route,
   Search,
+  SearchX,
   Server,
   ShieldAlert,
   ShieldCheck,
@@ -55,27 +56,28 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
 
   const items = useMemo<PaletteItem[]>(() => {
     const navItems: PaletteItem[] = [
-      { id: "compose", group: "Quick Actions", label: "Compose new email", hint: "C", icon: PenSquare, action: () => { onNavigate("/webmail"); onCompose(); } },
-      { id: "theme", group: "Quick Actions", label: dark ? "Switch to Light Mode" : "Switch to Dark Mode", icon: dark ? Sun : Moon, action: onToggleDark },
-      { id: "webmail", group: "Productivity", label: "Webmail Inbox", hint: "/webmail", icon: Mail, action: () => onNavigate("/webmail") },
-      { id: "calendar", group: "Productivity", label: "Calendar (CalDAV)", hint: "/calendar", icon: Calendar, action: () => onNavigate("/calendar") },
-      { id: "contacts", group: "Productivity", label: "Contacts (CardDAV)", hint: "/contacts", icon: Users, action: () => onNavigate("/contacts") },
-      { id: "admin-overview", group: "Admin Console", label: "Monitor · Overview", hint: "/admin/overview", icon: Activity, action: () => onNavigate("/admin/overview") },
-      { id: "admin-queue", group: "Admin Console", label: "Monitor · Mail Queue", hint: `${store.mailq.length} queued`, icon: Inbox, action: () => onNavigate("/admin/queue") },
-      { id: "admin-quarantine", group: "Admin Console", label: "Monitor · Quarantine", hint: `${store.quarantine.length} held`, icon: ShieldAlert, action: () => onNavigate("/admin/quarantine") },
-      { id: "admin-logs", group: "Admin Console", label: "Monitor · Logs", hint: "/admin/logs", icon: FileText, action: () => onNavigate("/admin/logs") },
-      { id: "admin-domains", group: "Admin Console", label: "Directory · Domains", hint: `${store.domains.length} domains`, icon: Globe, action: () => onNavigate("/admin/domains") },
-      { id: "admin-dns", group: "Admin Console", label: "Directory · DNS Records", hint: "/admin/dns", icon: Network, action: () => onNavigate("/admin/dns") },
-      { id: "admin-mailboxes", group: "Admin Console", label: "Directory · Mailboxes", hint: `${store.mailboxes.length} accounts`, icon: Users, action: () => onNavigate("/admin/mailboxes") },
-      { id: "admin-aliases", group: "Admin Console", label: "Directory · Aliases & Forwarding", hint: `${store.aliases.length} rules`, icon: Route, action: () => onNavigate("/admin/aliases") },
-      { id: "admin-routing", group: "Admin Console", label: "Routing & Relays", hint: "/admin/routing", icon: Sliders, action: () => onNavigate("/admin/routing") },
-      { id: "admin-antispam", group: "Admin Console", label: "Anti-Spam & MxShield", hint: "/admin/antispam", icon: ShieldCheck, action: () => onNavigate("/admin/antispam") },
-      { id: "admin-tls", group: "Admin Console", label: "TLS & Certificates", hint: "/admin/tls", icon: Lock, action: () => onNavigate("/admin/tls") },
-      { id: "admin-access", group: "Admin Console", label: "Access, RBAC & API", hint: "/admin/access", icon: KeyRound, action: () => onNavigate("/admin/access") },
-      { id: "admin-system", group: "Admin Console", label: "System & Client Setup", hint: "/admin/system", icon: Server, action: () => onNavigate("/admin/system") },
+      { id: "compose", group: "Actions", label: "Compose email", hint: "C", icon: PenSquare, action: () => { onNavigate("/webmail"); onCompose(); } },
+      { id: "theme", group: "Actions", label: dark ? "Light mode" : "Dark mode", icon: dark ? Sun : Moon, action: onToggleDark },
+      { id: "webmail", group: "Apps", label: "Webmail", hint: "/webmail", icon: Mail, action: () => onNavigate("/webmail") },
+      { id: "calendar", group: "Apps", label: "Calendar", hint: "/calendar", icon: Calendar, action: () => onNavigate("/calendar") },
+      { id: "contacts", group: "Apps", label: "Contacts", hint: "/contacts", icon: Users, action: () => onNavigate("/contacts") },
+      { id: "admin-overview", group: "Admin", label: "Overview", hint: "/admin/overview", icon: Activity, action: () => onNavigate("/admin/overview") },
+      { id: "admin-queue", group: "Admin", label: "Queue", hint: `${store.mailq.length} queued`, icon: Inbox, action: () => onNavigate("/admin/queue") },
+      { id: "admin-quarantine", group: "Admin", label: "Quarantine", hint: `${store.quarantine.length} held`, icon: ShieldAlert, action: () => onNavigate("/admin/quarantine") },
+      { id: "admin-logs", group: "Admin", label: "Logs", hint: "/admin/logs", icon: FileText, action: () => onNavigate("/admin/logs") },
+      { id: "admin-domains", group: "Admin", label: "Domains", hint: `${store.domains.length} domains`, icon: Globe, action: () => onNavigate("/admin/domains") },
+      { id: "admin-dns", group: "Admin", label: "DNS Records", hint: "/admin/dns", icon: Network, action: () => onNavigate("/admin/dns") },
+      { id: "admin-mailboxes", group: "Admin", label: "Mailboxes", hint: `${store.mailboxes.length} accounts`, icon: Users, action: () => onNavigate("/admin/mailboxes") },
+      { id: "admin-aliases", group: "Admin", label: "Aliases", hint: `${store.aliases.length} rules`, icon: Route, action: () => onNavigate("/admin/aliases") },
+      { id: "admin-routing", group: "Admin", label: "Routing", hint: "/admin/routing", icon: Sliders, action: () => onNavigate("/admin/routing") },
+      { id: "admin-antispam", group: "Admin", label: "Anti-Spam", hint: "/admin/antispam", icon: ShieldCheck, action: () => onNavigate("/admin/antispam") },
+      { id: "admin-tls", group: "Admin", label: "TLS", hint: "/admin/tls", icon: Lock, action: () => onNavigate("/admin/tls") },
+      { id: "admin-access", group: "Admin", label: "Access", hint: "/admin/access", icon: KeyRound, action: () => onNavigate("/admin/access") },
+      { id: "admin-system", group: "Admin", label: "System", hint: "/admin/system", icon: Server, action: () => onNavigate("/admin/system") },
       ...(onSignOut
         ? [
             {
@@ -95,7 +97,7 @@ export function CommandPalette({
       id: `dom-${d.domain}`,
       group: "Domains",
       label: d.domain,
-      hint: d.backup_mx ? "Backup MX" : "Primary Domain",
+      hint: d.backup_mx ? "Backup MX" : "Primary",
       icon: Globe,
       action: () => onNavigate("/admin/domains"),
     }));
@@ -125,6 +127,16 @@ export function CommandPalette({
   }, [query, open]);
 
   useEffect(() => {
+    if (!open) setQuery("");
+  }, [open]);
+
+  useEffect(() => {
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-idx="${selectedIdx}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [selectedIdx]);
+
+  useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -148,29 +160,42 @@ export function CommandPalette({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[12vh] backdrop-blur-[2px]" onClick={onClose}>
+    <div
+      className="mx-fade fixed inset-0 z-50 flex items-start justify-center bg-black/40 px-3 pt-[8vh] backdrop-blur-[2px] sm:pt-[12vh]"
+      onClick={onClose}
+    >
       <div
-        className="w-full max-w-lg overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-2xl"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+        className="mx-pop w-full max-w-lg overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2.5 border-b border-[var(--border-hairline)] px-4 py-3">
-          <Search className="h-4 w-4 text-[var(--text-muted)]" />
+        <div className="flex min-h-12 items-center gap-2.5 border-b border-[var(--border-hairline)] px-4">
+          <Search className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
           <input
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to page, domain, or action..."
-            className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+            placeholder="Search pages, domains, actions…"
+            aria-label="Search commands"
+            className="min-w-0 flex-1 bg-transparent text-base text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] sm:text-sm"
           />
-          <kbd className="rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close command palette"
+            className="shrink-0 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          >
             ESC
-          </kbd>
+          </button>
         </div>
 
-        <div className="max-h-80 overflow-y-auto p-1.5">
+        <div ref={listRef} role="listbox" aria-label="Commands" className="max-h-[55dvh] overflow-y-auto p-1.5 sm:max-h-80">
           {items.length === 0 ? (
-            <div className="py-8 text-center text-xs text-[var(--text-muted)]">
-              No matching views, domains, or mailboxes.
+            <div className="px-4 py-10 text-center text-[13px] text-[var(--text-muted)]">
+              <SearchX className="mx-auto mb-2 h-5 w-5 opacity-50" />
+              No results for “{query.trim()}”.
             </div>
           ) : (
             items.map((item, idx) => {
@@ -180,24 +205,29 @@ export function CommandPalette({
                 <button
                   key={item.id}
                   type="button"
+                  role="option"
+                  aria-selected={active}
+                  data-idx={idx}
                   onMouseEnter={() => setSelectedIdx(idx)}
                   onClick={() => {
                     item.action();
                     onClose();
                   }}
-                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                  className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-lg px-3 text-left text-sm ${
                     active
                       ? "bg-[var(--accent-soft)] text-[var(--accent-text)]"
                       : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                   }`}
                 >
-                  <span className="flex items-center gap-2.5 min-w-0">
+                  <span className="flex min-w-0 items-center gap-2.5">
                     <Icon className="h-4 w-4 shrink-0 opacity-75" />
                     <span className="truncate font-medium">{item.label}</span>
-                    <span className="text-[11px] text-[var(--text-muted)]">{item.group}</span>
+                    <span className="hidden shrink-0 text-[11px] text-[var(--text-muted)] sm:inline">
+                      {item.group}
+                    </span>
                   </span>
                   {item.hint && (
-                    <span className="ml-2 shrink-0 font-mono text-[11px] text-[var(--text-muted)]">
+                    <span className="max-w-[40%] shrink-0 truncate font-mono text-[11px] text-[var(--text-muted)]">
                       {item.hint}
                     </span>
                   )}
@@ -205,6 +235,12 @@ export function CommandPalette({
               );
             })
           )}
+        </div>
+
+        <div className="hidden items-center gap-4 border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 py-2 text-[11px] text-[var(--text-muted)] sm:flex">
+          <span>↑↓ Navigate</span>
+          <span>Enter Open</span>
+          <span>Esc Close</span>
         </div>
       </div>
     </div>

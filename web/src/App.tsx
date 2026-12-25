@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { AlertCircle, CheckCircle2, Info, Loader2 } from "lucide-react";
+import { MailoxLogo } from "./components/MailoxLogo";
 import { AppRail } from "./components/AppRail";
 import { CommandPalette } from "./components/CommandPalette";
 import { LoginScreen } from "./components/LoginScreen";
@@ -147,21 +149,32 @@ export default function App() {
 
   const toastStack = (
     <>
-      {/* Crisp Toast Stack */}
+      {/* Toasts: full-width above the mobile bottom nav, bottom-right on sm+ */}
       {store.toasts.length > 0 && (
-        <div className="fixed right-5 bottom-5 z-50 flex flex-col gap-2">
+        <div
+          aria-live="polite"
+          className="fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-50 flex flex-col gap-2 sm:inset-x-auto sm:right-5 sm:bottom-5 sm:w-80"
+        >
           {store.toasts.map((t) => (
             <div
               key={t.id}
-              className={`rounded-lg border px-3.5 py-2 text-xs font-medium shadow-lg ${
+              role={t.tone === "error" ? "alert" : "status"}
+              className={`mx-toast flex items-start gap-2 rounded-lg border bg-[var(--bg-surface)] px-3.5 py-2.5 text-[13px] font-medium break-words shadow-lg ${
                 t.tone === "success"
-                  ? "border-emerald-500/30 bg-[var(--bg-surface)] text-emerald-700 dark:text-emerald-300"
+                  ? "border-emerald-500/30 text-emerald-700 dark:text-emerald-300"
                   : t.tone === "error"
-                  ? "border-rose-500/30 bg-[var(--bg-surface)] text-rose-700 dark:text-rose-300"
-                  : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                  ? "border-rose-500/30 text-rose-700 dark:text-rose-300"
+                  : "border-[var(--border-hairline)] text-[var(--text-primary)]"
               }`}
             >
-              {t.text}
+              {t.tone === "success" ? (
+                <CheckCircle2 className="mt-px h-4 w-4 shrink-0" />
+              ) : t.tone === "error" ? (
+                <AlertCircle className="mt-px h-4 w-4 shrink-0" />
+              ) : (
+                <Info className="mt-px h-4 w-4 shrink-0" />
+              )}
+              <span className="min-w-0">{t.text}</span>
             </div>
           ))}
         </div>
@@ -173,8 +186,15 @@ export default function App() {
   // unauthenticated visitors always get the login screen.
   if (!store.authChecked) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] text-sm text-[var(--text-secondary)]">
-        Checking session…
+      <div
+        role="status"
+        className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[var(--bg-canvas)] text-sm text-[var(--text-secondary)]"
+      >
+        <MailoxLogo size={36} />
+        <span className="flex items-center gap-2">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Checking session…
+        </span>
       </div>
     );
   }
@@ -190,7 +210,11 @@ export default function App() {
 
   if (path === "/login") {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] text-sm text-[var(--text-secondary)]">
+      <div
+        role="status"
+        className="flex min-h-dvh items-center justify-center gap-2 bg-[var(--bg-canvas)] px-4 text-center text-sm break-words text-[var(--text-secondary)]"
+      >
+        <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
         Signed in as {store.currentUser.username}…
       </div>
     );
@@ -252,7 +276,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div className="flex h-dvh w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <AppRail
         currentPath={path}
         onNavigate={navigate}
@@ -273,7 +297,7 @@ export default function App() {
         }}
       />
 
-      <div className="min-w-0 flex-1 overflow-hidden">{renderWorkspace()}</div>
+      <div className="min-w-0 flex-1 overflow-hidden pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-0">{renderWorkspace()}</div>
 
       <CommandPalette
         open={paletteOpen}

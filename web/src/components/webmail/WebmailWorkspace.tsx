@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
+  ArrowLeft,
   FileText,
+  Info,
   Inbox,
   Loader2,
   Mail,
@@ -100,6 +102,35 @@ function senderLabel(email: JmapEmail): string {
   return from.name || from.email;
 }
 
+function InfoTip({
+  label,
+  align = "left",
+  side = "bottom",
+}: {
+  label: string;
+  align?: "left" | "right";
+  side?: "top" | "bottom";
+}) {
+  return (
+    <span className="group relative inline-flex shrink-0">
+      <button
+        type="button"
+        aria-label={label}
+        title={label}
+        className="flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+      >
+        <Info className="h-4 w-4" />
+      </button>
+      <span
+        role="tooltip"
+        className={`pointer-events-none absolute z-40 hidden w-56 ${side === "top" ? "bottom-full mb-0.5" : "top-full mt-0.5"} rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 text-left text-[11px] leading-snug font-normal whitespace-normal text-[var(--text-secondary)] shadow-md group-hover:block group-focus-within:block ${align === "right" ? "right-0" : "left-0"}`}
+      >
+        {label}
+      </span>
+    </span>
+  );
+}
+
 export function WebmailWorkspace({
   store,
   composeDraftTo,
@@ -120,6 +151,7 @@ export function WebmailWorkspace({
   const [compose, setCompose] = useState<ComposeState | null>(null);
   const [sending, setSending] = useState(false);
   const [showHtml, setShowHtml] = useState(false);
+  const [mobileReading, setMobileReading] = useState(false);
   const identityIdRef = useRef<string | null>(null);
   const loadSeq = useRef(0);
 
@@ -238,6 +270,7 @@ export function WebmailWorkspace({
 
   const selectEmail = (email: JmapEmail) => {
     setSelectedId(email.id);
+    setMobileReading(true);
     setShowHtml(false);
     if (!email.keywords["$seen"]) {
       void jmapSetKeywords(email.id, { $seen: true })
@@ -272,6 +305,7 @@ export function WebmailWorkspace({
       await jmapMoveEmail(selected.id, target);
       setEmails((prev) => prev.filter((e) => e.id !== selected.id));
       setSelectedId("");
+      setMobileReading(false);
       notify(`${verb} “${selected.subject}”`, "success");
       refreshMailboxes();
     } catch (e) {
@@ -286,6 +320,7 @@ export function WebmailWorkspace({
       await jmapDestroyEmail(selected.id);
       setEmails((prev) => prev.filter((e) => e.id !== selected.id));
       setSelectedId("");
+      setMobileReading(false);
       notify("Message permanently deleted", "success");
       refreshMailboxes();
     } catch (e) {
@@ -425,11 +460,13 @@ export function WebmailWorkspace({
       <div className="flex h-full items-center justify-center p-8">
         <div className="max-w-md space-y-2 text-center">
           <Mail className="mx-auto h-8 w-8 text-[var(--text-muted)]" />
-          <p className="text-sm font-semibold text-[var(--text-primary)]">No mailbox for this account</p>
-          <p className="text-sm text-[var(--text-secondary)]">
-            You are signed in as <span className="font-mono">{who.username}</span>
-            {who.isAdmin ? " (admin)" : ""}, which has no mailbox. Sign out and sign in with a
-            mailbox account to read and send mail.
+          <p className="flex items-center justify-center gap-1 text-sm font-semibold text-[var(--text-primary)]">
+            No mailbox
+            <InfoTip label="This account has no mailbox. Sign in with a mailbox account to read and send mail." />
+          </p>
+          <p className="font-mono text-xs break-all text-[var(--text-secondary)]">
+            {who.username}
+            {who.isAdmin ? " (admin)" : ""}
           </p>
           {error && <p className="text-sm text-rose-600">{error}</p>}
         </div>
@@ -444,14 +481,14 @@ export function WebmailWorkspace({
       : null;
 
   const actionBtn =
-    "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]";
+    "flex min-h-10 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none";
 
   return (
     <div className="relative flex h-full w-full overflow-hidden bg-[var(--bg-canvas)]">
-      <aside className="flex w-56 shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3">
+      <aside className="hidden w-56 shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 lg:flex">
         <button
           onClick={() => openCompose()}
-          className="mb-3 flex items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-3 py-2 text-sm font-semibold text-white hover:opacity-90"
+          className="mb-3 flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-3 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:outline-none"
         >
           <PenSquare className="h-4 w-4" /> Compose
         </button>
@@ -464,10 +501,11 @@ export function WebmailWorkspace({
                 setFilterPill("all");
                 void loadEmails(mb.id, search);
               }}
-              className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm ${
+              aria-current={mb.id === activeMailboxId ? "page" : undefined}
+              className={`flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 text-left text-sm transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none ${
                 mb.id === activeMailboxId
-                  ? "bg-[var(--bg-hover)] font-semibold text-[var(--text-primary)]"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                  ? "bg-[var(--accent-soft)] font-semibold text-[var(--accent-text)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               }`}
             >
               {mb.role === "inbox" ? (
@@ -492,9 +530,7 @@ export function WebmailWorkspace({
             </button>
           ))}
           {mailboxes.length === 0 && !error && (
-            <p className="px-2 py-3 text-xs text-[var(--text-muted)]">
-              No mailboxes returned by the mail engine.
-            </p>
+            <p className="px-2 py-3 text-xs text-[var(--text-muted)]">No folders.</p>
           )}
         </nav>
         <div className="mt-auto space-y-2 pt-3">
@@ -507,17 +543,20 @@ export function WebmailWorkspace({
           {quotaPct !== null && quota && (
             <div className="px-1">
               <div className="h-1.5 overflow-hidden rounded bg-[var(--bg-hover)]">
-                <div className="h-full bg-[var(--accent)]" style={{ width: `${quotaPct}%` }} />
+                <div className="h-full bg-[var(--accent)] transition-[width] duration-300" style={{ width: `${quotaPct}%` }} />
               </div>
               <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                {formatBytes(quota.usedBytes)} of {formatBytes(quota.quotaBytes)} used
+                {formatBytes(quota.usedBytes)} / {formatBytes(quota.quotaBytes)}
               </p>
             </div>
           )}
         </div>
       </aside>
 
-      <section className="flex w-80 shrink-0 flex-col border-r border-[var(--border-hairline)]">
+      <section
+        className={`${mobileReading ? "hidden md:flex" : "flex"} w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-hairline)] md:w-80`}
+        aria-label="Messages"
+      >
         <div className="space-y-2 border-b border-[var(--border-hairline)] p-3">
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
@@ -526,26 +565,70 @@ export function WebmailWorkspace({
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search mail…"
-                className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] py-1.5 pr-3 pl-8 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                aria-label="Search mail"
+                className="h-11 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] pr-3 pl-8 text-base text-[var(--text-primary)] transition-colors outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] md:h-10 md:text-sm"
               />
             </div>
             <button
               onClick={() => void loadAll()}
               title="Refresh"
-              className="rounded-md p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              aria-label="Refresh"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none md:h-10 md:w-10"
             >
               <RefreshCw className={`h-4 w-4 ${loadingMail ? "animate-spin" : ""}`} />
             </button>
+            <button
+              onClick={() => openCompose()}
+              className="flex h-11 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none lg:hidden"
+            >
+              <PenSquare className="h-4 w-4" /> Compose
+            </button>
           </div>
-          <div className="flex gap-1">
+          <nav
+            aria-label="Folders"
+            className="-mx-3 flex gap-1 overflow-x-auto px-3 pb-0.5 [scrollbar-width:none] lg:hidden [&::-webkit-scrollbar]:hidden"
+          >
+            {mailboxes.map((mb) => (
+              <button
+                key={mb.id}
+                onClick={() => {
+                  setActiveMailboxId(mb.id);
+                  setFilterPill("all");
+                  setMobileReading(false);
+                  void loadEmails(mb.id, search);
+                }}
+                aria-current={mb.id === activeMailboxId ? "page" : undefined}
+                className={`flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none ${
+                  mb.id === activeMailboxId
+                    ? "border-transparent bg-[var(--accent)] text-white"
+                    : "border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                }`}
+              >
+                {mb.name}
+                {mb.unreadEmails > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${
+                      mb.id === activeMailboxId
+                        ? "bg-white/25 text-white"
+                        : "bg-[var(--accent)] text-white"
+                    }`}
+                  >
+                    {mb.unreadEmails}
+                  </span>
+                )}
+              </button>
+            ))}
+          </nav>
+          <div className="-mx-3 flex gap-1 overflow-x-auto px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {(["all", "unread", "attachments", "starred"] as FilterPill[]).map((pill) => (
               <button
                 key={pill}
                 onClick={() => setFilterPill(pill)}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-medium capitalize ${
+                aria-pressed={filterPill === pill}
+                className={`min-h-10 shrink-0 rounded-full px-3.5 text-xs font-medium capitalize transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none ${
                   filterPill === pill
                     ? "bg-[var(--accent)] text-white"
-                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 {pill}
@@ -561,7 +644,7 @@ export function WebmailWorkspace({
             </p>
             <button
               onClick={() => void loadAll()}
-              className="rounded-lg border border-[var(--border-hairline)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              className="min-h-10 rounded-lg border border-[var(--border-hairline)] px-4 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
             >
               Retry
             </button>
@@ -571,11 +654,12 @@ export function WebmailWorkspace({
             <Loader2 className="h-4 w-4 animate-spin" /> Loading messages…
           </p>
         ) : visibleEmails.length === 0 ? (
-          <p className="p-4 text-sm text-[var(--text-muted)]">
-            {search
-              ? `No messages matching “${search}” in ${activeMailbox?.name ?? "this folder"}.`
-              : `${activeMailbox?.name ?? "This folder"} is empty.`}
-          </p>
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+            <Mail className="h-8 w-8 text-[var(--text-muted)]" />
+            <p className="text-sm text-[var(--text-muted)]">
+              {search ? "No matches." : "Nothing here."}
+            </p>
+          </div>
         ) : (
           <ul className="min-h-0 flex-1 divide-y divide-[var(--border-hairline)] overflow-y-auto">
             {visibleEmails.map((email) => {
@@ -584,8 +668,11 @@ export function WebmailWorkspace({
                 <li key={email.id}>
                   <button
                     onClick={() => selectEmail(email)}
-                    className={`w-full px-3.5 py-3 text-left hover:bg-[var(--bg-hover)] ${
-                      email.id === selectedId ? "bg-[var(--bg-hover)]" : ""
+                    aria-current={email.id === selectedId ? "true" : undefined}
+                    className={`min-h-10 w-full px-3.5 py-3 text-left transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] focus-visible:outline-none ${
+                      email.id === selectedId
+                        ? "bg-[var(--accent-soft)] shadow-[inset_3px_0_0_var(--accent)]"
+                        : ""
                     }`}
                   >
                     <div className="flex items-center gap-2">
@@ -603,8 +690,14 @@ export function WebmailWorkspace({
                       >
                         {senderLabel(email)}
                       </span>
+                      {email.keywords["$flagged"] && (
+                        <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-400" />
+                      )}
                       {email.hasAttachment && (
                         <Paperclip className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+                      )}
+                      {unread && (
+                        <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" aria-label="Unread" />
                       )}
                       <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
                         {formatWhen(email.receivedAt)}
@@ -628,15 +721,27 @@ export function WebmailWorkspace({
         )}
       </section>
 
-      <section className="min-w-0 flex-1 overflow-y-auto">
+      <section
+        className={`${mobileReading ? "flex" : "hidden md:flex"} min-w-0 flex-1 flex-col overflow-y-auto`}
+        aria-label="Reading pane"
+      >
         {!selected ? (
-          <div className="flex h-full items-center justify-center p-8 text-sm text-[var(--text-muted)]">
-            {error ? "Mail could not be loaded." : "Select a message to read it."}
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
+            <MailOpen className="h-8 w-8 text-[var(--text-muted)]" />
+            <p className="text-sm text-[var(--text-muted)]">
+              {error ? "Mail could not be loaded." : "Select a message."}
+            </p>
           </div>
         ) : (
-          <article className="mx-auto max-w-3xl p-6">
-            <h2 className="text-lg font-semibold text-[var(--text-primary)]">{selected.subject}</h2>
-            <div className="mt-3 flex flex-wrap items-center gap-1 border-b border-[var(--border-hairline)] pb-3">
+          <article className="mx-auto w-full max-w-3xl p-4 sm:p-6">
+            <button
+              onClick={() => setMobileReading(false)}
+              className="-ml-2 mb-2 flex min-h-10 items-center gap-1 rounded-lg px-2 text-sm font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none md:hidden"
+            >
+              <ArrowLeft className="h-4 w-4" /> {activeMailbox?.name ?? "Back"}
+            </button>
+            <h2 className="text-lg font-semibold break-words text-[var(--text-primary)]">{selected.subject}</h2>
+            <div className="-mx-4 mt-3 flex items-center gap-1 overflow-x-auto border-b border-[var(--border-hairline)] px-4 pb-2 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0 [&::-webkit-scrollbar]:hidden">
               <button onClick={() => reply(false)} className={actionBtn}>
                 <Reply className="h-3.5 w-3.5" /> Reply
               </button>
@@ -664,12 +769,12 @@ export function WebmailWorkspace({
                 <>
                   {mailboxByRole["inbox"] && (
                     <button onClick={() => void moveSelected("inbox", "Restored")} className={actionBtn}>
-                      <Inbox className="h-3.5 w-3.5" /> Restore to Inbox
+                      <Inbox className="h-3.5 w-3.5" /> Restore
                     </button>
                   )}
                   <button
                     onClick={() => void deleteForever()}
-                    className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-[var(--bg-hover)]"
+                    className="flex min-h-10 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap text-rose-600 transition-colors hover:bg-rose-500/10 focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:outline-none"
                   >
                     <Trash2 className="h-3.5 w-3.5" /> Delete forever
                   </button>
@@ -686,7 +791,7 @@ export function WebmailWorkspace({
             <dl className="space-y-1 py-3 text-sm">
               <div className="flex gap-2">
                 <dt className="w-14 shrink-0 text-xs font-medium text-[var(--text-muted)]">From</dt>
-                <dd className="text-[var(--text-primary)]">
+                <dd className="min-w-0 break-words text-[var(--text-primary)]">
                   {senderLabel(selected)}
                   {selected.from[0] && (
                     <span className="ml-1 font-mono text-xs text-[var(--text-muted)]">
@@ -697,14 +802,14 @@ export function WebmailWorkspace({
               </div>
               <div className="flex gap-2">
                 <dt className="w-14 shrink-0 text-xs font-medium text-[var(--text-muted)]">To</dt>
-                <dd className="font-mono text-xs text-[var(--text-secondary)]">
+                <dd className="min-w-0 font-mono text-xs break-all text-[var(--text-secondary)]">
                   {selected.to.map((a) => a.email).join(", ") || "—"}
                 </dd>
               </div>
               {selected.cc.length > 0 && (
                 <div className="flex gap-2">
                   <dt className="w-14 shrink-0 text-xs font-medium text-[var(--text-muted)]">Cc</dt>
-                  <dd className="font-mono text-xs text-[var(--text-secondary)]">
+                  <dd className="min-w-0 font-mono text-xs break-all text-[var(--text-secondary)]">
                     {selected.cc.map((a) => a.email).join(", ")}
                   </dd>
                 </div>
@@ -722,17 +827,15 @@ export function WebmailWorkspace({
                 {selected.attachments.map((att, i) => (
                   <div
                     key={`${att.blobId ?? att.name ?? i}`}
-                    className="flex items-center gap-2 rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-sm text-[var(--text-secondary)]"
+                    className="flex min-h-10 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1 text-sm text-[var(--text-secondary)]"
                   >
                     <Paperclip className="h-4 w-4 shrink-0" />
                     <span className="min-w-0 flex-1 truncate">{att.name ?? "attachment"}</span>
                     <span className="text-xs text-[var(--text-muted)]">{formatBytes(att.size)}</span>
-                    <span
-                      className="text-xs text-[var(--text-muted)]"
-                      title="Attachment download is not available yet: the panel has no JMAP blob download endpoint."
-                    >
-                      Download unavailable
-                    </span>
+                    <InfoTip
+                      align="right"
+                      label="Download unavailable — the panel has no attachment download endpoint yet."
+                    />
                   </div>
                 ))}
               </div>
@@ -742,13 +845,13 @@ export function WebmailWorkspace({
               <div className="mb-3 flex gap-1">
                 <button
                   onClick={() => setShowHtml(false)}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${!showHtml ? "bg-[var(--accent)] text-white" : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"}`}
+                  className={`min-h-10 rounded-full px-4 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none ${!showHtml ? "bg-[var(--accent)] text-white" : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"}`}
                 >
                   Text
                 </button>
                 <button
                   onClick={() => setShowHtml(true)}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${showHtml ? "bg-[var(--accent)] text-white" : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"}`}
+                  className={`min-h-10 rounded-full px-4 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none ${showHtml ? "bg-[var(--accent)] text-white" : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"}`}
                 >
                   HTML
                 </button>
@@ -762,7 +865,7 @@ export function WebmailWorkspace({
                 className="h-[60vh] w-full rounded-lg border border-[var(--border-hairline)] bg-white"
               />
             ) : (
-              <pre className="font-sans text-sm whitespace-pre-wrap text-[var(--text-primary)]">
+              <pre className="font-sans text-sm leading-relaxed break-words whitespace-pre-wrap text-[var(--text-primary)]">
                 {selected.textBody || selected.preview || "(empty message)"}
               </pre>
             )}
@@ -771,19 +874,19 @@ export function WebmailWorkspace({
       </section>
 
       {compose && (
-        <div className="absolute right-4 bottom-4 z-20 flex max-h-[calc(100%-2rem)] w-[min(560px,calc(100%-2rem))] flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xl">
+        <div className="fixed inset-0 z-30 flex flex-col overflow-hidden bg-[var(--bg-surface)] sm:inset-auto sm:right-4 sm:bottom-4 sm:max-h-[calc(100dvh-2rem)] sm:w-[min(560px,calc(100vw-2rem))] sm:rounded-xl sm:border sm:border-[var(--border-strong)] sm:shadow-lg">
           <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-2.5">
             <p className="text-sm font-semibold text-[var(--text-primary)]">New message</p>
             <button
               onClick={closeCompose}
-              className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
               aria-label="Close compose"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
-          <div className="space-y-2 overflow-y-auto px-4 py-3">
-            <p className="text-xs text-[var(--text-muted)]">
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-3">
+            <p className="truncate text-xs text-[var(--text-muted)]">
               From{" "}
               <span className="font-mono text-[var(--text-secondary)]">
                 {who?.mailbox?.displayName
@@ -806,7 +909,7 @@ export function WebmailWorkspace({
                   value={compose[field]}
                   onChange={(e) => setCompose({ ...compose, [field]: e.target.value })}
                   placeholder={field === "to" ? "recipient@example.com" : ""}
-                  className="flex-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                  className="h-11 min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 font-mono text-base text-[var(--text-primary)] transition-colors outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] sm:h-10 sm:text-xs"
                 />
               </label>
             ))}
@@ -817,7 +920,7 @@ export function WebmailWorkspace({
               <input
                 value={compose.subject}
                 onChange={(e) => setCompose({ ...compose, subject: e.target.value })}
-                className="flex-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+                className="h-11 min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-base text-[var(--text-primary)] transition-colors outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] sm:h-10 sm:text-sm"
               />
             </label>
             <textarea
@@ -825,18 +928,19 @@ export function WebmailWorkspace({
               onChange={(e) => setCompose({ ...compose, body: e.target.value })}
               rows={10}
               placeholder="Write your message…"
-              className="w-full resize-y rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+              aria-label="Message body"
+              className="min-h-40 w-full flex-1 resize-none rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-base text-[var(--text-primary)] transition-colors outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-soft)] sm:min-h-48 sm:resize-y sm:text-sm"
             />
-            <p className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-              <Paperclip className="h-3 w-3" />
-              Attachments are not available yet (no upload endpoint in the panel).
+            <p className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+              <Paperclip className="h-3.5 w-3.5" /> No attachments yet
+              <InfoTip side="top" label="Attachments are unavailable — the panel has no upload endpoint yet." />
             </p>
           </div>
           <div className="flex items-center gap-2 border-t border-[var(--border-hairline)] px-4 py-3">
             <button
               onClick={() => void sendCompose()}
               disabled={sending}
-              className="flex items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
+              className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-4 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50 sm:flex-none"
             >
               {sending ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -848,14 +952,14 @@ export function WebmailWorkspace({
             <button
               onClick={() => void saveDraft()}
               disabled={sending}
-              className="rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              className="min-h-11 rounded-lg border border-[var(--border-hairline)] px-3 text-sm font-medium whitespace-nowrap text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
             >
               Save draft
             </button>
             <button
               onClick={closeCompose}
               disabled={sending}
-              className="rounded-lg px-3 py-2 text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              className="min-h-11 rounded-lg px-3 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
             >
               Discard
             </button>

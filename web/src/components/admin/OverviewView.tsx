@@ -7,6 +7,7 @@ import {
   Clock,
   Globe,
   Inbox,
+  Info,
   Mail,
   Route,
   ShieldAlert,
@@ -19,9 +20,27 @@ interface OverviewViewProps {
   onNavigate: (path: string) => void;
 }
 
+function InfoTip({ label, text }: { label: string; text: string }) {
+  return (
+    <span className="mx-tip">
+      <button
+        type="button"
+        aria-label={label}
+        className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+      >
+        <Info className="h-3.5 w-3.5" />
+      </button>
+      <span role="tooltip" className="mx-tip-bubble">
+        {text}
+      </span>
+    </span>
+  );
+}
+
 export function OverviewView({ store, onNavigate }: OverviewViewProps) {
   const quarantineCount = store.quarantine.filter((q) => !q.released).length;
   const deferredCount = store.mailq.filter((q) => q.queue_state === "deferred").length;
+  const initialLoading = store.loading && !store.liveConnected;
 
   // DNS pending count only when real DNS checks have been loaded.
   const dnsLoaded = Object.keys(store.dnsChecks).length > 0;
@@ -64,12 +83,12 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
     {
       label: "Quarantine",
       value: quarantineCount,
-      hint: "held, not released",
+      hint: "held messages",
       icon: ShieldAlert,
       path: "/admin/quarantine",
     },
     {
-      label: "Mail Queue",
+      label: "Queue",
       value: store.mailq.length,
       hint: `${deferredCount} deferred`,
       icon: Inbox,
@@ -78,7 +97,7 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
     {
       label: "IP Bans",
       value: store.bans.length,
-      hint: "currently banned",
+      hint: "banned now",
       icon: Ban,
       path: "/admin/antispam",
     },
@@ -90,10 +109,13 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
     store.domains.length === 0 &&
     store.mailboxes.length === 0;
 
+  const attentionBtn =
+    "flex min-h-[52px] items-center justify-between gap-2 rounded-xl border px-4 py-3 text-left transition hover:border-[var(--border-strong)]";
+
   return (
-    <div className="mx-auto max-w-[1320px] space-y-5">
+    <div className="mx-auto max-w-[1320px] space-y-4 sm:space-y-5">
       {/* Real counts from the API-backed store */}
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <section aria-label="Counts" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-6">
         {counts.map((item) => {
           const Icon = item.icon;
           return (
@@ -101,46 +123,59 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
               key={item.label}
               type="button"
               onClick={() => onNavigate(item.path)}
-              className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3.5 text-left transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/40"
+              aria-label={`${item.label}: ${item.value}. Open ${item.label}`}
+              className="group rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3.5 text-left transition hover:-translate-y-px hover:border-[var(--border-strong)] hover:shadow-sm active:translate-y-0 sm:px-4"
             >
               <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
-                <Icon className="h-3.5 w-3.5" />
-                {item.label}
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                  <Icon className="h-3.5 w-3.5" />
+                </span>
+                <span className="truncate">{item.label}</span>
+                <ArrowRight className="ml-auto h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-0 transition group-hover:opacity-100" />
               </span>
-              <span className="mt-1 block font-mono text-2xl font-semibold text-[var(--text-primary)] tabular-nums">
-                {item.value}
+              {initialLoading ? (
+                <span className="mx-skeleton mt-2 block h-7 w-12" aria-hidden="true" />
+              ) : (
+                <span className="mt-1.5 block font-mono text-2xl leading-none font-semibold text-[var(--text-primary)] tabular-nums">
+                  {item.value}
+                </span>
+              )}
+              <span className="mt-1 block truncate text-[11px] text-[var(--text-muted)]">
+                {initialLoading ? "Loading…" : item.hint}
               </span>
-              <span className="mt-0.5 block text-[11px] text-[var(--text-muted)]">{item.hint}</span>
             </button>
           );
         })}
       </section>
 
       {isEmptyInstall && (
-        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
-          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
-            No domains or mailboxes yet
+        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5">
+          <h2 className="flex items-center gap-1 text-[15px] font-semibold text-[var(--text-primary)]">
+            Get started
+            <InfoTip
+              label="Getting started help"
+              text="Add a domain first, then publish its DNS records (MX, SPF, DKIM, DMARC) so mail can flow."
+            />
           </h2>
-          <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
-            This server has no mail domains configured. Add your first domain, then publish its
-            DNS records so mail can flow.
+          <p className="mt-0.5 text-[13px] text-[var(--text-secondary)]">
+            No domains or mailboxes yet.
           </p>
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="mt-3.5 flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => onNavigate("/admin/domains")}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
+              className="mx-btn mx-btn-primary"
             >
-              <Globe className="h-3.5 w-3.5" />
+              <Globe className="h-4 w-4" />
               Add a domain
             </button>
             <button
               type="button"
               onClick={() => onNavigate("/admin/dns")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              className="mx-btn mx-btn-outline"
             >
-              View DNS records
-              <ArrowRight className="h-3.5 w-3.5" />
+              DNS records
+              <ArrowRight className="h-4 w-4" />
             </button>
           </div>
         </section>
@@ -148,12 +183,12 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
 
       {/* Needs attention — only real, currently-known problems */}
       {(quarantineCount > 0 || deferredCount > 0 || (dnsLoaded && missingDnsCount > 0)) && (
-        <section className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <section aria-label="Needs attention" className="grid grid-cols-1 gap-2.5 sm:gap-3 md:grid-cols-3">
           {dnsLoaded && missingDnsCount > 0 && (
             <button
               type="button"
               onClick={() => onNavigate("/admin/dns")}
-              className="flex items-center justify-between rounded-xl border border-amber-300/80 bg-amber-50/80 px-4 py-3 text-left transition hover:bg-amber-100/70 dark:border-amber-500/30 dark:bg-amber-500/10 dark:hover:bg-amber-500/15"
+              className={`${attentionBtn} border-amber-300/80 bg-amber-50/80 hover:bg-amber-100/70 dark:border-amber-500/30 dark:bg-amber-500/10 dark:hover:bg-amber-500/15`}
             >
               <span className="flex min-w-0 items-center gap-2.5">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
@@ -169,7 +204,7 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
             <button
               type="button"
               onClick={() => onNavigate("/admin/queue")}
-              className="flex items-center justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 text-left transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/40"
+              className={`${attentionBtn} border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]/40`}
             >
               <span className="flex min-w-0 items-center gap-2.5">
                 <Clock className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
@@ -185,7 +220,7 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
             <button
               type="button"
               onClick={() => onNavigate("/admin/quarantine")}
-              className="flex items-center justify-between rounded-xl border border-rose-300/80 bg-rose-50/75 px-4 py-3 text-left transition hover:bg-rose-100/70 dark:border-rose-500/30 dark:bg-rose-500/10 dark:hover:bg-rose-500/15"
+              className={`${attentionBtn} border-rose-300/80 bg-rose-50/75 hover:bg-rose-100/70 dark:border-rose-500/30 dark:bg-rose-500/10 dark:hover:bg-rose-500/15`}
             >
               <span className="flex min-w-0 items-center gap-2.5">
                 <ShieldAlert className="h-4 w-4 shrink-0 text-rose-700 dark:text-rose-400" />
@@ -201,9 +236,24 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
 
       {/* Service health — exactly what the health endpoint reports */}
       <section className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-        <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
-          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">Service Health</h2>
-          <span className="text-xs font-medium text-[var(--text-muted)]">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-2.5 sm:px-5">
+          <h2 className="flex items-center gap-1 text-[15px] font-semibold text-[var(--text-primary)]">
+            Service Health
+            <InfoTip
+              label="About service health"
+              text="Live status reported by the server health check."
+            />
+          </h2>
+          <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                store.liveConnected
+                  ? "bg-emerald-500"
+                  : store.loading
+                    ? "animate-pulse bg-amber-500"
+                    : "bg-rose-500"
+              }`}
+            />
             {store.liveConnected
               ? "API connected"
               : store.loading
@@ -212,21 +262,30 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
           </span>
         </div>
         {store.services.length === 0 ? (
-          <div className="px-5 py-8 text-center text-[13px] text-[var(--text-muted)]">
-            {store.loading
-              ? "Loading service health…"
-              : "No service health reported by the server."}
-          </div>
+          initialLoading || store.loading ? (
+            <div className="space-y-2.5 px-4 py-4 sm:px-5" role="status" aria-label="Loading service health">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="flex items-center justify-between gap-3">
+                  <span className="mx-skeleton h-4 w-40 max-w-[60%]" />
+                  <span className="mx-skeleton h-5 w-20 rounded-full" />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="px-5 py-8 text-center text-[13px] text-[var(--text-muted)]">
+              No service health reported.
+            </div>
+          )
         ) : (
           <ul className="divide-y divide-[var(--border-hairline)]">
             {store.services.map((svc) => (
               <li
                 key={svc.name}
-                className="flex flex-wrap items-center justify-between gap-2 px-5 py-3"
+                className="flex flex-col gap-1.5 px-4 py-3 transition-colors hover:bg-[var(--bg-hover)]/40 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2 sm:px-5"
               >
-                <span className="flex min-w-0 items-center gap-2.5">
+                <span className="flex min-w-0 items-start gap-2.5 sm:items-center">
                   <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${
+                    className={`mt-1.5 h-2 w-2 shrink-0 rounded-full sm:mt-0 ${
                       svc.status === "healthy"
                         ? "bg-emerald-500"
                         : svc.status === "degraded"
@@ -234,18 +293,20 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
                           : "bg-rose-500"
                     }`}
                   />
-                  <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-                    {svc.name}
-                  </span>
-                  {svc.detail && (
-                    <span className="truncate text-xs text-[var(--text-secondary)]">
-                      {svc.detail}
+                  <span className="min-w-0">
+                    <span className="block truncate text-[13px] font-semibold text-[var(--text-primary)] sm:inline">
+                      {svc.name}
                     </span>
-                  )}
+                    {svc.detail && (
+                      <span className="block text-xs break-words text-[var(--text-secondary)] sm:ml-2 sm:inline">
+                        {svc.detail}
+                      </span>
+                    )}
+                  </span>
                 </span>
-                <span className="flex shrink-0 items-center gap-3">
+                <span className="flex shrink-0 items-center gap-3 pl-[18px] sm:pl-0">
                   {svc.checked_at && (
-                    <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                    <span className="font-mono text-[11px] break-all text-[var(--text-muted)]">
                       {svc.checked_at}
                     </span>
                   )}
@@ -270,57 +331,100 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
 
       {/* Recent activity — real audit log entries only */}
       <section className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-        <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
-          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">Recent Activity</h2>
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-2.5 sm:px-5">
+          <h2 className="flex items-center gap-1 text-[15px] font-semibold text-[var(--text-primary)]">
+            Recent Activity
+            <InfoTip
+              label="About recent activity"
+              text="Latest admin actions from the audit log."
+            />
+          </h2>
           <button
             type="button"
             onClick={() => onNavigate("/admin/logs")}
-            className="text-xs font-semibold text-[var(--accent-text)] hover:underline"
+            className="-mr-2 flex min-h-10 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-semibold text-[var(--accent-text)] hover:bg-[var(--bg-hover)]"
           >
-            View all →
+            View all
+            <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
 
         {store.auditLogs.length === 0 ? (
-          <div className="px-5 py-8 text-center text-[13px] text-[var(--text-muted)]">
-            <Mail className="mx-auto mb-2 h-5 w-5 opacity-50" />
-            {store.loading ? "Loading activity…" : "No audit activity recorded yet."}
-          </div>
+          store.loading ? (
+            <div className="space-y-2.5 px-4 py-4 sm:px-5" role="status" aria-label="Loading activity">
+              {[0, 1, 2, 3].map((i) => (
+                <span key={i} className="mx-skeleton block h-4 w-full" />
+              ))}
+            </div>
+          ) : (
+            <div className="px-5 py-8 text-center text-[13px] text-[var(--text-muted)]">
+              <Mail className="mx-auto mb-2 h-5 w-5 opacity-50" />
+              No activity yet.
+            </div>
+          )
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-[13px]">
-              <thead>
-                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px] font-semibold tracking-wider text-[var(--text-secondary)] uppercase">
-                  <th className="px-5 py-2.5">Time</th>
-                  <th className="px-3 py-2.5">Actor</th>
-                  <th className="px-3 py-2.5">Action</th>
-                  <th className="px-3 py-2.5">Target</th>
-                  <th className="px-5 py-2.5">Details</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-hairline)]">
-                {store.auditLogs.slice(0, 8).map((entry) => (
-                  <tr key={entry.id} className="transition-colors hover:bg-[var(--bg-hover)]/50">
-                    <td className="whitespace-nowrap px-5 py-2.5 font-mono text-xs text-[var(--text-secondary)]">
-                      {entry.created_at}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs text-[var(--text-primary)]">
-                      {entry.actor}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2.5 text-xs font-medium text-[var(--text-primary)]">
+          <>
+            {/* Mobile: stacked rows, no horizontal scroll */}
+            <ul className="divide-y divide-[var(--border-hairline)] md:hidden">
+              {store.auditLogs.slice(0, 8).map((entry) => (
+                <li key={entry.id} className="px-4 py-3">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="min-w-0 truncate text-[13px] font-semibold text-[var(--text-primary)]">
                       {entry.action}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs text-[var(--text-secondary)]">
-                      {entry.target}
-                    </td>
-                    <td className="px-5 py-2.5 text-xs text-[var(--text-secondary)]">
+                    </span>
+                    <span className="shrink-0 font-mono text-[11px] text-[var(--text-muted)]">
+                      {entry.created_at}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 truncate font-mono text-xs text-[var(--text-secondary)]">
+                    {entry.actor}
+                    {entry.target ? ` → ${entry.target}` : ""}
+                  </div>
+                  {entry.details && (
+                    <div className="mt-0.5 text-xs break-words text-[var(--text-secondary)]">
                       {entry.details}
-                    </td>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+
+            {/* Desktop table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-[13px]">
+                <thead>
+                  <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px] font-semibold tracking-wider text-[var(--text-secondary)] uppercase">
+                    <th className="px-5 py-2.5">Time</th>
+                    <th className="px-3 py-2.5">Actor</th>
+                    <th className="px-3 py-2.5">Action</th>
+                    <th className="px-3 py-2.5">Target</th>
+                    <th className="px-5 py-2.5">Details</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-hairline)]">
+                  {store.auditLogs.slice(0, 8).map((entry) => (
+                    <tr key={entry.id} className="transition-colors hover:bg-[var(--bg-hover)]/50">
+                      <td className="px-5 py-2.5 font-mono text-xs whitespace-nowrap text-[var(--text-secondary)]">
+                        {entry.created_at}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-xs whitespace-nowrap text-[var(--text-primary)]">
+                        {entry.actor}
+                      </td>
+                      <td className="px-3 py-2.5 text-xs font-medium whitespace-nowrap text-[var(--text-primary)]">
+                        {entry.action}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-xs whitespace-nowrap text-[var(--text-secondary)]">
+                        {entry.target}
+                      </td>
+                      <td className="px-5 py-2.5 text-xs text-[var(--text-secondary)]">
+                        {entry.details}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
     </div>

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, KeyRound, ShieldCheck } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, Info, KeyRound, Loader2, ShieldCheck } from "lucide-react";
 import { MailoxLogo } from "./MailoxLogo";
 import { mailoxApi, setStoredApiKey } from "../lib/api";
 import { isAdminUser, type CurrentUser } from "../types/api";
@@ -8,9 +8,27 @@ interface LoginScreenProps {
   onSuccess: (target: "/webmail" | "/admin/overview", user: CurrentUser) => void;
 }
 
+function InfoTip({ label, text, end = false }: { label: string; text: string; end?: boolean }) {
+  return (
+    <span className="mx-tip">
+      <button
+        type="button"
+        aria-label={label}
+        className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+      >
+        <Info className="h-3.5 w-3.5" />
+      </button>
+      <span role="tooltip" className={`mx-tip-bubble ${end ? "mx-tip-bubble-end" : ""}`}>
+        {text}
+      </span>
+    </span>
+  );
+}
+
 export function LoginScreen({ onSuccess }: LoginScreenProps) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [totp, setTotp] = useState("");
   const [showApiKey, setShowApiKey] = useState(false);
   const [apiKey, setApiKey] = useState("");
@@ -79,81 +97,84 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
     }
   };
 
-  const inputClass =
-    "w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)] disabled:opacity-60";
-
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] px-4">
-      <div className="w-full max-w-[380px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-7 shadow-sm">
+    <div className="flex min-h-dvh items-center justify-center bg-[var(--bg-canvas)] px-4 py-8">
+      <div className="mx-pop w-full max-w-[380px] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-sm sm:p-7">
         <div className="mb-6 flex items-center gap-3">
-          <MailoxLogo size={32} />
-          <div>
+          <MailoxLogo size={34} />
+          <div className="min-w-0">
             <h1 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
-              Sign in to Mailox
+              Sign in
             </h1>
-            <p className="text-xs text-[var(--text-secondary)]">
-              {hostname} · Rust Mail Suite
-            </p>
+            <p className="truncate font-mono text-xs text-[var(--text-muted)]">{hostname}</p>
           </div>
         </div>
 
         {error && (
           <div
             role="alert"
-            className="mb-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-300"
+            className="mx-fade mb-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs font-medium break-words text-rose-700 dark:text-rose-300"
           >
             {error}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
+        <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label
-              htmlFor="login-username"
-              className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
-            >
-              Email address / username
+            <label htmlFor="login-username" className="mx-label">
+              Email / username
             </label>
             <input
               id="login-username"
               type="text"
               autoComplete="username"
+              autoFocus
               required
               value={username}
               disabled={submitting}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="you@example.com"
-              className={inputClass}
+              className="mx-input"
             />
           </div>
 
           <div>
-            <label
-              htmlFor="login-password"
-              className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
-            >
+            <label htmlFor="login-password" className="mx-label">
               Password
             </label>
-            <input
-              id="login-password"
-              type="password"
-              autoComplete="current-password"
-              required
-              value={password}
-              disabled={submitting}
-              onChange={(e) => setPassword(e.target.value)}
-              className={inputClass}
-            />
+            <div className="relative">
+              <input
+                id="login-password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                required
+                value={password}
+                disabled={submitting}
+                onChange={(e) => setPassword(e.target.value)}
+                className="mx-input pr-11"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className="absolute top-1/2 right-1 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
           </div>
 
           <div>
-            <label
-              htmlFor="login-totp"
-              className="mb-1 flex items-center justify-between text-xs font-medium text-[var(--text-secondary)]"
-            >
-              <span>2FA Authenticator Code</span>
-              <span className="font-normal text-[var(--text-muted)]">If enabled</span>
-            </label>
+            <div className="mb-1 flex items-center justify-between">
+              <label htmlFor="login-totp" className="text-xs font-medium text-[var(--text-secondary)]">
+                2FA code <span className="font-normal text-[var(--text-muted)]">(if enabled)</span>
+              </label>
+              <InfoTip
+                end
+                label="About the 2FA code"
+                text="6-digit code from your authenticator app. Leave empty if 2FA is off."
+              />
+            </div>
             <input
               id="login-totp"
               type="text"
@@ -164,30 +185,41 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               disabled={submitting}
               onChange={(e) => setTotp(e.target.value)}
               placeholder="000000"
-              className={`${inputClass} font-mono tracking-widest`}
+              className="mx-input font-mono tracking-[0.3em]"
             />
           </div>
 
-          <div className="pt-1">
-            <button
-              type="submit"
-              disabled={submitting}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[var(--accent-hover)] disabled:opacity-60"
-            >
-              {submitting ? "Signing in…" : "Sign in"}
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          </div>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="mx-btn mx-btn-primary group min-h-11 w-full text-sm"
+          >
+            {submitting ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Signing in…
+              </>
+            ) : (
+              <>
+                Sign in
+                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+              </>
+            )}
+          </button>
         </form>
 
         {showApiKey && (
-          <div className="mt-4 space-y-2 border-t border-[var(--border-hairline)] pt-4">
-            <label
-              htmlFor="login-api-key"
-              className="block text-xs font-medium text-[var(--text-secondary)]"
-            >
-              Admin API Key
-            </label>
+          <div className="mx-fade mt-5 space-y-2.5 border-t border-[var(--border-hairline)] pt-5">
+            <div className="flex items-center justify-between">
+              <label htmlFor="login-api-key" className="text-xs font-medium text-[var(--text-secondary)]">
+                Admin API key
+              </label>
+              <InfoTip
+                end
+                label="About API key sign-in"
+                text="For admins with an API key from Access settings. Normal users sign in above."
+              />
+            </div>
             <input
               id="login-api-key"
               type="password"
@@ -196,32 +228,37 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               disabled={submitting}
               onChange={(e) => setApiKey(e.target.value)}
               placeholder="Paste API key"
-              className={`${inputClass} font-mono text-xs`}
+              className="mx-input font-mono text-xs"
             />
             <button
               type="button"
               disabled={submitting}
               onClick={() => void handleApiKeySignIn()}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)] disabled:opacity-60"
+              className="mx-btn mx-btn-outline w-full"
             >
-              <KeyRound className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+              {submitting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <KeyRound className="h-4 w-4 text-[var(--text-secondary)]" />
+              )}
               Sign in with API key
             </button>
           </div>
         )}
 
-        <div className="mt-5 flex items-center justify-between border-t border-[var(--border-hairline)] pt-4 text-[11px] text-[var(--text-muted)]">
-          <span className="flex items-center gap-1">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-            {hostname}
+        <div className="mt-5 flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3 text-[11px] text-[var(--text-muted)]">
+          <span className="flex min-w-0 items-center gap-1">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+            <span className="truncate">{hostname}</span>
           </span>
           <button
             type="button"
             onClick={() => setShowApiKey((v) => !v)}
-            className="flex items-center gap-1 hover:text-[var(--text-primary)]"
+            aria-expanded={showApiKey}
+            className="-mr-2 flex min-h-10 shrink-0 items-center gap-1 rounded-md px-2 font-medium hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
-            <KeyRound className="h-3 w-3" />
-            {showApiKey ? "Hide API Key" : "Use API Key"}
+            <KeyRound className="h-3.5 w-3.5" />
+            {showApiKey ? "Hide API key" : "Use API key"}
           </button>
         </div>
       </div>
