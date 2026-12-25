@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.8 — admin popups truly above mobile bottom nav
+
+- The page-entry animation used fill-mode `both`, keeping a stacking
+  context on the page wrapper forever; fixed admin drawers/modals
+  (z-50) therefore still rendered under the mobile bottom nav (z-40).
+  Fill is now `backwards`, so the stacking context ends with the
+  animation and popups cover the nav on phones.
+
 ## 0.2.6 — admin popups above mobile bottom nav
 
 - Admin drawer/modals now stack above the mobile bottom navigation

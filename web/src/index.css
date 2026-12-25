@@ -236,10 +236,12 @@
 
 /* ---------- Motion ---------- */
 
-/* Opacity only: a transform here (even translateY(0) kept by fill-mode
-   both) makes .mx-page the containing block for position:fixed
-   descendants, trapping admin drawers/modals inside the page box
-   instead of the viewport. */
+/* Opacity only, fill backwards: a transform here makes .mx-page the
+   containing block for position:fixed descendants, trapping admin
+   drawers/modals inside the page box instead of the viewport; and
+   fill-mode both would keep a stacking context on .mx-page forever,
+   leaving fixed popups under the mobile bottom nav (z-40) no matter
+   their own z-index. Backwards fill ends with the animation. */
 @keyframes mx-page-in {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -265,7 +267,7 @@
   to { background-position: -200% 0; }
 }
 
-.mx-page { animation: mx-page-in 0.18s ease both; }
+.mx-page { animation: mx-page-in 0.18s ease backwards; }
 .mx-pop { animation: mx-pop-in 0.16s ease both; }
 .mx-toast { animation: mx-toast-in 0.2s ease both; }
 .mx-drawer { animation: mx-drawer-in 0.2s ease both; }
