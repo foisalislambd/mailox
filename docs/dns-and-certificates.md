@@ -59,8 +59,8 @@ are hidden.
 ## Certificates
 
 - **Panel (HTTPS):** Traefik obtains and renews a Let's Encrypt certificate for the mail hostname automatically via HTTP-01. Requirements: A record points at the server, ports 80/443 open, record not proxied. Until then a self-signed fallback is served.
-- **Mail ports (IMAPS/POP3S/SMTPS):** use the certificate in the shared certs volume. `install.sh` generates a self-signed one so the stack boots; replace it with a real certificate for your hostname to avoid client warnings, then restart the engines (`deploy/restart-engines.sh`).
-- Check what is served: `openssl s_client -connect mail.example.com:443 -servername mail.example.com`.
+- **Mail ports (SMTP/IMAP/POP3):** present the **same** Let's Encrypt certificate. The `cert-sync` sidecar watches Traefik's ACME store, installs the mail hostname's certificate into the shared certs volume (`fullchain.pem` 0644 / `privkey.pem` 0600, uid 10001) on first issuance and every renewal, and the host watcher (`mailox-cert-restart.path`, installed by `install.sh`) gracefully restarts mxwire + dovecrate so they load it — a few seconds of refused connections roughly every 60 days. `install.sh` seeds a self-signed certificate so the stack boots before DNS/ACME work; it is only a fallback until the first real certificate is issued. Without systemd, renewed certificates are still installed into the volume and take effect at the next engine restart (`docker compose restart mxwire dovecrate`).
+- Check what is served: `openssl s_client -connect mail.example.com:443 -servername mail.example.com`, and for mail ports `openssl s_client -connect mail.example.com:993 -servername mail.example.com` or `openssl s_client -connect mail.example.com:587 -servername mail.example.com -starttls smtp` — issuer should be Let's Encrypt on all of them.
 
 ## Verify
 

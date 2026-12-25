@@ -51,6 +51,17 @@ chmod 600 "${ENV_FILE}"
 log "Pulling images for ${TARGET_VERSION}..."
 compose pull
 
+# cert-sync flag dir (older installs predate it): create before compose
+# up so the bind mount does not create a root-owned directory. The
+# mailox-cert-restart systemd units come from deploy/install.sh --
+# re-run it once after upgrading if they are missing, otherwise renewed
+# certificates apply at the next engine restart.
+mkdir -p "${INSTALL_DIR}/config/cert-sync"
+touch "${INSTALL_DIR}/config/cert-sync/.restart-engines-tls"
+chmod 755 "${INSTALL_DIR}/config/cert-sync" 2>/dev/null || true
+chmod 644 "${INSTALL_DIR}/config/cert-sync/.restart-engines-tls" 2>/dev/null || true
+chown -R 10001:10001 "${INSTALL_DIR}/config/cert-sync" 2>/dev/null || true
+
 # 3. Restart the stack (migrations run automatically on mailox start).
 log "Restarting stack..."
 compose up -d --remove-orphans

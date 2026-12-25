@@ -34,7 +34,7 @@ MAILOX_ADMIN_EMAIL=postmaster@example.com \
 `install.sh` creates `/opt/mailox/` with:
 
 - `.env` (mode 600) — generated secrets: database/cache passwords, bootstrap API key, admin password, engine service secrets. **Never commit or share this file.**
-- `config/` — generated engine configs (`dovecrate.toml`, `mxwire.toml`), proxy configs (`proxy/traefik.yml`, `proxy/dynamic.yml`), and a self-signed mail TLS certificate as a fallback.
+- `config/` — generated engine configs (`dovecrate.toml`, `mxwire.toml`), proxy configs (`proxy/traefik.yml`, `proxy/dynamic.yml`), and a self-signed mail TLS certificate as a fallback until Let's Encrypt issuance (the `cert-sync` sidecar then shares the real certificate with the mail ports automatically).
 - `data/`, `certs/`, `backups/` directories.
 
 Useful installer variables: `MAILOX_HOSTNAME`, `MAILOX_DOMAIN`, `MAILOX_PUBLIC_URL`, `MAILOX_ADMIN_EMAIL`, `MAILOX_INSTALL_DIR` (default `/opt/mailox`).

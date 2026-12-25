@@ -1,0 +1,15 @@
+[Unit]
+Description=Watch for mail TLS certificate changes from cert-sync
+Documentation=https://github.com/foisalislambd/mailox
+
+[Path]
+# The cert-sync sidecar touches this file after installing a new
+# Let's Encrypt certificate (first issuance or renewal) into the
+# shared certs volume. deploy/install.sh rewrites the /opt/mailox
+# prefix when MAILOX_INSTALL_DIR differs and creates the file so the
+# path unit can watch it.
+PathChanged=/opt/mailox/config/cert-sync/.restart-engines-tls
+Unit=mailox-cert-restart.service
+
+[Install]
+WantedBy=multi-user.target
