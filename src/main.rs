@@ -426,6 +426,8 @@ async fn run_server(cfg: MailoxConfig, in_memory: bool) -> Result<()> {
         Arc::new(pg)
     };
 
+    seed_bootstrap_admin(&cfg, &repo).await;
+
     let guard_store: Arc<dyn GuardStore> = if in_memory {
         Arc::new(InMemoryGuardStore::new())
     } else {
@@ -472,6 +474,11 @@ async fn run_server(cfg: MailoxConfig, in_memory: bool) -> Result<()> {
     };
 
     let bind_addr = cfg.server.bind_http.clone();
+    let provisioner = if in_memory {
+        mailox::core::provisioning::Provisioner::disabled()
+    } else {
+        mailox::core::provisioning::Provisioner::from_config(&cfg.engines)
+    };
     let state = AppState {
         config: Arc::new(cfg),
         repo,
@@ -480,19 +487,33 @@ async fn run_server(cfg: MailoxConfig, in_memory: bool) -> Result<()> {
         sni_resolver,
         oidc_keys: Arc::new(OidcKeyMaterial::generate()),
         webauthn_challenges: Arc::new(RwLock::new(HashMap::new())),
+        provisioner,
         engines,
         watchdog,
         metrics,
         autodiscover,
     };
 
+    // Startup reconcile: regenerate mxwire routing/DKIM from DB state so
+    // existing domains/mailboxes/DKIM keys are provisioned after upgrades.
+    {
+        let sync_state = state.clone();
+        tokio::spawn(async move {
+            if let Err(err) = sync_state.sync_mxwire().await {
+                tracing::error!(%err, "startup mxwire sync failed");
+            } else {
+                tracing::info!("startup mxwire sync complete");
+            }
+        });
+    }
     let router = build_router(state);
+    let make_service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
         .with_context(|| format!("failed to bind HTTP listener on {bind_addr}"))?;
     info!(addr = %bind_addr, "Mailox server listening");
 
-    axum::serve(listener, router)
+    axum::serve(listener, make_service)
         .with_graceful_shutdown(async move {
             let _ = tokio::signal::ctrl_c().await;
             info!("received shutdown signal");
@@ -604,5 +625,39 @@ mod tests {
             .await
             .expect("get")
             .is_some());
+    }
+}
+
+/// First-boot: create the super-admin account from MAILOX_ADMIN_EMAIL /
+/// MAILOX_ADMIN_PASSWORD when no admin exists yet, so panel login works
+/// out of the box (Mailcow-style) instead of API-key-only access.
+async fn seed_bootstrap_admin(cfg: &MailoxConfig, repo: &Arc<dyn MailoxRepository>) {
+    let Some(password) = cfg.server.admin_password.clone() else {
+        return;
+    };
+    match repo.list_admins().await {
+        Ok(admins) if admins.is_empty() => {
+            let username = cfg.server.admin_email.trim().to_ascii_lowercase();
+            match hash_password(&password) {
+                Ok(password_hash) => {
+                    let admin = mailox::core::models::AdminUser {
+                        username: username.clone(),
+                        password_hash,
+                        role: mailox::core::models::AdminRole::SuperAdmin,
+                        allowed_domains: Vec::new(),
+                        acl_permissions: Vec::new(),
+                        active: true,
+                        created_at: Utc::now(),
+                    };
+                    match repo.upsert_admin(admin).await {
+                        Ok(_) => info!(admin = %username, "seeded bootstrap super-admin from environment"),
+                        Err(e) => warn!(error = %e, "failed to seed bootstrap admin"),
+                    }
+                }
+                Err(e) => warn!(error = %e, "failed to hash bootstrap admin password"),
+            }
+        }
+        Ok(_) => {}
+        Err(e) => warn!(error = %e, "could not list admins for bootstrap seeding"),
     }
 }

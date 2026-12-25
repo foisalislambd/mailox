@@ -145,8 +145,17 @@ async fn full_multi_engine_orchestration_e2e() {
         )
         .route(
             "/jmap",
-            post(|Json(_body): Json<Value>| async {
-                Json(json!({ "methodResponses": [["Mailbox/get", { "list": [] }, "c1"]] }))
+            post(|Json(body): Json<Value>| async move {
+                let method = body["methodCalls"][0][0]
+                    .as_str()
+                    .unwrap_or("Mailbox/get")
+                    .to_string();
+                let result = if method.ends_with("/set") {
+                    json!({ "created": { "inbox": { "id": "inbox-1" } }, "notCreated": {} })
+                } else {
+                    json!({ "list": [] })
+                };
+                Json(json!({ "methodResponses": [[method, result, "c1"]] }))
             }),
         );
     tokio::spawn(async move {
@@ -279,6 +288,7 @@ async fn full_multi_engine_orchestration_e2e() {
         sni_resolver: Arc::new(DynamicSniResolver::new()),
         oidc_keys: Arc::new(OidcKeyMaterial::generate()),
         webauthn_challenges: Arc::new(RwLock::new(HashMap::new())),
+        provisioner: mailox::core::provisioning::Provisioner::disabled(),
         engines: engines.clone(),
         watchdog: watchdog.clone(),
         metrics: metrics.clone(),

@@ -1,8 +1,10 @@
 pub mod aliases;
 pub mod app_passwords;
+pub mod auth_login;
 pub mod autodiscover;
 pub mod bans;
 pub mod dkim;
+pub mod dns;
 pub mod domains;
 pub mod health;
 pub mod mailboxes;

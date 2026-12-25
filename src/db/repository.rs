@@ -29,6 +29,7 @@ pub trait MailoxRepository: Send + Sync {
     async fn create_mailbox(&self, input: CreateMailbox, password_hash: String) -> Result<Mailbox>;
     async fn update_mailbox_usage(&self, email: &str, used_bytes: i64) -> Result<bool>;
     async fn delete_mailbox(&self, email: &str) -> Result<bool>;
+    async fn update_mailbox_password(&self, email: &str, password_hash: &str) -> Result<bool>;
 
     // Aliases
     async fn list_aliases(&self, domain: Option<&str>) -> Result<Vec<Alias>>;
@@ -58,6 +59,7 @@ pub trait MailoxRepository: Send + Sync {
     async fn save_session(&self, session: Session) -> Result<Session>;
     async fn find_session_by_hash(&self, token_hash: &str) -> Result<Option<Session>>;
     async fn purge_expired_sessions(&self, now: DateTime<Utc>) -> Result<u64>;
+    async fn delete_session_by_hash(&self, token_hash: &str) -> Result<bool>;
 
     // Audit log
     async fn append_audit_log(&self, entry: AuditLogEntry) -> Result<()>;

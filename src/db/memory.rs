@@ -198,6 +198,19 @@ impl MailoxRepository for InMemoryRepository {
         Ok(self.write_state()?.mailboxes.remove(&key).is_some())
     }
 
+    async fn update_mailbox_password(&self, email: &str, password_hash: &str) -> Result<bool> {
+        let key = email.trim().to_ascii_lowercase();
+        let mut guard = self.write_state()?;
+        match guard.mailboxes.get_mut(&key) {
+            Some(m) => {
+                m.password_hash = password_hash.to_string();
+                m.force_pw_update = false;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
     async fn list_aliases(&self, domain: Option<&str>) -> Result<Vec<Alias>> {
         let guard = self.read_state()?;
         let filter = domain.map(|d| d.trim().to_ascii_lowercase());
@@ -374,6 +387,10 @@ impl MailoxRepository for InMemoryRepository {
 
     async fn find_session_by_hash(&self, token_hash: &str) -> Result<Option<Session>> {
         Ok(self.read_state()?.sessions.get(token_hash).cloned())
+    }
+
+    async fn delete_session_by_hash(&self, token_hash: &str) -> Result<bool> {
+        Ok(self.write_state()?.sessions.remove(token_hash).is_some())
     }
 
     async fn purge_expired_sessions(&self, now: DateTime<Utc>) -> Result<u64> {

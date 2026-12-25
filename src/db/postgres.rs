@@ -330,6 +330,19 @@ impl MailoxRepository for PgRepository {
         Ok(res.rows_affected() > 0)
     }
 
+    async fn update_mailbox_password(&self, email: &str, password_hash: &str) -> Result<bool> {
+        let key = email.trim().to_ascii_lowercase();
+        let res = sqlx::query(
+            "UPDATE mailboxes SET password_hash = $2, force_pw_update = FALSE, updated_at = NOW() WHERE username = $1",
+        )
+        .bind(&key)
+        .bind(password_hash)
+        .execute(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(res.rows_affected() > 0)
+    }
+
     async fn list_aliases(&self, domain: Option<&str>) -> Result<Vec<Alias>> {
         let rows = if let Some(d) = domain {
             sqlx::query("SELECT * FROM aliases WHERE domain = $1 ORDER BY address")
@@ -639,6 +652,15 @@ impl MailoxRepository for PgRepository {
             created_at: r.get("created_at"),
             expires_at: r.get("expires_at"),
         }))
+    }
+
+    async fn delete_session_by_hash(&self, token_hash: &str) -> Result<bool> {
+        let res = sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
+            .bind(token_hash)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        Ok(res.rows_affected() > 0)
     }
 
     async fn purge_expired_sessions(&self, now: DateTime<Utc>) -> Result<u64> {

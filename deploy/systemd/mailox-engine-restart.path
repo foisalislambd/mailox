@@ -1,0 +1,13 @@
+[Unit]
+Description=Watch for mailox provisioning restart requests
+Documentation=https://github.com/foisalislambd/mailox
+
+[Path]
+# mailox touches this file after regenerating mxwire.toml / DKIM keys.
+# deploy/install.sh rewrites the /opt/mailox prefix when MAILOX_INSTALL_DIR
+# differs and creates the file so the path unit can watch it.
+PathChanged=/opt/mailox/config/.restart-engines
+Unit=mailox-engine-restart.service
+
+[Install]
+WantedBy=multi-user.target

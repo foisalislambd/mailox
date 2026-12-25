@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { MailoxLogo } from "./MailoxLogo";
 import { getStoredApiKey, setStoredApiKey } from "../lib/api";
+import { isAdminUser, type CurrentUser } from "../types/api";
 
 interface AppRailProps {
   currentPath: string;
@@ -21,6 +22,7 @@ interface AppRailProps {
   dark: boolean;
   onToggleDark: () => void;
   onOpenPalette: () => void;
+  currentUser: CurrentUser | null;
   onSignOut: () => void;
   onApiKeySaved: () => void;
 }
@@ -33,6 +35,7 @@ export function AppRail({
   dark,
   onToggleDark,
   onOpenPalette,
+  currentUser,
   onSignOut,
   onApiKeySaved,
 }: AppRailProps) {
@@ -43,6 +46,19 @@ export function AppRail({
   const isCal = currentPath === "/calendar";
   const isContacts = currentPath === "/contacts";
   const isAdmin = currentPath.startsWith("/admin");
+  const username = currentUser?.username ?? "";
+  const initials =
+    username
+      .split(/[@._\-\s]+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() ?? "")
+      .join("") || "?";
+  const roleLabel = currentUser
+    ? isAdminUser(currentUser)
+      ? currentUser.role ?? "admin"
+      : "mailbox user"
+    : "";
 
   const railBtn = (active: boolean) =>
     `relative flex h-9 w-9 items-center justify-center rounded-lg transition-all duration-150 ${
@@ -100,6 +116,7 @@ export function AppRail({
         {/* Clean divider between Productivity Suite & Mail Server Admin */}
         <div className="my-1.5 h-px w-6 bg-[var(--border-hairline)]" />
 
+        {isAdminUser(currentUser) && (
         <button
           type="button"
           onClick={() => onNavigate("/admin/overview")}
@@ -111,6 +128,7 @@ export function AppRail({
             <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-[var(--bg-rail)]" />
           )}
         </button>
+        )}
       </div>
 
       {/* Bottom Utilities */}
@@ -140,10 +158,10 @@ export function AppRail({
         <button
           type="button"
           onClick={() => setAccountOpen((v) => !v)}
-          title="Foisal Islam (foisal@foisal.org)"
+          title={username || "Account"}
           className="mt-1 flex h-8 w-8 items-center justify-center rounded-full bg-indigo-600 text-xs font-semibold text-white ring-2 ring-transparent transition hover:ring-indigo-500/40"
         >
-          FI
+          {initials}
         </button>
       </div>
 
@@ -157,14 +175,15 @@ export function AppRail({
           <div className="fixed bottom-3 left-16 z-50 w-72 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5 shadow-xl">
             <div className="flex items-center gap-2.5 pb-3 border-b border-[var(--border-hairline)]">
               <div className="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-600 text-xs font-semibold text-white">
-                FI
+                {initials}
               </div>
               <div className="min-w-0">
                 <div className="truncate text-sm font-semibold text-[var(--text-primary)]">
-                  Foisal Islam
+                  {username || "Not signed in"}
                 </div>
                 <div className="truncate font-mono text-xs text-[var(--text-secondary)]">
-                  foisal@foisal.org
+                  {roleLabel ? `${roleLabel} · ` : ""}
+                  {window.location.hostname}
                 </div>
               </div>
             </div>
@@ -179,7 +198,7 @@ export function AppRail({
                   type="password"
                   value={apiKeyInput}
                   onChange={(e) => setApiKeyInput(e.target.value)}
-                  placeholder="mlx_live_..."
+                  placeholder="Paste API key"
                   className="w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                 />
                 <button
@@ -205,7 +224,7 @@ export function AppRail({
               className="mt-2 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
             >
               <LogOut className="h-3.5 w-3.5" />
-              Sign out to Login screen
+              Sign out
             </button>
           </div>
         </>

@@ -1,14 +1,17 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import {
   AlertTriangle,
-  ArrowDownLeft,
   ArrowRight,
-  ArrowUpRight,
+  Ban,
   CheckCircle2,
   Clock,
+  Globe,
+  Inbox,
+  Mail,
+  Route,
   ShieldAlert,
+  Users,
 } from "lucide-react";
-import { SEED_ACTIVITY_STREAM, SEED_MAIL_FLOW_24H } from "../../lib/seedData";
 import type { MailoxStore } from "../../lib/useMailoxData";
 
 interface OverviewViewProps {
@@ -16,27 +19,12 @@ interface OverviewViewProps {
   onNavigate: (path: string) => void;
 }
 
-const CORE_ENGINES = [
-  { key: "mxwire", role: "SMTP", name: "mxwire", latency: "1.4ms" },
-  { key: "mxshield", role: "Filter", name: "mxshield", latency: "4.2ms" },
-  { key: "dovecrate", role: "IMAP", name: "dovecrate", latency: "2.1ms" },
-  { key: "davbay", role: "DAV", name: "davbay", latency: "3.0ms" },
-  { key: "mailox", role: "API", name: "mailox", latency: "0.8ms" },
-];
-
 export function OverviewView({ store, onNavigate }: OverviewViewProps) {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const quarantineCount = store.quarantine.filter((q) => !q.released).length;
+  const deferredCount = store.mailq.filter((q) => q.queue_state === "deferred").length;
 
-  const totals = useMemo(() => {
-    const delivered = SEED_MAIL_FLOW_24H.reduce((s, p) => s + p.delivered, 0);
-    const deferred = SEED_MAIL_FLOW_24H.reduce((s, p) => s + p.deferred, 0);
-    const quarantined = SEED_MAIL_FLOW_24H.reduce((s, p) => s + p.quarantined, 0);
-    const rejected = SEED_MAIL_FLOW_24H.reduce((s, p) => s + p.rejected, 0);
-    const total = delivered + deferred + quarantined + rejected;
-    const rate = total > 0 ? ((delivered / total) * 100).toFixed(1) : "100.0";
-    return { delivered, deferred, quarantined, rejected, rate };
-  }, []);
-
+  // DNS pending count only when real DNS checks have been loaded.
+  const dnsLoaded = Object.keys(store.dnsChecks).length > 0;
   const missingDnsCount = useMemo(() => {
     let missing = 0;
     for (const checks of Object.values(store.dnsChecks)) {
@@ -45,256 +33,242 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
     return missing;
   }, [store.dnsChecks]);
 
-  const deferredCount = store.mailq.filter((q) => q.queue_state === "deferred").length;
-  const quarantineCount = store.quarantine.filter((q) => !q.released).length;
+  const counts: {
+    label: string;
+    value: number;
+    hint: string;
+    icon: typeof Globe;
+    path: string;
+  }[] = [
+    {
+      label: "Domains",
+      value: store.domains.length,
+      hint: `${store.domains.filter((d) => d.active).length} active`,
+      icon: Globe,
+      path: "/admin/domains",
+    },
+    {
+      label: "Mailboxes",
+      value: store.mailboxes.length,
+      hint: `${store.mailboxes.filter((m) => m.active).length} active`,
+      icon: Users,
+      path: "/admin/mailboxes",
+    },
+    {
+      label: "Aliases",
+      value: store.aliases.length,
+      hint: `${store.aliases.filter((a) => a.active).length} active`,
+      icon: Route,
+      path: "/admin/aliases",
+    },
+    {
+      label: "Quarantine",
+      value: quarantineCount,
+      hint: "held, not released",
+      icon: ShieldAlert,
+      path: "/admin/quarantine",
+    },
+    {
+      label: "Mail Queue",
+      value: store.mailq.length,
+      hint: `${deferredCount} deferred`,
+      icon: Inbox,
+      path: "/admin/queue",
+    },
+    {
+      label: "IP Bans",
+      value: store.bans.length,
+      hint: "currently banned",
+      icon: Ban,
+      path: "/admin/antispam",
+    },
+  ];
 
-  const maxBar = useMemo(
-    () =>
-      Math.max(
-        ...SEED_MAIL_FLOW_24H.map(
-          (p) => p.delivered + p.deferred * 12 + p.quarantined * 16 + p.rejected * 4
-        )
-      ),
-    []
-  );
-
-  const hoveredPoint = hoveredIdx !== null ? SEED_MAIL_FLOW_24H[hoveredIdx] : null;
+  const isEmptyInstall =
+    !store.loading &&
+    store.liveConnected &&
+    store.domains.length === 0 &&
+    store.mailboxes.length === 0;
 
   return (
     <div className="mx-auto max-w-[1320px] space-y-5">
-      {/* 1. Compact 5-Engine Status Strip */}
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        {CORE_ENGINES.map((eng) => {
-          const svc = store.services.find((s) => s.name.toLowerCase().includes(eng.key));
-          const healthy = !svc || svc.status === "healthy";
+      {/* Real counts from the API-backed store */}
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {counts.map((item) => {
+          const Icon = item.icon;
           return (
-            <div
-              key={eng.key}
-              className="flex items-center justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3"
+            <button
+              key={item.label}
+              type="button"
+              onClick={() => onNavigate(item.path)}
+              className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3.5 text-left transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/40"
             >
-              <div className="flex min-w-0 items-center gap-2">
-                <span
-                  className={`h-2 w-2 shrink-0 rounded-full ${
-                    healthy ? "bg-emerald-500" : "bg-amber-500"
-                  }`}
-                />
-                <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-                  {eng.role}
-                </span>
-                <span className="truncate font-mono text-xs text-[var(--text-muted)]">
-                  · {eng.name}
-                </span>
-              </div>
-              <span className="shrink-0 font-mono text-xs font-semibold text-emerald-700 tabular-nums dark:text-emerald-400">
-                {eng.latency}
+              <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
+                <Icon className="h-3.5 w-3.5" />
+                {item.label}
               </span>
-            </div>
+              <span className="mt-1 block font-mono text-2xl font-semibold text-[var(--text-primary)] tabular-nums">
+                {item.value}
+              </span>
+              <span className="mt-0.5 block text-[11px] text-[var(--text-muted)]">{item.hint}</span>
+            </button>
           );
         })}
       </section>
 
-      {/* 2. Needs Attention — Clean Single-Line Action Strip */}
-      <section className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <button
-          type="button"
-          onClick={() => onNavigate("/admin/domains")}
-          className="flex items-center justify-between rounded-xl border border-amber-300/80 bg-amber-50/80 px-4 py-3 text-left transition hover:bg-amber-100/70 dark:border-amber-500/30 dark:bg-amber-500/10 dark:hover:bg-amber-500/15"
-        >
-          <span className="flex min-w-0 items-center gap-2.5">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
-            <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-              {missingDnsCount} DNS {missingDnsCount === 1 ? "record" : "records"} pending
-            </span>
-          </span>
-          <ArrowRight className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate("/admin/queue")}
-          className="flex items-center justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 text-left transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/40"
-        >
-          <span className="flex min-w-0 items-center gap-2.5">
-            <Clock className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
-            <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-              {deferredCount} deferred in queue
-            </span>
-          </span>
-          <ArrowRight className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate("/admin/quarantine")}
-          className="flex items-center justify-between rounded-xl border border-rose-300/80 bg-rose-50/75 px-4 py-3 text-left transition hover:bg-rose-100/70 dark:border-rose-500/30 dark:bg-rose-500/10 dark:hover:bg-rose-500/15"
-        >
-          <span className="flex min-w-0 items-center gap-2.5">
-            <ShieldAlert className="h-4 w-4 shrink-0 text-rose-700 dark:text-rose-400" />
-            <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-              {quarantineCount} in quarantine
-            </span>
-          </span>
-          <ArrowRight className="h-4 w-4 shrink-0 text-rose-700 dark:text-rose-400" />
-        </button>
-      </section>
-
-      {/* 3. Mail Flow (24h) */}
-      <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">Mail Flow</h2>
-            <span className="rounded-md bg-[var(--bg-subtle)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--text-secondary)]">
-              24h
-            </span>
-            {hoveredPoint && (
-              <div className="ml-2 flex items-center gap-3 font-mono text-xs text-[var(--text-primary)]">
-                <span className="font-semibold">{hoveredPoint.hour}</span>
-                <span className="text-emerald-700 dark:text-emerald-400">
-                  {hoveredPoint.delivered} del
-                </span>
-                <span className="text-amber-700 dark:text-amber-400">
-                  {hoveredPoint.deferred} def
-                </span>
-                <span className="text-rose-700 dark:text-rose-400">
-                  {hoveredPoint.rejected} rej
-                </span>
-              </div>
-            )}
+      {isEmptyInstall && (
+        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
+            No domains or mailboxes yet
+          </h2>
+          <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
+            This server has no mail domains configured. Add your first domain, then publish its
+            DNS records so mail can flow.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => onNavigate("/admin/domains")}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              Add a domain
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate("/admin/dns")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              View DNS records
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
           </div>
+        </section>
+      )}
 
-          <div className="flex flex-wrap items-center gap-6">
-            <div>
-              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                Delivered
-              </div>
-              <div className="mt-0.5 font-mono text-base font-semibold text-[var(--text-primary)] tabular-nums">
-                {totals.delivered.toLocaleString()}{" "}
-                <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                  {totals.rate}%
+      {/* Needs attention — only real, currently-known problems */}
+      {(quarantineCount > 0 || deferredCount > 0 || (dnsLoaded && missingDnsCount > 0)) && (
+        <section className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {dnsLoaded && missingDnsCount > 0 && (
+            <button
+              type="button"
+              onClick={() => onNavigate("/admin/dns")}
+              className="flex items-center justify-between rounded-xl border border-amber-300/80 bg-amber-50/80 px-4 py-3 text-left transition hover:bg-amber-100/70 dark:border-amber-500/30 dark:bg-amber-500/10 dark:hover:bg-amber-500/15"
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
+                <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+                  {missingDnsCount} DNS {missingDnsCount === 1 ? "record" : "records"} pending
                 </span>
-              </div>
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
-                <span className="h-2 w-2 rounded-full bg-amber-500" />
-                Deferred
-              </div>
-              <div className="mt-0.5 font-mono text-base font-semibold text-[var(--text-primary)] tabular-nums">
-                {totals.deferred}
-              </div>
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
-                <span className="h-2 w-2 rounded-full bg-orange-500" />
-                Quarantined
-              </div>
-              <div className="mt-0.5 font-mono text-base font-semibold text-[var(--text-primary)] tabular-nums">
-                {totals.quarantined}
-              </div>
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]">
-                <span className="h-2 w-2 rounded-full bg-rose-500" />
-                Rejected
-              </div>
-              <div className="mt-0.5 font-mono text-base font-semibold text-[var(--text-primary)] tabular-nums">
-                {totals.rejected}
-              </div>
-            </div>
-          </div>
+              </span>
+              <ArrowRight className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
+            </button>
+          )}
+
+          {deferredCount > 0 && (
+            <button
+              type="button"
+              onClick={() => onNavigate("/admin/queue")}
+              className="flex items-center justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 text-left transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]/40"
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <Clock className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
+                <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+                  {deferredCount} deferred in queue
+                </span>
+              </span>
+              <ArrowRight className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
+            </button>
+          )}
+
+          {quarantineCount > 0 && (
+            <button
+              type="button"
+              onClick={() => onNavigate("/admin/quarantine")}
+              className="flex items-center justify-between rounded-xl border border-rose-300/80 bg-rose-50/75 px-4 py-3 text-left transition hover:bg-rose-100/70 dark:border-rose-500/30 dark:bg-rose-500/10 dark:hover:bg-rose-500/15"
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <ShieldAlert className="h-4 w-4 shrink-0 text-rose-700 dark:text-rose-400" />
+                <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+                  {quarantineCount} in quarantine
+                </span>
+              </span>
+              <ArrowRight className="h-4 w-4 shrink-0 text-rose-700 dark:text-rose-400" />
+            </button>
+          )}
+        </section>
+      )}
+
+      {/* Service health — exactly what the health endpoint reports */}
+      <section className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+        <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
+          <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">Service Health</h2>
+          <span className="text-xs font-medium text-[var(--text-muted)]">
+            {store.liveConnected
+              ? "API connected"
+              : store.loading
+                ? "Connecting…"
+                : "API not connected"}
+          </span>
         </div>
-
-        {/* Crisp SVG Chart */}
-        <div className="mt-5 w-full">
-          <svg
-            viewBox="0 0 960 172"
-            className="h-[172px] w-full overflow-visible"
-            role="img"
-            aria-label="24 hour mail flow chart"
-          >
-            {[0, 0.33, 0.66, 1].map((frac, idx) => {
-              const y = 144 - frac * 130;
-              return (
-                <line
-                  key={idx}
-                  x1="0"
-                  y1={y}
-                  x2="960"
-                  y2={y}
-                  stroke="currentColor"
-                  className="text-[var(--border-hairline)]"
-                  strokeDasharray={idx === 0 ? undefined : "3 3"}
-                  strokeWidth="1"
-                />
-              );
-            })}
-
-            {SEED_MAIL_FLOW_24H.map((pt, i) => {
-              const slotW = 960 / 24;
-              const barW = 24;
-              const x = i * slotW + (slotW - barW) / 2;
-              const hDel = Math.max(3, (pt.delivered / maxBar) * 126);
-              const hDef = pt.deferred > 0 ? Math.max(3, ((pt.deferred * 12) / maxBar) * 126) : 0;
-              const hRej = pt.rejected > 0 ? Math.max(3, ((pt.rejected * 4) / maxBar) * 126) : 0;
-              const baseY = 144;
-              const yDel = baseY - hDel;
-              const yDef = yDel - hDef;
-              const yRej = yDef - hRej;
-              const isHover = hoveredIdx === i;
-
-              return (
-                <g
-                  key={pt.hour}
-                  onMouseEnter={() => setHoveredIdx(i)}
-                  onMouseLeave={() => setHoveredIdx(null)}
-                  className="cursor-pointer"
-                >
-                  <rect x={i * slotW} y={6} width={slotW} height={142} fill="transparent" />
-                  {isHover && (
-                    <rect
-                      x={x - 4}
-                      y={8}
-                      width={barW + 8}
-                      height={136}
-                      rx={6}
-                      fill="currentColor"
-                      className="text-[var(--accent)] opacity-[0.1]"
-                    />
-                  )}
-                  <rect
-                    x={x}
-                    y={yDel}
-                    width={barW}
-                    height={hDel}
-                    rx={3}
-                    fill="#10B981"
-                    opacity={isHover ? 1 : 0.9}
+        {store.services.length === 0 ? (
+          <div className="px-5 py-8 text-center text-[13px] text-[var(--text-muted)]">
+            {store.loading
+              ? "Loading service health…"
+              : "No service health reported by the server."}
+          </div>
+        ) : (
+          <ul className="divide-y divide-[var(--border-hairline)]">
+            {store.services.map((svc) => (
+              <li
+                key={svc.name}
+                className="flex flex-wrap items-center justify-between gap-2 px-5 py-3"
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      svc.status === "healthy"
+                        ? "bg-emerald-500"
+                        : svc.status === "degraded"
+                          ? "bg-amber-500"
+                          : "bg-rose-500"
+                    }`}
                   />
-                  {hDef > 0 && (
-                    <rect x={x} y={yDef} width={barW} height={hDef} rx={2} fill="#F59E0B" />
+                  <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+                    {svc.name}
+                  </span>
+                  {svc.detail && (
+                    <span className="truncate text-xs text-[var(--text-secondary)]">
+                      {svc.detail}
+                    </span>
                   )}
-                  {hRej > 0 && (
-                    <rect x={x} y={yRej} width={barW} height={hRej} rx={2} fill="#EF4444" />
+                </span>
+                <span className="flex shrink-0 items-center gap-3">
+                  {svc.checked_at && (
+                    <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                      {svc.checked_at}
+                    </span>
                   )}
-                  {i % 3 === 0 && (
-                    <text
-                      x={x + barW / 2}
-                      y={165}
-                      textAnchor="middle"
-                      className="fill-[var(--text-secondary)] font-mono text-[11px] font-medium"
-                    >
-                      {pt.hour}
-                    </text>
-                  )}
-                </g>
-              );
-            })}
-          </svg>
-        </div>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold capitalize ${
+                      svc.status === "healthy"
+                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
+                        : svc.status === "degraded"
+                          ? "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+                          : "bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300"
+                    }`}
+                  >
+                    {svc.status === "healthy" && <CheckCircle2 className="h-3 w-3" />}
+                    {svc.status}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
-      {/* 4. Recent Activity */}
+      {/* Recent activity — real audit log entries only */}
       <section className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
         <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
           <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">Recent Activity</h2>
@@ -307,70 +281,47 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
           </button>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-[13px]">
-            <thead>
-              <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px] font-semibold tracking-wider text-[var(--text-secondary)] uppercase">
-                <th className="px-5 py-2.5">Time</th>
-                <th className="px-3 py-2.5">Protocol</th>
-                <th className="px-3 py-2.5">From → To</th>
-                <th className="px-3 py-2.5">Status</th>
-                <th className="px-3 py-2.5">Detail</th>
-                <th className="px-5 py-2.5 text-right">Latency</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border-hairline)]">
-              {SEED_ACTIVITY_STREAM.map((ev) => (
-                <tr key={ev.id} className="transition-colors hover:bg-[var(--bg-hover)]/50">
-                  <td className="whitespace-nowrap px-5 py-2.5 font-mono text-xs text-[var(--text-secondary)]">
-                    {ev.time}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2.5">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold ${
-                        ev.direction === "IN"
-                          ? "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300"
-                          : "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-300"
-                      }`}
-                    >
-                      {ev.direction === "IN" ? (
-                        <ArrowDownLeft className="h-3 w-3" />
-                      ) : (
-                        <ArrowUpRight className="h-3 w-3" />
-                      )}
-                      {ev.protocol}
-                    </span>
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs text-[var(--text-primary)]">
-                    <span className="text-[var(--text-secondary)]">{ev.from}</span>
-                    <span className="mx-1.5 text-[var(--text-muted)]">→</span>
-                    <span className="font-semibold">{ev.to}</span>
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2.5">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold capitalize ${
-                        ev.status === "delivered"
-                          ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
-                          : ev.status === "deferred"
-                          ? "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
-                          : "bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300"
-                      }`}
-                    >
-                      {ev.status === "delivered" && <CheckCircle2 className="h-3 w-3" />}
-                      {ev.status}
-                    </span>
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-2.5 text-xs font-medium text-[var(--text-secondary)]">
-                    {ev.detail}
-                  </td>
-                  <td className="whitespace-nowrap px-5 py-2.5 text-right font-mono text-xs font-medium text-[var(--text-secondary)] tabular-nums">
-                    {ev.latencyMs}ms
-                  </td>
+        {store.auditLogs.length === 0 ? (
+          <div className="px-5 py-8 text-center text-[13px] text-[var(--text-muted)]">
+            <Mail className="mx-auto mb-2 h-5 w-5 opacity-50" />
+            {store.loading ? "Loading activity…" : "No audit activity recorded yet."}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[13px]">
+              <thead>
+                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px] font-semibold tracking-wider text-[var(--text-secondary)] uppercase">
+                  <th className="px-5 py-2.5">Time</th>
+                  <th className="px-3 py-2.5">Actor</th>
+                  <th className="px-3 py-2.5">Action</th>
+                  <th className="px-3 py-2.5">Target</th>
+                  <th className="px-5 py-2.5">Details</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-hairline)]">
+                {store.auditLogs.slice(0, 8).map((entry) => (
+                  <tr key={entry.id} className="transition-colors hover:bg-[var(--bg-hover)]/50">
+                    <td className="whitespace-nowrap px-5 py-2.5 font-mono text-xs text-[var(--text-secondary)]">
+                      {entry.created_at}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs text-[var(--text-primary)]">
+                      {entry.actor}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-xs font-medium text-[var(--text-primary)]">
+                      {entry.action}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs text-[var(--text-secondary)]">
+                      {entry.target}
+                    </td>
+                    <td className="px-5 py-2.5 text-xs text-[var(--text-secondary)]">
+                      {entry.details}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </div>
   );

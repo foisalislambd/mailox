@@ -29,6 +29,12 @@ pub struct ServerConfig {
     pub bind_https: String,
     pub public_url: String,
     pub admin_email: String,
+    /// Public IPv4 of this server, shown in the DNS records page (A record).
+    pub public_ip: Option<String>,
+    /// First-boot super-admin password (env MAILOX_ADMIN_PASSWORD); seeds
+    /// an admin account named by admin_email when no admins exist.
+    #[serde(skip_serializing)]
+    pub admin_password: Option<String>,
     pub bootstrap_api_key: Option<String>,
 }
 
@@ -41,6 +47,8 @@ impl Default for ServerConfig {
             bind_https: "0.0.0.0:8443".to_string(),
             public_url: "https://mail.example.com".to_string(),
             admin_email: "postmaster@example.com".to_string(),
+            public_ip: None,
+            admin_password: None,
             bootstrap_api_key: None,
         }
     }
@@ -147,6 +155,24 @@ pub struct EnginesConfig {
     pub mxshield_http_url: String,
     pub davbay_http_url: String,
     pub request_timeout_secs: u64,
+    /// Postgres URL of dovecrate's own database, for account provisioning
+    /// sync (`MAILOX_DOVECRATE_DATABASE_URL`). `None` disables account sync
+    /// (operations then error clearly instead of silently succeeding).
+    #[serde(skip_serializing)]
+    pub dovecrate_database_url: Option<String>,
+    /// Template mailox regenerates `mxwire.toml` from
+    /// (`MAILOX_MXWIRE_TEMPLATE_PATH`).
+    pub mxwire_template_path: PathBuf,
+    /// Generated mxwire config mailox writes (`MAILOX_MXWIRE_CONFIG_PATH`).
+    pub mxwire_config_path: PathBuf,
+    /// File mailox touches to ask the host watcher to restart the engines
+    /// (`MAILOX_ENGINE_RESTART_FILE`).
+    pub engine_restart_file: PathBuf,
+    /// Directory mailox exports DKIM private keys into (`MAILOX_DKIM_DIR`).
+    pub dkim_dir: PathBuf,
+    /// DKIM directory as mxwire sees it inside its container, used for the
+    /// rendered `[dkim] key_path` (`MAILOX_MXWIRE_DKIM_DIR`).
+    pub mxwire_dkim_dir: PathBuf,
 }
 
 impl Default for EnginesConfig {
@@ -166,6 +192,12 @@ impl Default for EnginesConfig {
             mxshield_http_url: "http://127.0.0.1:11333".into(),
             davbay_http_url: "http://127.0.0.1:8082".into(),
             request_timeout_secs: 10,
+            dovecrate_database_url: None,
+            mxwire_template_path: PathBuf::from("/opt/mailox/config/mxwire.toml.template"),
+            mxwire_config_path: PathBuf::from("/opt/mailox/config/mxwire.toml"),
+            engine_restart_file: PathBuf::from("/opt/mailox/config/.restart-engines"),
+            dkim_dir: PathBuf::from("/opt/mailox/config/dkim"),
+            mxwire_dkim_dir: PathBuf::from("/etc/mxwire/dkim"),
         }
     }
 }
@@ -376,6 +408,21 @@ impl MailoxConfig {
                 self.server.bind_http = v;
             }
         }
+        if let Ok(v) = std::env::var("MAILOX_ADMIN_EMAIL") {
+            if !v.is_empty() {
+                self.server.admin_email = v;
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_ADMIN_PASSWORD") {
+            if !v.is_empty() {
+                self.server.admin_password = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_PUBLIC_IP") {
+            if !v.is_empty() {
+                self.server.public_ip = Some(v);
+            }
+        }
         if let Ok(v) = std::env::var("MAILOX_PUBLIC_URL") {
             if !v.is_empty() {
                 self.server.public_url = v;
@@ -421,8 +468,48 @@ impl MailoxConfig {
                 self.engines.davbay_http_url = v;
             }
         }
-        if let Ok(v) = std::env::var("MAILOX_LIVE_ENGINES") {
+        if let Ok(v) = std::env::var("MAILOX_LIVE_ENGINES").or_else(|_| std::env::var("MAILOX_ENGINES_LIVE_MODE")) {
             self.engines.live_mode = matches!(v.as_str(), "1" | "true" | "TRUE" | "yes");
+        }
+        if let Ok(v) = std::env::var("MAILOX_DOVECRATE_DATABASE_URL") {
+            if !v.is_empty() {
+                self.engines.dovecrate_database_url = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_MXWIRE_QUEUE_DIR") {
+            if !v.is_empty() {
+                self.engines.mxwire_queue_dir = PathBuf::from(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_MXWIRE_CONFIG_DIR") {
+            if !v.is_empty() {
+                self.engines.mxwire_config_dir = PathBuf::from(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_MXWIRE_TEMPLATE_PATH") {
+            if !v.is_empty() {
+                self.engines.mxwire_template_path = PathBuf::from(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_MXWIRE_CONFIG_PATH") {
+            if !v.is_empty() {
+                self.engines.mxwire_config_path = PathBuf::from(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_ENGINE_RESTART_FILE") {
+            if !v.is_empty() {
+                self.engines.engine_restart_file = PathBuf::from(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_DKIM_DIR") {
+            if !v.is_empty() {
+                self.engines.dkim_dir = PathBuf::from(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_MXWIRE_DKIM_DIR") {
+            if !v.is_empty() {
+                self.engines.mxwire_dkim_dir = PathBuf::from(v);
+            }
         }
     }
 

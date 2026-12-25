@@ -1,0 +1,14 @@
+[Unit]
+Description=Restart mxwire and dovecrate after mailox provisioning sync
+Documentation=https://github.com/foisalislambd/mailox
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+# Directory holding docker-compose.yml; deploy/install.sh rewrites this
+# to the checkout it was run from (MAILOX_COMPOSE_DIR overrides).
+Environment=MAILOX_COMPOSE_DIR=/opt/mailox-src
+Environment=MAILOX_ENV_FILE=/opt/mailox/.env
+ExecStart=/opt/mailox/restart-engines.sh
+TimeoutStartSec=180

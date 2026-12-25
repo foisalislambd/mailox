@@ -51,6 +51,7 @@ fn test_state() -> AppState {
         sni_resolver: Arc::new(DynamicSniResolver::new()),
         oidc_keys: Arc::new(OidcKeyMaterial::generate()),
         webauthn_challenges: Arc::new(RwLock::new(HashMap::new())),
+        provisioner: mailox::core::provisioning::Provisioner::disabled(),
         engines,
         watchdog,
         metrics,
@@ -666,6 +667,60 @@ async fn oauth2_pkce_oidc_discovery_jwks_and_userinfo_work() {
         .to_string();
     let client_secret = cli_json["client_secret"].as_str().unwrap().to_string();
 
+    // Authorize requires an authenticated identity: create the mailbox and
+    // log in as alice so the session (not the request body) names the user.
+    for (uri, body) in [
+        ("/api/v1/domains", json!({ "domain": "example.com" })),
+        (
+            "/api/v1/mailboxes",
+            json!({
+                "local_part": "alice",
+                "domain": "example.com",
+                "display_name": "Alice",
+                "password": "alice-password-123"
+            }),
+        ),
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(api_req("POST", uri, "test-secret-key", Some(body)))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED, "setup POST {uri}");
+    }
+    let login = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/auth/login")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "username": "alice@example.com",
+                        "password": "alice-password-123"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login.status(), StatusCode::OK);
+    let session_token = login
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .trim()
+        .strip_prefix("mailox_session=")
+        .unwrap()
+        .to_string();
+
     // Authorize with PKCE S256
     let verifier = "pkce-verifier-with-sufficient-entropy-0123456789abcdef";
     let challenge = B64URL.encode(Sha256::digest(verifier.as_bytes()));
@@ -676,6 +731,7 @@ async fn oauth2_pkce_oidc_discovery_jwks_and_userinfo_work() {
                 .method("POST")
                 .uri("/oauth2/authorize")
                 .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {session_token}"))
                 .body(Body::from(
                     json!({
                         "client_id": client_id,
@@ -1028,11 +1084,9 @@ async fn admin_console_and_webmail_jmap_dav_ui_work() {
         ))
         .await
         .unwrap();
-    assert_eq!(jmap.status(), StatusCode::OK);
-    assert_eq!(
-        read_json(jmap).await["methodResponses"][0][0],
-        "Mailbox/get"
-    );
+    // Bootstrap admin has no mailbox: webmail must honestly refuse (403)
+    // instead of returning canned JMAP data.
+    assert_eq!(jmap.status(), StatusCode::FORBIDDEN);
 
     let dav = app
         .oneshot(api_req(

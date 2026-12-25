@@ -7,7 +7,9 @@ import {
   Inbox,
   KeyRound,
   Lock,
+  LogOut,
   Mail,
+  Network,
   Moon,
   PenSquare,
   Route,
@@ -28,6 +30,7 @@ interface CommandPaletteProps {
   onCompose: () => void;
   dark: boolean;
   onToggleDark: () => void;
+  onSignOut?: () => void;
   store: MailoxStore;
 }
 
@@ -47,6 +50,7 @@ export function CommandPalette({
   onCompose,
   dark,
   onToggleDark,
+  onSignOut,
   store,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
@@ -62,15 +66,29 @@ export function CommandPalette({
       { id: "admin-overview", group: "Admin Console", label: "Monitor · Overview", hint: "/admin/overview", icon: Activity, action: () => onNavigate("/admin/overview") },
       { id: "admin-queue", group: "Admin Console", label: "Monitor · Mail Queue", hint: `${store.mailq.length} queued`, icon: Inbox, action: () => onNavigate("/admin/queue") },
       { id: "admin-quarantine", group: "Admin Console", label: "Monitor · Quarantine", hint: `${store.quarantine.length} held`, icon: ShieldAlert, action: () => onNavigate("/admin/quarantine") },
-      { id: "admin-logs", group: "Admin Console", label: "Monitor · Unified Logs", hint: "/admin/logs", icon: FileText, action: () => onNavigate("/admin/logs") },
-      { id: "admin-domains", group: "Admin Console", label: "Directory · Domains & DNS", hint: `${store.domains.length} domains`, icon: Globe, action: () => onNavigate("/admin/domains") },
+      { id: "admin-logs", group: "Admin Console", label: "Monitor · Logs", hint: "/admin/logs", icon: FileText, action: () => onNavigate("/admin/logs") },
+      { id: "admin-domains", group: "Admin Console", label: "Directory · Domains", hint: `${store.domains.length} domains`, icon: Globe, action: () => onNavigate("/admin/domains") },
+      { id: "admin-dns", group: "Admin Console", label: "Directory · DNS Records", hint: "/admin/dns", icon: Network, action: () => onNavigate("/admin/dns") },
       { id: "admin-mailboxes", group: "Admin Console", label: "Directory · Mailboxes", hint: `${store.mailboxes.length} accounts`, icon: Users, action: () => onNavigate("/admin/mailboxes") },
       { id: "admin-aliases", group: "Admin Console", label: "Directory · Aliases & Forwarding", hint: `${store.aliases.length} rules`, icon: Route, action: () => onNavigate("/admin/aliases") },
       { id: "admin-routing", group: "Admin Console", label: "Routing & Relays", hint: "/admin/routing", icon: Sliders, action: () => onNavigate("/admin/routing") },
       { id: "admin-antispam", group: "Admin Console", label: "Anti-Spam & MxShield", hint: "/admin/antispam", icon: ShieldCheck, action: () => onNavigate("/admin/antispam") },
       { id: "admin-tls", group: "Admin Console", label: "TLS & Certificates", hint: "/admin/tls", icon: Lock, action: () => onNavigate("/admin/tls") },
       { id: "admin-access", group: "Admin Console", label: "Access, RBAC & API", hint: "/admin/access", icon: KeyRound, action: () => onNavigate("/admin/access") },
-      { id: "admin-system", group: "Admin Console", label: "Cluster, Backup & Client Setup", hint: "/admin/system", icon: Server, action: () => onNavigate("/admin/system") },
+      { id: "admin-system", group: "Admin Console", label: "System & Client Setup", hint: "/admin/system", icon: Server, action: () => onNavigate("/admin/system") },
+      ...(onSignOut
+        ? [
+            {
+              id: "sign-out",
+              group: "Account",
+              label: store.currentUser
+                ? `Sign out (${store.currentUser.username})`
+                : "Sign out",
+              icon: LogOut,
+              action: onSignOut,
+            },
+          ]
+        : []),
     ];
 
     const domainItems: PaletteItem[] = store.domains.map((d) => ({
@@ -100,7 +118,7 @@ export function CommandPalette({
         i.group.toLowerCase().includes(q) ||
         (i.hint?.toLowerCase().includes(q) ?? false)
     );
-  }, [query, dark, onCompose, onNavigate, onToggleDark, store.domains, store.mailboxes, store.aliases.length, store.mailq.length, store.quarantine.length]);
+  }, [query, dark, onCompose, onNavigate, onToggleDark, onSignOut, store.currentUser, store.domains, store.mailboxes, store.aliases.length, store.mailq.length, store.quarantine.length]);
 
   useEffect(() => {
     setSelectedIdx(0);

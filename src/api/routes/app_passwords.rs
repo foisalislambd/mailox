@@ -1,7 +1,10 @@
 //! Per-protocol application passwords (IMAP, SMTP, DAV, EAS, JMAP, Sieve) backed by Argon2id.
+//!
+//! RBAC: domain admins only list/create/verify/delete app passwords for
+//! mailboxes in their `allowed_domains` scope.
 
 use crate::core::{
-    models::{AppPassword, AuditLogEntry},
+    models::AppPassword,
     password::{hash_password, verify_password},
     MailoxError,
 };
@@ -16,7 +19,11 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::api::{auth::AuthenticatedAdmin, error::ApiResult, state::AppState};
+use crate::api::{
+    auth::{append_audit_log_logged, AuthenticatedAdmin},
+    error::ApiResult,
+    state::AppState,
+};
 
 const ALLOWED_PROTOCOLS: &[&str] = &["imap", "smtp", "dav", "eas", "jmap", "sieve"];
 
@@ -57,11 +64,17 @@ pub struct VerifyAppPasswordResponse {
 }
 
 pub async fn list_app_passwords(
-    _admin: AuthenticatedAdmin,
+    admin: AuthenticatedAdmin,
     State(state): State<AppState>,
     Query(q): Query<ListAppPasswordsQuery>,
 ) -> ApiResult<Json<Vec<AppPassword>>> {
-    let items = state.repo.list_app_passwords(q.mailbox.as_deref()).await?;
+    if let Some(mailbox) = q.mailbox.as_deref() {
+        admin.require_address_access(mailbox)?;
+    }
+    let mut items = state.repo.list_app_passwords(q.mailbox.as_deref()).await?;
+    if !admin.is_super_admin() {
+        items.retain(|item| admin.can_access_address(&item.mailbox_username));
+    }
     Ok(Json(items))
 }
 
@@ -72,9 +85,7 @@ pub async fn create_app_password(
 ) -> ApiResult<(StatusCode, Json<CreateAppPasswordResponse>)> {
     admin.require_write()?;
     let mailbox = payload.mailbox_username.trim().to_ascii_lowercase();
-    if let Some((_, domain)) = mailbox.split_once('@') {
-        admin.require_domain_access(domain)?;
-    }
+    admin.require_address_access(&mailbox)?;
 
     let mut protocols = Vec::new();
     for p in payload.protocols {
@@ -108,17 +119,14 @@ pub async fn create_app_password(
         created_at: Utc::now(),
     };
     let saved = state.repo.save_app_password(item).await?;
-    let _ = state
-        .repo
-        .append_audit_log(AuditLogEntry {
-            id: Uuid::new_v4(),
-            actor: admin.username,
-            action: "app_password.create".into(),
-            target: mailbox,
-            details: format!("label={}", saved.label),
-            created_at: Utc::now(),
-        })
-        .await;
+    append_audit_log_logged(
+        &state,
+        &admin.username,
+        "app_password.create",
+        &mailbox,
+        format!("label={}", saved.label),
+    )
+    .await;
 
     Ok((
         StatusCode::CREATED,
@@ -130,11 +138,14 @@ pub async fn create_app_password(
 }
 
 pub async fn verify_app_password(
-    _admin: AuthenticatedAdmin,
+    admin: AuthenticatedAdmin,
     State(state): State<AppState>,
     Json(payload): Json<VerifyAppPasswordRequest>,
 ) -> ApiResult<Json<VerifyAppPasswordResponse>> {
     let mailbox = payload.mailbox_username.trim().to_ascii_lowercase();
+    // Scope check before verification so out-of-scope mailboxes are not a
+    // password-guessing oracle for domain admins.
+    admin.require_address_access(&mailbox)?;
     let proto = payload.protocol.trim().to_ascii_lowercase();
     let candidates = state.repo.list_app_passwords(Some(&mailbox)).await?;
     for item in candidates {
@@ -160,6 +171,16 @@ pub async fn delete_app_password(
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
     admin.require_write()?;
+    // No get-by-id in the repository; resolve the owning mailbox first so a
+    // domain admin cannot delete app passwords outside their scope.
+    let existing = state
+        .repo
+        .list_app_passwords(None)
+        .await?
+        .into_iter()
+        .find(|item| item.id == id)
+        .ok_or_else(|| MailoxError::NotFound(format!("app password '{id}' not found")))?;
+    admin.require_address_access(&existing.mailbox_username)?;
     let deleted = state.repo.delete_app_password(id).await?;
     if !deleted {
         return Err(MailoxError::NotFound(format!("app password '{id}' not found")).into());

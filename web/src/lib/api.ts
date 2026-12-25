@@ -9,10 +9,13 @@ import type {
   CreateAliasRequest,
   CreateDomainRequest,
   CreateMailboxRequest,
+  CurrentUser,
   DkimAlgorithm,
   DkimKey,
+  DnsRecordsResponse,
   Domain,
   ForwardingHost,
+  LoginResponse,
   Mailbox,
   OAuth2Client,
   PrometheusSummary,
@@ -54,7 +57,7 @@ export function setStoredApiKey(key: string): void {
 export async function ensureCsrfToken(): Promise<string> {
   if (cachedCsrfToken) return cachedCsrfToken;
   try {
-    const res = await fetch("/api/v1/csrf-token", { credentials: "same-origin" });
+    const res = await fetch("/api/v1/csrf-token", { credentials: "include" });
     if (res.ok) {
       const data = (await res.json()) as { csrf_token?: string };
       if (data.csrf_token) {
@@ -74,10 +77,12 @@ async function apiRequest<T>(
     method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
     body?: unknown;
     apiKey?: string;
+    /** Do not send the stored API key (fresh credential login/logout). */
+    skipApiKey?: boolean;
   } = {}
 ): Promise<T> {
   const method = options.method ?? "GET";
-  const key = options.apiKey ?? getStoredApiKey();
+  const key = options.skipApiKey ? "" : options.apiKey ?? getStoredApiKey();
   const headers: Record<string, string> = {
     Accept: "application/json",
   };
@@ -97,32 +102,39 @@ async function apiRequest<T>(
   const res = await fetch(path, {
     method,
     headers,
-    credentials: "same-origin",
+    credentials: "include",
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
 
-  if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
+  const text = await res.text();
+  let data: unknown = undefined;
+  if (text) {
     try {
-      const errJson = (await res.json()) as { error?: string; message?: string };
-      msg = errJson.error ?? errJson.message ?? msg;
+      data = JSON.parse(text);
     } catch {
-      // ignore non-json error
+      data = undefined;
     }
-    throw new Error(msg);
   }
-
-  if (res.status === 204) {
-    return undefined as T;
+  if (!res.ok) {
+    const errJson = (data ?? {}) as { error?: string; message?: string };
+    const plain = text.trim();
+    const msg = errJson.error ?? errJson.message ?? (plain.length <= 200 ? plain : "");
+    const err = new Error(msg || `HTTP ${res.status}`) as Error & { status: number };
+    err.status = res.status;
+    throw err;
   }
-  return (await res.json()) as T;
+  return data as T;
 }
 
 export const mailoxApi = {
   // Health & Metrics
   getHealth: () => apiRequest<WatchdogReport>("/api/v1/health"),
   getMetrics: async (): Promise<PrometheusSummary> => {
-    const res = await fetch("/metrics", { credentials: "same-origin" });
+    const key = getStoredApiKey();
+    const res = await fetch("/metrics", {
+      credentials: "include",
+      headers: key ? { "X-API-Key": key } : undefined,
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const text = await res.text();
     const parseMetric = (prefix: string): number => {
@@ -144,6 +156,31 @@ export const mailoxApi = {
       rawText: text,
     };
   },
+
+  // Auth (session cookie; API key still works as secondary credential)
+  login: async (body: { username: string; password: string; totp_code?: string }) => {
+    const res = await apiRequest<LoginResponse>("/api/v1/auth/login", {
+      method: "POST",
+      body,
+      skipApiKey: true,
+    });
+    cachedCsrfToken = null;
+    return res;
+  },
+  logout: async () => {
+    try {
+      await apiRequest<unknown>("/api/v1/auth/logout", { method: "POST", skipApiKey: true });
+    } finally {
+      cachedCsrfToken = null;
+    }
+  },
+  me: () => apiRequest<CurrentUser>("/api/v1/auth/me"),
+  changePassword: (body: { current_password: string; new_password: string }) =>
+    apiRequest<unknown>("/api/v1/auth/change-password", { method: "POST", body }),
+
+  // DNS records for a domain (expected records + live verification status)
+  getDomainDns: (domain: string) =>
+    apiRequest<DnsRecordsResponse>(`/api/v1/domains/${encodeURIComponent(domain)}/dns`),
 
   // Domains
   listDomains: () => apiRequest<Domain[]>("/api/v1/domains"),

@@ -11,6 +11,7 @@ pub mod error;
 pub mod models;
 pub mod oauth2;
 pub mod password;
+pub mod provisioning;
 pub mod rewriting;
 pub mod totp;
 

@@ -30,8 +30,21 @@ services:
       MAILOX_DATABASE_URL: postgres://${POSTGRES_USER:-mailox}:${POSTGRES_PASSWORD:-mailox_dev_pass}@postgres:5432/${POSTGRES_DB:-mailox}
       MAILOX_CACHE_URL: redis://:${VALKEY_PASSWORD:-mailox_valkey_dev}@valkey:6379/0
       MAILOX_BOOTSTRAP_API_KEY: ${MAILOX_BOOTSTRAP_API_KEY:-mx_change_me_in_production}
+      MAILOX_ADMIN_EMAIL: ${MAILOX_ADMIN_EMAIL:-postmaster@example.com}
+      MAILOX_ADMIN_PASSWORD: ${MAILOX_ADMIN_PASSWORD:-}
+      MAILOX_PUBLIC_IP: ${MAILOX_PUBLIC_IP:-}
       MAILOX_ENGINES_LIVE_MODE: "true"
-      MAILOX_MXWIRE_SMTP_ADDR: mxwire:2525
+      MAILOX_MXWIRE_SMTP_ADDR: mxwire:25
+      # Provisioning sync: dovecrate accounts via its own DB, mxwire
+      # routing/DKIM via regenerated config in the shared config dir.
+      MAILOX_DOVECRATE_DATABASE_URL: postgres://${POSTGRES_USER:-mailox}:${POSTGRES_PASSWORD:-mailox_dev_pass}@postgres:5432/dovecrate
+      MAILOX_MXWIRE_QUEUE_DIR: /var/lib/mailox/mxwire/queue
+      MAILOX_MXWIRE_CONFIG_DIR: /opt/mailox/config
+      MAILOX_MXWIRE_TEMPLATE_PATH: /opt/mailox/config/mxwire.toml.template
+      MAILOX_MXWIRE_CONFIG_PATH: /opt/mailox/config/mxwire.toml
+      MAILOX_ENGINE_RESTART_FILE: /opt/mailox/config/.restart-engines
+      MAILOX_DKIM_DIR: /opt/mailox/config/dkim
+      MAILOX_MXWIRE_DKIM_DIR: /etc/mxwire/dkim
       MAILOX_DOVECRATE_LMTP_ADDR: dovecrate:2424
       MAILOX_DOVECRATE_JMAP_URL: http://dovecrate:8081
       MAILOX_MXSHIELD_HTTP_URL: http://mxshield:11333
@@ -45,6 +58,11 @@ services:
       - mailox_certs:/var/lib/mailox/certs
       - mailox_backups:/var/lib/mailox/backups
       - mxwire_shared:/var/lib/mailox/mxwire
+      # Read-write: mailox regenerates mxwire.toml, exports DKIM keys and
+      # touches .restart-engines for the host watcher. Host dir must be
+      # writable by the mailox container uid 10001 (deploy/install.sh
+      # arranges ownership).
+      - ${MAILOX_CONFIG_DIR:-/opt/mailox/config}:/opt/mailox/config
     networks:
       - mailox_edge
       - mailox_internal
@@ -82,11 +100,15 @@ services:
     volumes:
       - mxwire_shared:/var/lib/mxwire
       - mailox_certs:/etc/mailox/certs:ro
+      - ${MAILOX_CONFIG_DIR:-/opt/mailox/config}/mxwire.toml:/etc/mxwire/mxwire.toml:ro
+      # DKIM private keys exported by mailox provisioning (0600, owned by
+      # uid 10001; mxwire must run as root or that uid to read them).
+      - ${MAILOX_CONFIG_DIR:-/opt/mailox/config}/dkim:/etc/mxwire/dkim:ro
     networks:
       - mailox_edge
       - mailox_internal
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 2525 || nc -z 127.0.0.1 25"]
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://127.0.0.1:8081/healthz"]
       interval: 30s
       timeout: 5s
       start_period: 10s
@@ -96,6 +118,7 @@ services:
   dovecrate:
     image: ${DOVECRATE_IMAGE:-ghcr.io/foisalislambd/dovecrate:${MAILOX_VERSION:-latest}}
     container_name: mailox-dovecrate
+    command: ["--config", "/etc/dovecrate/dovecrate.toml", "serve"]
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -106,7 +129,9 @@ services:
         condition: service_healthy
     environment:
       DOVECRATE_HOSTNAME: ${MAILOX_HOSTNAME:-mail.example.com}
-      DOVECRATE_DATABASE_URL: postgres://${POSTGRES_USER:-mailox}:${POSTGRES_PASSWORD:-mailox_dev_pass}@postgres:5432/${POSTGRES_DB:-mailox}
+      # dovecrate has its own database (see deploy/postgres-init); the
+      # generated dovecrate.toml is authoritative, this env mirrors it.
+      DOVECRATE_DATABASE_URL: postgres://${POSTGRES_USER:-mailox}:${POSTGRES_PASSWORD:-mailox_dev_pass}@postgres:5432/dovecrate
       DOVECRATE_CACHE_URL: redis://:${VALKEY_PASSWORD:-mailox_valkey_dev}@valkey:6379/1
       RUST_LOG: ${RUST_LOG:-info}
     ports:
@@ -118,11 +143,12 @@ services:
       - dovecrate_maildir:/var/lib/dovecrate/maildir
       - dovecrate_fts:/var/lib/dovecrate/fts
       - mailox_certs:/etc/mailox/certs:ro
+      - ${MAILOX_CONFIG_DIR:-/opt/mailox/config}/dovecrate.toml:/etc/dovecrate/dovecrate.toml:ro
     networks:
       - mailox_edge
       - mailox_internal
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8081/.well-known/jmap || nc -z 127.0.0.1 2424"]
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://127.0.0.1:8081/.well-known/jmap"]
       interval: 30s
       timeout: 5s
       start_period: 10s
@@ -193,6 +219,7 @@ services:
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./deploy/postgres-init:/docker-entrypoint-initdb.d:ro
     networks:
       - mailox_internal
     healthcheck:
@@ -245,6 +272,24 @@ services:
       start_period: 120s
       retries: 3
 
+  # 9. Edge proxy (Traefik) — panel at https://<MAILOX_HOSTNAME>
+  proxy:
+    image: traefik:v3.6
+    container_name: mailox-proxy
+    restart: unless-stopped
+    command: ["--configFile=/etc/traefik/traefik.yml"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ${MAILOX_CONFIG_DIR:-/opt/mailox/config}/proxy/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ${MAILOX_CONFIG_DIR:-/opt/mailox/config}/proxy/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - mailox_letsencrypt:/letsencrypt
+    networks:
+      - mailox_edge
+    depends_on:
+      - mailox
+
 networks:
   mailox_edge:
     driver: bridge
@@ -264,3 +309,4 @@ volumes:
   postgres_data:
   valkey_data:
   clamav_data:
+  mailox_letsencrypt:

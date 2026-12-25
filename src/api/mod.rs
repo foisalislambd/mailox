@@ -23,6 +23,13 @@ pub fn build_router(state: AppState) -> Router {
     let api_v1 = Router::new()
         .route("/health", get(routes::health::api_health))
         .route("/csrf-token", get(middleware::csrf_token_handler))
+        .route("/auth/login", post(routes::auth_login::login))
+        .route("/auth/logout", post(routes::auth_login::logout))
+        .route("/auth/me", get(routes::auth_login::me))
+        .route(
+            "/auth/change-password",
+            post(routes::auth_login::change_password),
+        )
         .route(
             "/domains",
             get(routes::domains::list_domains).post(routes::domains::create_domain),
@@ -50,6 +57,11 @@ pub fn build_router(state: AppState) -> Router {
             post(routes::dkim::generate_dkim_key),
         )
         .route("/dkim/{domain}/rotate", post(routes::dkim::rotate_dkim_key))
+        .route(
+            "/domains/{domain}/dns",
+            get(routes::dns::domain_dns_records),
+        )
+        .route("/dns/{domain}", get(routes::dns::domain_dns_records))
         .route("/quarantine", get(routes::quarantine::list_quarantine))
         .route(
             "/quarantine/digest",

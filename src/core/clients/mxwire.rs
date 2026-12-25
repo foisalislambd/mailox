@@ -357,7 +357,17 @@ impl SmtpEngine for MxWireClient {
         Ok(removed)
     }
 
+    /// Deprecated: mxwire reads routing only from `[routing]` in
+    /// `mxwire.toml`; nothing consumes `virtual_domains.txt`. The file is
+    /// still written for backward compatibility, but real routing sync is
+    /// [`crate::core::provisioning::Provisioner::sync_mxwire`], which
+    /// regenerates `mxwire.toml` and requests an engine restart.
     async fn reload_domains(&self, domains: &[String]) -> Result<()> {
+        tracing::warn!(
+            domains = domains.len(),
+            "reload_domains is deprecated and does not affect mxwire routing; \
+             use provisioning sync (Provisioner::sync_mxwire) instead"
+        );
         fs::create_dir_all(&self.config_dir).map_err(|e| MailoxError::Engine {
             engine: "mxwire".into(),
             message: format!("failed to create mxwire config dir: {e}"),

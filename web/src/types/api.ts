@@ -317,25 +317,7 @@ export interface DnsRecordCheck {
   detail: string;
 }
 
-export interface MailFlowPoint {
-  hour: string;
-  delivered: number;
-  deferred: number;
-  quarantined: number;
-  rejected: number;
-}
 
-export interface MailActivityEvent {
-  id: string;
-  time: string;
-  direction: "IN" | "OUT";
-  protocol: "SMTP" | "JMAP" | "IMAP" | "LMTP";
-  from: string;
-  to: string;
-  status: "delivered" | "deferred" | "quarantined" | "rejected";
-  latencyMs: number;
-  detail: string;
-}
 
 export interface UnifiedLogEntry {
   id: string;
@@ -344,4 +326,49 @@ export interface UnifiedLogEntry {
   level: "INFO" | "WARN" | "ERROR";
   queueId?: string;
   message: string;
+}
+
+/** Authenticated identity from GET /api/v1/auth/me (session cookie or API key). */
+export interface CurrentUser {
+  username: string;
+  role?: string;
+  is_admin?: boolean;
+  allowed_domains: string[];
+  read_only: boolean;
+  expires_at?: string;
+}
+
+/** Response of POST /api/v1/auth/login (also sets the HttpOnly session cookie). */
+export interface LoginResponse {
+  username: string;
+  is_admin: boolean;
+  role?: string;
+  expires_at?: string;
+}
+
+export function isAdminUser(user: CurrentUser | null | undefined): boolean {
+  if (!user) return false;
+  if (typeof user.is_admin === "boolean") return user.is_admin;
+  const role = (user.role ?? "").toLowerCase();
+  return role === "admin" || role === "super_admin" || role === "domain_admin";
+}
+
+/** One expected DNS record from GET /api/v1/domains/{domain}/dns. */
+export interface DnsRecord {
+  record_type: string;
+  name: string;
+  value: string;
+  priority?: number | null;
+  required: boolean;
+  purpose: string;
+  status: "ok" | "missing" | "mismatch" | "unknown";
+  found: string[];
+}
+
+export interface DnsRecordsResponse {
+  domain: string;
+  hostname: string;
+  public_ip?: string | null;
+  ptr_note: string;
+  records: DnsRecord[];
 }

@@ -6,18 +6,20 @@ use std::path::{Component, Path, PathBuf};
 
 use axum::{
     extract::{Path as AxumPath, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
     Json,
 };
 use serde_json::Value;
 
 use crate::api::{
-    auth::AuthenticatedAdmin,
-    error::ApiResult,
-    middleware::{csrf_cookie_header_value, generate_csrf_token},
+    error::{ApiError, ApiResult},
+    middleware::{
+        csrf_cookie_header_value, extract_cookie, generate_csrf_token, SESSION_COOKIE_NAME,
+    },
     state::AppState,
 };
+use crate::core::{password::hash_token, MailoxError};
 
 /// Resolve the directory containing the built Vite SPA bundle (`index.html` + `assets/`).
 /// Checks `MAILOX_WEB_DIST`, then `./web/dist`, then `/app/web/dist`.
@@ -338,7 +340,7 @@ fn webmail_ui_embedded(state: &AppState) -> Response {
   <section class="reader">
     <div id="readerPane">
       <h2>Welcome to Mailox Webmail</h2>
-      <p class="meta">RFC 8621 JMAP Mail &middot; RFC 4791 CalDAV Calendar &middot; RFC 6352 CardDAV Contacts</p>
+      <p class="meta">RFC 8621 JMAP Mail &middot; RFC 4791 CalDAV Calendar &middot; RFC 6352 CardDAV Contacts</p><p class="meta">This is the embedded fallback UI (built web panel not found). Sign in with a mailbox account; compose below sends through the real JMAP proxy and reports the server result. Folder/calendar/contacts browsing needs the full panel.</p>
     </div>
     <form id="composeForm" style="display:none;">
       <h3>New Message (JMAP EmailSubmission/set)</h3>
@@ -346,73 +348,469 @@ fn webmail_ui_embedded(state: &AppState) -> Response {
       <input name="subject" placeholder="Subject" required />
       <textarea name="body" rows="10" placeholder="Write your message..."></textarea>
       <button class="primary" type="submit">Send Message</button>
+      <p class="meta" id="composeStatus"></p>
     </form>
   </section>
   <script>
     const apiKey = localStorage.getItem("mailox_api_key") || "";
     async function jmapCall(methodCalls) {{ const res = await fetch("/api/v1/webmail/jmap", {{ method: "POST", headers: {{"Content-Type":"application/json","X-API-Key": apiKey}}, body: JSON.stringify({{ using: ["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail","urn:ietf:params:jmap:submission"], methodCalls: methodCalls }}) }}); return res.json(); }}
     document.getElementById("composeBtn").onclick = function() {{ document.getElementById("readerPane").style.display = "none"; document.getElementById("composeForm").style.display = "block"; }};
-    document.getElementById("composeForm").onsubmit = async function(ev) {{ ev.preventDefault(); const f = new FormData(ev.target); await jmapCall([["EmailSubmission/set", {{ create: {{ s1: {{ to: f.get("to"), subject: f.get("subject"), body: f.get("body") }} }} }}, "c1"]]); document.getElementById("composeForm").style.display = "none"; document.getElementById("readerPane").style.display = "block"; }};
+    document.getElementById("composeForm").onsubmit = async function(ev) {{ ev.preventDefault(); const f = new FormData(ev.target); const st = document.getElementById("composeStatus"); st.textContent = "Sending…"; try {{ const res = await jmapCall([["EmailSubmission/set", {{ create: {{ s1: {{ to: f.get("to"), subject: f.get("subject"), body: f.get("body") }} }} }}, "c1"]]); const r = res && res.methodResponses && res.methodResponses[0]; const ok = r && r[0] === "EmailSubmission/set" && r[1] && r[1].created && r[1].created.s1; if (ok) {{ st.textContent = "Sent."; document.getElementById("composeForm").style.display = "none"; document.getElementById("readerPane").style.display = "block"; }} else {{ st.textContent = "Send failed: " + JSON.stringify((res && (res.message || res.error)) || (r && r[1]) || res); }} }} catch (e) {{ st.textContent = "Send failed: " + e; }} }};
   </script>
 </body>
 </html>"#
     )))
 }
 
-/// Authenticated JMAP proxy endpoint forwarding RFC 8620/8621 requests to `dovecrate`
-/// (or handling local submission via `SmtpEngine` in standalone mode).
+/// Identity resolved for webmail/calendar/contacts.
+///
+/// Unlike `AuthenticatedAdmin` (admin sessions + API keys only), this also
+/// accepts a *mailbox* session from `POST /api/v1/auth/login`, which is who
+/// actually uses webmail. The session carries only the username — there is
+/// no plaintext mailbox password available here, and none is needed: the
+/// internal engines (dovecrate JMAP on :8081, davbay DAV on :8082) take no
+/// per-user credential from mailox's own clients either (see
+/// `core::clients::dovecrate` / `davbay`: JMAP calls identify the account
+/// via `accountId`, DAV via the principal path). They are internal-only
+/// services, so this proxy is the auth boundary: it authenticates the
+/// panel session, then pins every forwarded call to that user's own
+/// account/principal so one user cannot read another's mail or DAV data.
+#[derive(Debug, Clone)]
+struct WebmailUser {
+    username: String,
+    is_admin: bool,
+}
+
+fn webmail_token(headers: &HeaderMap) -> Option<String> {
+    if let Some(v) = headers.get("x-api-key").and_then(|v| v.to_str().ok()) {
+        if !v.trim().is_empty() {
+            return Some(v.trim().to_string());
+        }
+    }
+    if let Some(v) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
+        if let Some(b) = v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")) {
+            if !b.trim().is_empty() {
+                return Some(b.trim().to_string());
+            }
+        }
+    }
+    extract_cookie(headers, SESSION_COOKIE_NAME)
+}
+
+async fn authenticate_webmail(state: &AppState, headers: &HeaderMap) -> ApiResult<WebmailUser> {
+    let token = webmail_token(headers).ok_or_else(|| {
+        ApiError(MailoxError::Unauthorized(
+            "login required: sign in with a mailbox account".into(),
+        ))
+    })?;
+    if let Some(bootstrap) = state.config.server.bootstrap_api_key.as_deref() {
+        if !bootstrap.is_empty() && token == bootstrap {
+            return Ok(WebmailUser {
+                username: "bootstrap-admin".into(),
+                is_admin: true,
+            });
+        }
+    }
+    let digest = hash_token(&token);
+    if let Some(session) = state.repo.find_session_by_hash(&digest).await? {
+        if session.expires_at > chrono::Utc::now() {
+            return Ok(WebmailUser {
+                username: session.username,
+                is_admin: session.is_admin,
+            });
+        }
+    }
+    if let Some(api_key) = state.repo.find_api_key_by_hash(&digest).await? {
+        if api_key.active
+            && api_key
+                .expires_at
+                .map_or(true, |exp| exp > chrono::Utc::now())
+        {
+            return Ok(WebmailUser {
+                username: api_key.owner_username,
+                is_admin: true,
+            });
+        }
+    }
+    Err(ApiError(MailoxError::Unauthorized(
+        "invalid or expired session: sign in again".into(),
+    )))
+}
+
+fn json_error(status: StatusCode, code: &str, message: String) -> Response {
+    (
+        status,
+        Json(serde_json::json!({ "error": code, "message": message })),
+    )
+        .into_response()
+}
+
+/// The signed-in user must own an active mailbox to use mail/DAV. An admin
+/// session without a mailbox gets an honest 403, not fabricated folders.
+async fn require_mailbox(
+    state: &AppState,
+    user: &WebmailUser,
+) -> Result<crate::core::models::Mailbox, Response> {
+    match state.repo.get_mailbox(&user.username).await {
+        Ok(Some(mailbox)) if mailbox.active => Ok(mailbox),
+        Ok(Some(_)) => Err(json_error(
+            StatusCode::FORBIDDEN,
+            "mailbox_inactive",
+            format!("mailbox {} is inactive", user.username),
+        )),
+        Ok(None) => Err(json_error(
+            StatusCode::FORBIDDEN,
+            "no_mailbox",
+            format!(
+                "signed in as {} ({}), which has no mailbox; sign in with a mailbox account to use webmail/calendar/contacts",
+                user.username,
+                if user.is_admin { "admin" } else { "user" }
+            ),
+        )),
+        Err(e) => Err(ApiError(e).into_response()),
+    }
+}
+
+fn engine_client(state: &AppState) -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(
+            state.config.engines.request_timeout_secs.max(5),
+        ))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// Authenticated webmail proxy: `POST /api/v1/webmail/jmap`.
+///
+/// Three request shapes (the DAV/whoami shapes ride this route because it is
+/// the only webmail POST route registered in `api::mod`; registering
+/// `POST /api/v1/webmail/dav/proxy` to this same handler would also work):
+/// - `{ "whoami": true }` → signed-in identity + mailbox summary.
+/// - `{ "davProxy": { method, path, body?, contentType?, depth? } }` →
+///   forwards one CalDAV/CardDAV request to davbay, pinned to the user's
+///   own principal/calendar/addressbook paths. Returns
+///   `{ status, contentType, etag, body }` with davbay's real status.
+/// - otherwise a JMAP request (`using` + `methodCalls`), forwarded to
+///   dovecrate with every `accountId` (and submission envelope sender /
+///   created-message `from`) pinned to the signed-in mailbox.
+///
+/// No canned responses: when engines are not in live mode, or the engine is
+/// unreachable/errors, this returns 503/502 with the real reason.
 pub async fn webmail_jmap_proxy(
-    admin: AuthenticatedAdmin,
     State(state): State<AppState>,
-    Json(payload): Json<Value>,
-) -> ApiResult<Json<Value>> {
-    if state.config.engines.live_mode {
-        let client = reqwest::Client::new();
-        let url = format!(
-            "{}/jmap",
-            state
-                .config
-                .engines
-                .dovecrate_jmap_url
-                .trim_end_matches('/')
+    headers: HeaderMap,
+    Json(mut payload): Json<Value>,
+) -> Response {
+    let user = match authenticate_webmail(&state, &headers).await {
+        Ok(u) => u,
+        Err(e) => return e.into_response(),
+    };
+
+    if payload.get("whoami").and_then(Value::as_bool) == Some(true) {
+        let mailbox = state
+            .repo
+            .get_mailbox(&user.username)
+            .await
+            .ok()
+            .flatten()
+            .map(|m| {
+                serde_json::json!({
+                    "username": m.username,
+                    "displayName": m.display_name,
+                    "quotaBytes": m.quota_bytes,
+                    "usedBytes": m.used_bytes,
+                    "active": m.active,
+                    "davAccess": m.dav_access,
+                })
+            });
+        return Json(serde_json::json!({
+            "username": user.username,
+            "isAdmin": user.is_admin,
+            "mailbox": mailbox,
+            "liveEngines": state.config.engines.live_mode,
+        }))
+        .into_response();
+    }
+
+    if let Some(dav) = payload.get("davProxy").cloned() {
+        return webmail_dav_forward(&state, &user, &dav).await;
+    }
+
+    // --- JMAP ---
+    let mailbox = match require_mailbox(&state, &user).await {
+        Ok(m) => m,
+        Err(resp) => return resp,
+    };
+    if !state.config.engines.live_mode {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "engines_not_live",
+            "mail engines are not in live mode (MAILOX_LIVE_ENGINES); webmail cannot load real mail".into(),
         );
-        if let Ok(resp) = client.post(&url).json(&payload).send().await {
-            if let Ok(json) = resp.json::<Value>().await {
-                return Ok(Json(json));
+    }
+    let Some(calls) = payload
+        .get_mut("methodCalls")
+        .and_then(Value::as_array_mut)
+    else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "bad_jmap_request",
+            "JMAP request must contain a methodCalls array".into(),
+        );
+    };
+    // Pin every call to the signed-in account; never trust a client-supplied
+    // accountId (that would let one mailbox read another's mail).
+    for call in calls.iter_mut() {
+        let Some(parts) = call.as_array_mut() else { continue };
+        let method = parts.first().and_then(Value::as_str).unwrap_or("").to_string();
+        let Some(args) = parts.get_mut(1).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        args.insert(
+            "accountId".into(),
+            Value::String(mailbox.username.clone()),
+        );
+        if method == "EmailSubmission/set" {
+            if let Some(create) = args.get_mut("create").and_then(Value::as_object_mut) {
+                for submission in create.values_mut() {
+                    if let Some(envelope) = submission
+                        .get_mut("envelope")
+                        .and_then(Value::as_object_mut)
+                    {
+                        envelope.insert(
+                            "mailFrom".into(),
+                            serde_json::json!({ "email": mailbox.username }),
+                        );
+                    }
+                }
+            }
+        }
+        if method == "Email/set" {
+            if let Some(create) = args.get_mut("create").and_then(Value::as_object_mut) {
+                for email in create.values_mut() {
+                    if let Some(obj) = email.as_object_mut() {
+                        let name = if mailbox.display_name.trim().is_empty() {
+                            Value::Null
+                        } else {
+                            Value::String(mailbox.display_name.clone())
+                        };
+                        obj.insert(
+                            "from".into(),
+                            serde_json::json!([{ "name": name, "email": mailbox.username }]),
+                        );
+                    }
+                }
             }
         }
     }
 
-    let mailboxes = state.repo.list_mailboxes(None).await?;
-    Ok(Json(serde_json::json!({
-        "sessionState": "mailox-local-1",
-        "account": admin.username,
-        "methodResponses": [
-            ["Mailbox/get", {
-                "list": [
-                    { "id": "inbox", "name": "Inbox", "role": "inbox" },
-                    { "id": "sent", "name": "Sent", "role": "sent" },
-                    { "id": "drafts", "name": "Drafts", "role": "drafts" },
-                    { "id": "junk", "name": "Junk", "role": "junk" },
-                    { "id": "trash", "name": "Trash", "role": "trash" }
-                ],
-                "knownMailboxes": mailboxes.len()
-            }, "c1"]
-        ]
-    })))
+    let url = format!(
+        "{}/jmap",
+        state
+            .config
+            .engines
+            .dovecrate_jmap_url
+            .trim_end_matches('/')
+    );
+    // dovecrate JMAP requires mailbox Basic auth; the credential is the
+    // plaintext dovecrate stores (engine flaw) read via provisioning sync.
+    let password = state
+        .provisioner
+        .account_password(&mailbox.username)
+        .await
+        .ok()
+        .flatten();
+    let mut request = engine_client(&state).post(&url);
+    if let Some(password) = &password {
+        request = request.basic_auth(&mailbox.username, Some(password));
+    }
+    match request.json(&payload).send().await {
+        Ok(resp) => {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            if !status.is_success() {
+                return json_error(
+                    StatusCode::BAD_GATEWAY,
+                    "jmap_engine_error",
+                    format!(
+                        "dovecrate JMAP returned HTTP {status}: {}",
+                        text.chars().take(300).collect::<String>()
+                    ),
+                );
+            }
+            match serde_json::from_str::<Value>(&text) {
+                Ok(json) => Json(json).into_response(),
+                Err(_) => json_error(
+                    StatusCode::BAD_GATEWAY,
+                    "jmap_engine_error",
+                    "dovecrate JMAP returned a non-JSON response".into(),
+                ),
+            }
+        }
+        Err(e) => json_error(
+            StatusCode::BAD_GATEWAY,
+            "jmap_engine_unreachable",
+            format!("dovecrate JMAP unreachable at {url}: {e}"),
+        ),
+    }
 }
 
-/// Returns CalDAV / CardDAV discovery endpoints for the Webmail Calendar & Contacts views.
+/// Forward one DAV request to davbay, restricted to the signed-in user's
+/// own collections. The path is validated segment-by-segment after
+/// percent-decoding so `..`/encoded separators cannot escape the user's
+/// principal.
+async fn webmail_dav_forward(state: &AppState, user: &WebmailUser, dav: &Value) -> Response {
+    let mailbox = match require_mailbox(state, user).await {
+        Ok(m) => m,
+        Err(resp) => return resp,
+    };
+    if !mailbox.dav_access {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "dav_access_disabled",
+            format!("DAV access is disabled for mailbox {}", mailbox.username),
+        );
+    }
+    if !state.config.engines.live_mode {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "engines_not_live",
+            "mail engines are not in live mode (MAILOX_LIVE_ENGINES); calendar/contacts cannot load real data".into(),
+        );
+    }
+    let method_name = dav
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    if !matches!(
+        method_name.as_str(),
+        "PROPFIND" | "REPORT" | "GET" | "PUT" | "DELETE" | "MKCOL" | "MKCALENDAR"
+    ) {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "bad_dav_method",
+            format!("DAV method {method_name:?} is not allowed through this proxy"),
+        );
+    }
+    let raw_path = dav.get("path").and_then(Value::as_str).unwrap_or("");
+    let decoded = percent_decode(raw_path);
+    let allowed_prefixes = [
+        format!("/dav/principals/{}/", mailbox.username),
+        format!("/dav/calendars/{}/", mailbox.username),
+        format!("/dav/addressbooks/{}/", mailbox.username),
+        format!("/dav/principals/{}", mailbox.username),
+        format!("/dav/calendars/{}", mailbox.username),
+        format!("/dav/addressbooks/{}", mailbox.username),
+    ];
+    let path_ok = !decoded.contains("..")
+        && !decoded.contains('\\')
+        && allowed_prefixes.iter().any(|p| {
+            decoded == *p
+                || (p.ends_with('/') && decoded.starts_with(p.as_str()))
+                || decoded.starts_with(&format!("{p}/"))
+        });
+    if !path_ok {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "dav_path_forbidden",
+            format!(
+                "DAV path must stay under your own collections (/dav/calendars/{}/, /dav/addressbooks/{}/)",
+                mailbox.username, mailbox.username
+            ),
+        );
+    }
+    let method = match reqwest::Method::from_bytes(method_name.as_bytes()) {
+        Ok(m) => m,
+        Err(_) => {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                "bad_dav_method",
+                "invalid DAV method".into(),
+            )
+        }
+    };
+    let url = format!(
+        "{}{}",
+        state.config.engines.davbay_http_url.trim_end_matches('/'),
+        raw_path
+    );
+    let mut req = engine_client(state).request(method, &url);
+    if let Some(ct) = dav.get("contentType").and_then(Value::as_str) {
+        req = req.header(header::CONTENT_TYPE, ct);
+    }
+    if let Some(depth) = dav.get("depth").and_then(Value::as_str) {
+        if matches!(depth, "0" | "1" | "infinity") {
+            req = req.header("Depth", depth);
+        }
+    }
+    if let Some(body) = dav.get("body").and_then(Value::as_str) {
+        req = req.body(body.to_string());
+    }
+    match req.send().await {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let content_type = resp
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string();
+            let etag = resp
+                .headers()
+                .get(header::ETAG)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            let body = resp.text().await.unwrap_or_default();
+            Json(serde_json::json!({
+                "status": status,
+                "contentType": content_type,
+                "etag": etag,
+                "body": body,
+            }))
+            .into_response()
+        }
+        Err(e) => json_error(
+            StatusCode::BAD_GATEWAY,
+            "dav_engine_unreachable",
+            format!("davbay unreachable: {e}"),
+        ),
+    }
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+            if let Ok(v) = u8::from_str_radix(hex, 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// CalDAV / CardDAV discovery paths for the signed-in mailbox user
+/// (relative paths; the panel prefixes its own origin when displaying).
 pub async fn webmail_dav_summary(
-    admin: AuthenticatedAdmin,
     State(state): State<AppState>,
+    headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    let base = state.config.engines.davbay_http_url.trim_end_matches('/');
+    let user = authenticate_webmail(&state, &headers).await?;
     Ok(Json(serde_json::json!({
-        "principal": format!("{base}/dav/principals/{}/", admin.username),
-        "caldav_url": format!("{base}/dav/calendars/{}/", admin.username),
-        "carddav_url": format!("{base}/dav/addressbooks/{}/", admin.username),
-        "well_known_caldav": format!("{base}/.well-known/caldav"),
-        "well_known_carddav": format!("{base}/.well-known/carddav"),
+        "username": user.username,
+        "principal": format!("/dav/principals/{}/", user.username),
+        "caldav_url": format!("/dav/calendars/{}/", user.username),
+        "carddav_url": format!("/dav/addressbooks/{}/", user.username),
+        "well_known_caldav": "/.well-known/caldav",
+        "well_known_carddav": "/.well-known/carddav",
+        "live_engines": state.config.engines.live_mode,
     })))
 }

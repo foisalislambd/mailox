@@ -1,0 +1,126 @@
+[server]
+hostname = "mail.example.com"
+max_message_size = 26214400
+max_recipients = 100
+max_connections = 512
+max_connections_per_ip = 32
+session_timeout_secs = 300
+command_timeout_secs = 60
+max_line_len = 16384
+bare_newline_policy = "reject"
+
+[tls]
+cert_path = "/etc/mailox/certs/fullchain.pem"
+key_path = "/etc/mailox/certs/privkey.pem"
+
+# Port 25 — Inbound MTA with opportunistic STARTTLS
+[[listeners]]
+bind = "0.0.0.0:25"
+mode = "start_tls"
+require_auth = false
+require_tls_for_auth = true
+
+# Port 587 — Authenticated Submission (AUTH enforced over STARTTLS)
+[[listeners]]
+bind = "0.0.0.0:587"
+mode = "start_tls"
+require_auth = true
+require_tls_for_auth = true
+
+# Port 465 — Implicit TLS (SMTPS) Authenticated Submission
+[[listeners]]
+bind = "0.0.0.0:465"
+mode = "implicit_tls"
+require_auth = true
+require_tls_for_auth = true
+
+[queue]
+# Absolute path inside the mxwire_shared volume (mounted at /var/lib/mxwire
+# in mxwire, /var/lib/mailox/mxwire in mailox, which reads the queue from
+# /var/lib/mailox/mxwire/queue via MAILOX_MXWIRE_QUEUE_DIR).
+data_dir = "/var/lib/mxwire/queue"
+poll_interval_secs = 5
+max_concurrency = 16
+initial_retry_secs = 60
+max_retry_secs = 3600
+backoff_multiplier = 2.0
+max_age_secs = 432000
+max_attempts = 20
+
+[outbound]
+ehlo_domain = "mail.example.com"
+connect_timeout_secs = 30
+command_timeout_secs = 60
+tls_level = "mta_sts"
+# Optional global smarthost:
+# relay_host = "smtp.relay.example.net:587"
+
+# Optional Mailcow-style sender-dependent relayhosts:
+# [[outbound.sender_relays]]
+# sender = "@marketing.example.com"
+# host = "smtp.sendgrid.net"
+# port = 465
+# username = "apikey"
+# password = "secret"
+# implicit_tls = true
+
+# Optional LMTP local delivery to dovecrate:
+# [lmtp]
+# target_addr = "127.0.0.1:24"
+# local_domains = ["example.com"]
+
+# Optional PostgreSQL Mailcow-parity mailboxes + app_passwords auth:
+# [auth]
+# database_url = "postgres://mailox:CHANGE_ME@postgres:5432/mailox"
+
+# Optional virtual domain, alias, and catch-all routing:
+# [routing]
+# virtual_domains = ["example.com"]
+# mailboxes = ["alice@example.com", "bob@example.com"]
+# allow_authenticated_relay = true
+# [routing.aliases]
+# "team@example.com" = ["alice@example.com", "bob@example.com"]
+# [routing.catch_alls]
+# "example.com" = ["alice@example.com"]
+
+# Optional mxshield anti-spam HTTP filter hook:
+# [mxshield]
+# base_url = "http://127.0.0.1:8081"
+# timeout_secs = 10
+# fail_open = true
+
+# Optional outbound DKIM signing (ed25519 or rsa):
+# Mailox provisioning renders this section and exports the key (PKCS#8 PEM,
+# mode 0600) to config/dkim/{domain}.{selector}.key, mounted read-only at
+# /etc/mxwire/dkim. Single [dkim] table: one signing domain only.
+# [dkim]
+# domain = "example.com"
+# selector = "mail"
+# algorithm = "ed25519"
+# key_path = "/etc/mxwire/dkim/example.com.mail.key"
+
+[rate_limit]
+window_secs = 60
+max_messages_per_ip = 120
+max_messages_per_user = 60
+
+[observability]
+bind = "0.0.0.0:8081"
+
+[logging]
+level = "info"
+
+# --- Managed by mailox provisioning; do not edit by hand. ---
+# install.sh copies the generated file to mxwire.toml.template; mailox
+# regenerates [lmtp] local_domains, [routing] and [dkim] from its DB and
+# preserves every other section verbatim, then requests an engine restart
+# via config/.restart-engines (host systemd watcher).
+[lmtp]
+target_addr = "dovecrate:2424"
+local_domains = ["example.com"]
+[auth]
+database_url = "postgres://mailox:CHANGE_ME@postgres:5432/mailox"
+[routing]
+virtual_domains = ["example.com"]
+mailboxes = []
+allow_authenticated_relay = true

@@ -1,5 +1,11 @@
+//! Domain CRUD with domain-admin RBAC scoping.
+//!
+//! Create/delete are SuperAdmin-only. Engine domain-reload failures do not
+//! roll back the (database-valid) domain, but they are never swallowed:
+//! they are error-logged and recorded in the audit log details.
+
 use crate::core::{
-    models::{AdminRole, AuditLogEntry, CreateDomain, Domain},
+    models::{AdminRole, CreateDomain, Domain},
     MailoxError,
 };
 use axum::{
@@ -7,10 +13,12 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use chrono::Utc;
-use uuid::Uuid;
 
-use crate::api::{auth::AuthenticatedAdmin, error::ApiResult, state::AppState};
+use crate::api::{
+    auth::{append_audit_log_logged, AuthenticatedAdmin},
+    error::ApiResult,
+    state::AppState,
+};
 
 pub async fn list_domains(
     admin: AuthenticatedAdmin,
@@ -18,12 +26,7 @@ pub async fn list_domains(
 ) -> ApiResult<Json<Vec<Domain>>> {
     let mut domains = state.repo.list_domains().await?;
     if admin.role == AdminRole::DomainAdmin {
-        domains.retain(|d| {
-            admin
-                .allowed_domains
-                .iter()
-                .any(|allowed| allowed.eq_ignore_ascii_case(&d.domain))
-        });
+        domains.retain(|d| admin.can_access_domain(&d.domain));
     }
     Ok(Json(domains))
 }
@@ -42,6 +45,18 @@ pub async fn get_domain(
     Ok(Json(item))
 }
 
+/// Regenerate mxwire routing from DB state. Returns a warning string on
+/// failure (already error-logged) for the audit record.
+async fn reload_engine_domains(state: &AppState, context: &str) -> Option<String> {
+    match state.sync_mxwire().await {
+        Ok(()) => None,
+        Err(err) => {
+            tracing::error!(%err, context, "mxwire routing sync failed");
+            Some(format!("mxwire routing sync failed: {err}"))
+        }
+    }
+}
+
 pub async fn create_domain(
     admin: AuthenticatedAdmin,
     State(state): State<AppState>,
@@ -49,25 +64,21 @@ pub async fn create_domain(
 ) -> ApiResult<(StatusCode, Json<Domain>)> {
     admin.require_super_admin()?;
     let created = state.repo.create_domain(payload).await?;
-    let all_domains: Vec<String> = state
-        .repo
-        .list_domains()
-        .await?
-        .into_iter()
-        .map(|d| d.domain)
-        .collect();
-    let _ = state.engines.smtp.reload_domains(&all_domains).await;
-    let _ = state
-        .repo
-        .append_audit_log(AuditLogEntry {
-            id: Uuid::new_v4(),
-            actor: admin.username,
-            action: "domain.create".into(),
-            target: created.domain.clone(),
-            details: "created hosted domain".into(),
-            created_at: Utc::now(),
-        })
-        .await;
+    // The domain row is valid even if the engine reload fails; surface the
+    // failure loudly (error log + audit) instead of swallowing it.
+    let warning = reload_engine_domains(&state, "domain.create").await;
+    let details = match &warning {
+        Some(warning) => format!("created hosted domain; WARNING: {warning}"),
+        None => "created hosted domain".to_string(),
+    };
+    append_audit_log_logged(
+        &state,
+        &admin.username,
+        "domain.create",
+        &created.domain,
+        details,
+    )
+    .await;
     Ok((StatusCode::CREATED, Json(created)))
 }
 
@@ -76,22 +87,18 @@ pub async fn delete_domain(
     State(state): State<AppState>,
     Path(domain): Path<String>,
 ) -> ApiResult<StatusCode> {
-    admin.require_write()?;
-    admin.require_domain_access(&domain)?;
+    // Deleting a domain is destructive and global: SuperAdmin only, even
+    // for a domain admin who manages this domain.
+    admin.require_super_admin()?;
     let deleted = state.repo.delete_domain(&domain).await?;
     if !deleted {
         return Err(MailoxError::NotFound(format!("domain '{domain}' not found")).into());
     }
-    let _ = state
-        .repo
-        .append_audit_log(AuditLogEntry {
-            id: Uuid::new_v4(),
-            actor: admin.username,
-            action: "domain.delete".into(),
-            target: domain,
-            details: "deleted hosted domain".into(),
-            created_at: Utc::now(),
-        })
-        .await;
+    let warning = reload_engine_domains(&state, "domain.delete").await;
+    let details = match &warning {
+        Some(warning) => format!("deleted hosted domain; WARNING: {warning}"),
+        None => "deleted hosted domain".to_string(),
+    };
+    append_audit_log_logged(&state, &admin.username, "domain.delete", &domain, details).await;
     Ok(StatusCode::NO_CONTENT)
 }
