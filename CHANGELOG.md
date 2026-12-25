@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.2.9 — dual DKIM signing (Ed25519 + RSA) + mail-port Let's Encrypt cert
+
+- Provisioning now dual-signs outbound mail: the active Ed25519 key
+  (`mailox`) is primary and the active RSA key (`mailox-rsa`) is
+  rendered as mxwire `second_selector` / `second_algorithm` /
+  `second_key_path`, so receivers that only verify RSA still get a
+  valid DKIM signature.
+- Existing domains reconcile automatically: a domain with only an
+  Ed25519 key gains a generated RSA-2048 key at selector
+  `mailox-rsa` (and vice versa) on the next provisioning sync or DNS
+  page load. Publish the new `mailox-rsa._domainkey` TXT record from
+  the DNS page.
+- DNS API/page lists both DKIM TXT records.
+- DKIM rotation deactivates only the same algorithm family, so
+  rotating one key never disables the other half of dual signing.
+- Mail ports now present the panel's Let's Encrypt certificate: new
+  `cert-sync` compose sidecar (`deploy/sync-mail-cert.py`) copies the
+  mail hostname's certificate from Traefik's ACME store into the
+  shared certs volume on first issuance and every renewal
+  (`fullchain.pem` 0644 / `privkey.pem` 0600, uid 10001), and the new
+  `mailox-cert-restart.path` host watcher gracefully restarts
+  mxwire + dovecrate to load it. The installer's self-signed
+  certificate is now only a fallback until first issuance. Re-run
+  `deploy/install.sh` once on existing installs to add the watcher
+  units, then `docker compose up -d`.
+
 ## 0.2.8 — admin popups truly above mobile bottom nav
 
 - The page-entry animation used fill-mode `both`, keeping a stacking
@@ -13,19 +39,6 @@
 - Admin drawer/modals now stack above the mobile bottom navigation
   (z-50), so their bottom fields/buttons are no longer covered on
   phones. Follow-up to the 0.2.4 popup fix.
-
-## Unreleased
-
-- Mail ports now present the panel's Let's Encrypt certificate: new
-  `cert-sync` compose sidecar (`deploy/sync-mail-cert.py`) copies the
-  mail hostname's certificate from Traefik's ACME store into the
-  shared certs volume on first issuance and every renewal
-  (`fullchain.pem` 0644 / `privkey.pem` 0600, uid 10001), and the new
-  `mailox-cert-restart.path` host watcher gracefully restarts
-  mxwire + dovecrate to load it. The installer's self-signed
-  certificate is now only a fallback until first issuance. Re-run
-  `deploy/install.sh` once on existing installs to add the watcher
-  units, then `docker compose up -d`.
 
 ## 0.2.4 — admin drawer/modal popup fix
 

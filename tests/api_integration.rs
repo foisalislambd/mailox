@@ -292,8 +292,29 @@ async fn dkim_rsa_generation_and_key_rotation_api_works() {
         .unwrap();
     assert_eq!(rot.status(), StatusCode::CREATED);
     let rot_json = read_json(rot).await;
-    assert_eq!(rot_json["deactivated_count"], 1);
+    // Dual signing: rotating Ed25519 must not deactivate the RSA key.
+    assert_eq!(rot_json["deactivated_count"], 0);
     assert_eq!(rot_json["active_key"]["active"], true);
+    let list = app
+        .clone()
+        .oneshot(api_req(
+            "GET",
+            "/api/v1/dkim/dkim.test",
+            "test-secret-key",
+            None,
+        ))
+        .await
+        .unwrap();
+    let keys = read_json(list).await;
+    let active: Vec<&str> = keys
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|k| k["active"] == true)
+        .filter_map(|k| k["algorithm"].as_str())
+        .collect();
+    assert!(active.contains(&"rsa2048"), "RSA stays active: {active:?}");
+    assert!(active.contains(&"ed25519"), "Ed25519 active: {active:?}");
 }
 
 #[tokio::test]

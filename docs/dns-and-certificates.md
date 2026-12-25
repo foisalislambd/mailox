@@ -11,7 +11,8 @@ Replace `example.com` with your domain and `203.0.113.10` with your server IP.
 | A | `mail` | `203.0.113.10` | Mail hostname + panel. **DNS-only, never proxied** (orange cloud breaks SMTP/IMAP and certificates) |
 | MX | `@` | `10 mail.example.com` | Where inbound mail is delivered |
 | TXT | `@` | `v=spf1 mx -all` | SPF: only your MX may send for the domain |
-| TXT | `mailox._domainkey` | `v=DKIM1; k=ed25519; p=…` | DKIM public key — exact value from the panel/API after generating a key |
+| TXT | `mailox._domainkey` | `v=DKIM1; k=ed25519; p=…` | DKIM Ed25519 public key — exact value from the panel/API |
+| TXT | `mailox-rsa._domainkey` | `v=DKIM1; k=rsa; p=…` | DKIM RSA-2048 public key for dual signing — exact value from the panel/API |
 | TXT | `mail` | `v=spf1 a -all` | SPF for the mail hostname (HELO/EHLO) — without it spam checks report SPF_HELO_NONE |
 | TXT | `_dmarc` | `v=DMARC1; p=quarantine; rua=mailto:dmarc@example.com; adkim=s; aspf=s` | DMARC policy + reports |
 | CNAME | `autoconfig` | `mail.example.com` | Thunderbird autoconfig |
@@ -26,7 +27,7 @@ Notes:
 
 - Records are added **once per domain**, not per mailbox. A second domain needs its own MX/SPF/DKIM/DMARC; the `mail` A record and PTR are shared.
 - If the domain already has an SPF record, merge into one TXT record — two SPF records break SPF.
-- DKIM: generate the key in the panel (or `POST /api/v1/dkim/{domain}/generate`), then publish the exact TXT value it shows. Selector is `mailox` by default.
+- DKIM: outbound mail is dual-signed (Ed25519 selector `mailox` + RSA-2048 selector `mailox-rsa`) because many receivers only verify RSA. Generate a key in the panel (or `POST /api/v1/dkim/{domain}/generate`); the missing counterpart is generated automatically, then publish both exact TXT values the DNS page shows.
 - Start DMARC with `p=none` if you want reports first, then move to `quarantine`/`reject`.
 
 ## PTR / reverse DNS

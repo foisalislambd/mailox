@@ -913,14 +913,28 @@ impl MailoxRepository for PgRepository {
         Ok(row_to_dkim(&row))
     }
 
-    async fn deactivate_dkim_keys(&self, domain: &str) -> Result<u64> {
+    async fn deactivate_dkim_keys(
+        &self,
+        domain: &str,
+        algorithm: Option<DkimAlgorithm>,
+    ) -> Result<u64> {
         let key = domain.trim().to_ascii_lowercase();
-        let res =
-            sqlx::query("UPDATE dkim_keys SET active = FALSE WHERE domain = $1 AND active = TRUE")
-                .bind(&key)
-                .execute(&self.pool)
-                .await
-                .map_err(map_db_err)?;
+        // Algorithm family filter: rotating Ed25519 must not deactivate
+        // the RSA dual-signing key and vice versa.
+        let algorithms: &[&str] = match algorithm {
+            None => &["ed25519", "rsa2048", "rsa4096"],
+            Some(DkimAlgorithm::Ed25519) => &["ed25519"],
+            Some(DkimAlgorithm::Rsa2048 | DkimAlgorithm::Rsa4096) => &["rsa2048", "rsa4096"],
+        };
+        let res = sqlx::query(
+            "UPDATE dkim_keys SET active = FALSE \
+             WHERE domain = $1 AND active = TRUE AND algorithm = ANY($2)",
+        )
+        .bind(&key)
+        .bind(algorithms)
+        .execute(&self.pool)
+        .await
+        .map_err(map_db_err)?;
         Ok(res.rows_affected())
     }
 

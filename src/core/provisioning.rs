@@ -59,6 +59,20 @@ pub struct DkimSigningConfig {
     /// mxwire `algorithm` value: `"ed25519"` or `"rsa"`.
     pub algorithm: String,
     pub key_path: PathBuf,
+    /// Second key for dual signing (mxwire `second_*`): the other
+    /// algorithm family for the same domain, e.g. primary Ed25519
+    /// `mailox` + second RSA `mailox-rsa`. `None` = single signing.
+    pub second: Option<SecondDkimSigningConfig>,
+}
+
+/// Second DKIM key rendered as mxwire `second_selector` /
+/// `second_algorithm` / `second_key_path` (all-or-nothing there).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecondDkimSigningConfig {
+    pub selector: String,
+    /// mxwire `second_algorithm` value: `"ed25519"` or `"rsa"`.
+    pub algorithm: String,
+    pub key_path: PathBuf,
 }
 
 /// Full routing state rendered into `mxwire.toml`. Build from active
@@ -438,16 +452,60 @@ impl Provisioner {
     /// mxwire.toml, with `key_path` translated to the path mxwire sees
     /// (`MAILOX_MXWIRE_DKIM_DIR`, default `/etc/mxwire/dkim`).
     pub fn prepare_dkim(&self, key: &DkimKey) -> Result<DkimSigningConfig> {
-        let exported = self.export_dkim_key(key)?;
+        self.prepare_dual_dkim(key, None)
+    }
+
+    /// Export the primary key (and the second key, when given) and
+    /// return the `[dkim]` settings for dual signing. The second key
+    /// must be the same domain, the other algorithm family, and a
+    /// different selector — mxwire rejects anything else at startup,
+    /// so fail here instead of rendering a config that breaks it.
+    pub fn prepare_dual_dkim(
+        &self,
+        primary: &DkimKey,
+        second: Option<&DkimKey>,
+    ) -> Result<DkimSigningConfig> {
+        let exported = self.export_dkim_key(primary)?;
         let filename = exported
             .file_name()
             .ok_or_else(|| MailoxError::Internal("exported DKIM key has no filename".into()))?;
-        Ok(DkimSigningConfig {
-            domain: validate_domain_name(&key.domain)?,
-            selector: normalize_selector(&key.selector)?,
-            algorithm: mxwire_dkim_algorithm(key.algorithm).to_string(),
+        let mut config = DkimSigningConfig {
+            domain: validate_domain_name(&primary.domain)?,
+            selector: normalize_selector(&primary.selector)?,
+            algorithm: mxwire_dkim_algorithm(primary.algorithm).to_string(),
             key_path: self.cfg.mxwire_dkim_dir.join(filename),
-        })
+            second: None,
+        };
+        if let Some(second_key) = second {
+            if validate_domain_name(&second_key.domain)? != config.domain {
+                return Err(MailoxError::Validation(
+                    "second DKIM key domain differs from primary".into(),
+                ));
+            }
+            let second_selector = normalize_selector(&second_key.selector)?;
+            if second_selector == config.selector {
+                return Err(MailoxError::Validation(
+                    "second DKIM selector must differ from primary selector".into(),
+                ));
+            }
+            if crate::core::dkim::is_rsa_algorithm(second_key.algorithm)
+                == crate::core::dkim::is_rsa_algorithm(primary.algorithm)
+            {
+                return Err(MailoxError::Validation(
+                    "second DKIM key must be the other algorithm family".into(),
+                ));
+            }
+            let exported = self.export_dkim_key(second_key)?;
+            let filename = exported
+                .file_name()
+                .ok_or_else(|| MailoxError::Internal("exported DKIM key has no filename".into()))?;
+            config.second = Some(SecondDkimSigningConfig {
+                selector: second_selector,
+                algorithm: mxwire_dkim_algorithm(second_key.algorithm).to_string(),
+                key_path: self.cfg.mxwire_dkim_dir.join(filename),
+            });
+        }
+        Ok(config)
     }
 
     /// Regenerate `mxwire.toml` from the template
@@ -885,6 +943,20 @@ pub fn render_mxwire_config(template: &str, state: &MxwireRoutingState) -> Resul
             "key_path = {}\n",
             toml_string(&dkim.key_path.to_string_lossy())
         ));
+        if let Some(second) = &dkim.second {
+            rendered.push_str(&format!(
+                "second_selector = {}\n",
+                toml_string(&second.selector)
+            ));
+            rendered.push_str(&format!(
+                "second_algorithm = {}\n",
+                toml_string(&second.algorithm)
+            ));
+            rendered.push_str(&format!(
+                "second_key_path = {}\n",
+                toml_string(&second.key_path.to_string_lossy())
+            ));
+        }
     }
 
     rendered.parse::<toml::Value>().map_err(|e| {
@@ -1015,6 +1087,11 @@ bind = "0.0.0.0:8081"
                 selector: "mailox".into(),
                 algorithm: "ed25519".into(),
                 key_path: PathBuf::from("/etc/mxwire/dkim/example.com.mailox.key"),
+                second: Some(SecondDkimSigningConfig {
+                    selector: "mailox-rsa".into(),
+                    algorithm: "rsa".into(),
+                    key_path: PathBuf::from("/etc/mxwire/dkim/example.com.mailox-rsa.key"),
+                }),
             }),
         }
     }
@@ -1089,6 +1166,15 @@ bind = "0.0.0.0:8081"
         assert_eq!(
             parsed["dkim"]["key_path"].as_str(),
             Some("/etc/mxwire/dkim/example.com.mailox.key")
+        );
+        assert_eq!(
+            parsed["dkim"]["second_selector"].as_str(),
+            Some("mailox-rsa")
+        );
+        assert_eq!(parsed["dkim"]["second_algorithm"].as_str(), Some("rsa"));
+        assert_eq!(
+            parsed["dkim"]["second_key_path"].as_str(),
+            Some("/etc/mxwire/dkim/example.com.mailox-rsa.key")
         );
         assert!(
             !rendered.contains("stale.example\""),
