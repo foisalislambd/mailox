@@ -411,11 +411,21 @@ export interface UnifiedLogEntry {
 /** Authenticated identity from GET /api/v1/auth/me (session cookie or API key). */
 export interface CurrentUser {
   username: string;
-  role?: string;
+  role?: string | null;
   is_admin?: boolean;
   allowed_domains: string[];
   read_only: boolean;
   expires_at?: string;
+  /**
+   * Super-admin username while viewing as a mailbox; null/absent
+   * otherwise. The server sends a plain string; the wider union keeps
+   * the shared impersonation helper's tolerant parsing type-safe.
+   */
+  impersonated_by?:
+    | string
+    | { username?: string; email?: string }
+    | boolean
+    | null;
 }
 
 /** Response of POST /api/v1/auth/login (also sets the HttpOnly session cookie). */

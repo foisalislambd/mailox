@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.15 — easy-to-use panel wave
+
+- Admin **Login as user**: super-admin opens a mailbox's webmail in one
+  click (mailboxes list, drawer, command palette) with a visible
+  "Viewing as" banner, Back to admin, audit log, 4-hour cap, and
+  password/2FA/app-password changes blocked while impersonating.
+- **Setup wizard**: Domain -> DNS check -> Mailbox -> Test mail with
+  progress, copy buttons and plain language; overview quick actions,
+  setup progress and DNS status summary with fix links.
+- Easy admin flows: generated strong mailbox passwords with strength
+  meter and copy-all share summary, bulk enable/disable/delete,
+  search/filter/sort on lists, per-mailbox client-setup copy, shared
+  confirm dialog, undo toasts, command-palette actions, `?` shortcuts
+  help.
+- Webmail: recipient autocomplete, draft autosave/resume, 5-second
+  undo-send, search filter chips, swipe actions; calendar quick-add
+  ("Dentist tomorrow 3pm"), contacts quick-add and vCard import.
+- Known deferred: webmail attachment *sending* UI is present but the
+  backend blob-upload route is not wired yet, so sending with an
+  attachment is honestly blocked instead of silently dropping files.
+
 ## 0.2.14 — queue shrink, autodiscovery, DMARC mailbox (live-test bugfix)
 
 - Mail queue view no longer lists delivered/bounced mail forever:

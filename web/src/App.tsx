@@ -8,12 +8,22 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { AlertCircle, CheckCircle2, Info, Loader2, X } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { MailoxLogo } from "./components/MailoxLogo";
 import { AppRail } from "./components/AppRail";
 import { CommandPalette } from "./components/CommandPalette";
 import { LoginScreen } from "./components/LoginScreen";
 import { AdminLayout, type AdminSection } from "./components/admin/AdminLayout";
+import {
+  ConfirmProvider,
+  ImpersonationBanner,
+  PageSkeleton,
+  ShortcutsHelp,
+  ToastProvider,
+  impersonationError,
+  isImpersonating,
+  startImpersonation,
+} from "./components/shared";
 
 // Route-level code splitting: the shell (rail, palette, login) stays in the
 // entry chunk; each workspace/admin section loads on first visit instead of
@@ -67,13 +77,7 @@ const SystemView = lazy(() =>
 
 /** Skeleton shown while a route chunk loads; keeps the shell layout stable. */
 function RouteFallback() {
-  return (
-    <div role="status" aria-label="Loading" className="mx-auto w-full max-w-[1320px] space-y-3 p-4 sm:p-5 lg:p-6">
-      <div className="mx-skeleton h-7 w-48" />
-      <div className="mx-skeleton h-24 w-full" />
-      <div className="mx-skeleton h-24 w-full" />
-    </div>
-  );
+  return <PageSkeleton />;
 }
 
 /** A stale chunk after a redeploy must not white-screen the panel. */
@@ -113,7 +117,9 @@ import { mailoxApi, setStoredApiKey } from "./lib/api";
 import { isAdminUser, type CurrentUser } from "./types/api";
 
 function normalizePath(raw: string): string {
-  const clean = raw.replace(/\/+$/, "") || "/";
+  // Query/hash are deep-link hints (e.g. /admin/mailboxes?new=1), not routes.
+  const pathname = raw.split(/[?#]/)[0];
+  const clean = pathname.replace(/\/+$/, "") || "/";
   if (clean === "/" || clean === "/admin") return "/admin/overview";
   return clean;
 }
@@ -152,6 +158,7 @@ export default function App() {
   });
   const [dismissedToasts, setDismissedToasts] = useState<ReadonlySet<string>>(new Set());
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [composeDraftTo, setComposeDraftTo] = useState<string | null>(null);
   const [composeTrigger, setComposeTrigger] = useState(0);
 
@@ -171,8 +178,10 @@ export default function App() {
   const navigate = useCallback((next: string) => {
     const target = normalizePath(next);
     setPath(target);
-    if (window.location.pathname !== target) {
-      window.history.pushState({}, "", target);
+    // Preserve query/hash deep-link hints in the URL (routing uses pathname).
+    const url = target + next.slice(next.split(/[?#]/)[0].length);
+    if (window.location.pathname + window.location.search + window.location.hash !== url) {
+      window.history.pushState({}, "", url);
     }
   }, []);
 
@@ -190,14 +199,14 @@ export default function App() {
         setPaletteOpen((v) => !v);
         return;
       }
-      // "C" composes (the hint shown in the command palette), unless the
-      // user is typing or a dialog/palette is open.
+      // "?" opens shortcuts help, unless typing or a dialog is open.
       if (
-        e.key.toLowerCase() === "c" &&
+        e.key === "?" &&
         !e.metaKey &&
         !e.ctrlKey &&
         !e.altKey &&
         !paletteOpen &&
+        !shortcutsOpen &&
         store.currentUser
       ) {
         const el = document.activeElement as HTMLElement | null;
@@ -206,7 +215,29 @@ export default function App() {
           el instanceof HTMLTextAreaElement ||
           el instanceof HTMLSelectElement ||
           el?.isContentEditable;
-        if (typing || el?.closest('[role="dialog"]')) return;
+        if (typing || el?.closest('[role="dialog"],[role="alertdialog"]')) return;
+        e.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
+      // "C" composes (the hint shown in the command palette), unless the
+      // user is typing or a dialog/palette is open.
+      if (
+        e.key.toLowerCase() === "c" &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !paletteOpen &&
+        !shortcutsOpen &&
+        store.currentUser
+      ) {
+        const el = document.activeElement as HTMLElement | null;
+        const typing =
+          el instanceof HTMLInputElement ||
+          el instanceof HTMLTextAreaElement ||
+          el instanceof HTMLSelectElement ||
+          el?.isContentEditable;
+        if (typing || el?.closest('[role="dialog"],[role="alertdialog"]')) return;
         e.preventDefault();
         navigate("/webmail");
         setComposeTrigger((n) => n + 1);
@@ -215,7 +246,7 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paletteOpen, store.currentUser, navigate]);
+  }, [paletteOpen, shortcutsOpen, store.currentUser, navigate]);
 
 
   // Keep the tab title in sync with the route (ZenPanel useDocumentTitle).
@@ -240,8 +271,14 @@ export default function App() {
               ? "TLS"
               : section.charAt(0).toUpperCase() + section.slice(1)
         : null);
-    document.title = label ? `${label} · Mailox` : "Mailox — Mail & Server Operations";
-  }, [path]);
+    const viewingAs =
+      store.currentUser && isImpersonating(store.currentUser)
+        ? `Viewing as ${store.currentUser.username} · `
+        : "";
+    document.title = label
+      ? `${viewingAs}${label} · Mailox`
+      : `${viewingAs}Mailox — Mail & Server Operations`;
+  }, [path, store.currentUser]);
 
   // Mailbox users never see the admin console, even by typing the URL.
   useEffect(() => {
@@ -322,54 +359,58 @@ export default function App() {
     [navigate, path, store.setCurrentUser, store.setAuthChecked, store.notify, store.refreshLive]
   );
 
+  const handleImpersonate = useCallback(
+    async (email: string) => {
+      try {
+        await startImpersonation(email);
+        const user = await mailoxApi.me();
+        store.setCurrentUser(user);
+        navigate("/webmail");
+        store.notify(`Viewing as ${user.username} — use “Back to admin” to return`, "info");
+        void store.refreshLive();
+      } catch (err) {
+        store.notify(impersonationError(err, "start"), "error");
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [navigate, store.setCurrentUser, store.notify, store.refreshLive]
+  );
+
+  const handleImpersonationStopped = useCallback(async () => {
+    try {
+      const user = await mailoxApi.me();
+      store.setCurrentUser(user);
+      store.notify(`Back to admin (${user.username})`, "success");
+    } catch {
+      store.notify("Back to admin", "success");
+    }
+    navigate("/admin/overview");
+    void store.refreshLive();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigate, store.setCurrentUser, store.notify, store.refreshLive]);
+
   const visibleToasts = store.toasts.filter((t) => !dismissedToasts.has(t.id));
-  const toastStack = (
-    <>
-      {/* Toasts: full-width above the mobile bottom nav, bottom-right on md+
-          (the bottom nav itself runs until md, so sm overlapped it). */}
-      {visibleToasts.length > 0 && (
-        <div className="mx-no-print pointer-events-none fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-[70] flex flex-col gap-2 md:inset-x-auto md:right-5 md:bottom-5 md:w-[22.5rem] md:max-w-[calc(100vw-2.5rem)]">
-          {visibleToasts.map((t) => (
-            <div
-              key={t.id}
-              role={t.tone === "error" ? "alert" : "status"}
-              className={`mx-toast pointer-events-auto flex items-start gap-2 rounded-xl border bg-[var(--bg-surface)] px-3.5 py-2.5 text-[13px] font-medium break-words shadow-lg ${
-                t.tone === "success"
-                  ? "border-emerald-500/30 text-emerald-700 dark:text-emerald-300"
-                  : t.tone === "error"
-                  ? "border-rose-500/30 text-rose-700 dark:text-rose-300"
-                  : "border-[var(--border-hairline)] text-[var(--text-primary)]"
-              }`}
-            >
-              {t.tone === "success" ? (
-                <CheckCircle2 className="mt-px h-4 w-4 shrink-0" aria-hidden="true" />
-              ) : t.tone === "error" ? (
-                <AlertCircle className="mt-px h-4 w-4 shrink-0" aria-hidden="true" />
-              ) : (
-                <Info className="mt-px h-4 w-4 shrink-0" aria-hidden="true" />
-              )}
-              <span className="min-w-0 flex-1">{t.text}</span>
-              <button
-                type="button"
-                aria-label="Dismiss notification"
-                onClick={() =>
-                  setDismissedToasts((prev) => new Set(prev).add(t.id))
-                }
-                className="-my-1 -mr-1.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg opacity-70 hover:bg-[var(--bg-hover)] hover:opacity-100"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-    </>
+
+  // Confirm/Toast providers wrap every branch (same tree shape each render,
+  // so their state survives login/logout transitions). Legacy store.notify
+  // toasts merge into the shared stack; new code uses useToast()/useConfirm().
+  const shell = (node: ReactNode) => (
+    <ConfirmProvider>
+      <ToastProvider
+        externalItems={visibleToasts}
+        onDismissExternal={(id) =>
+          setDismissedToasts((prev) => new Set(prev).add(id))
+        }
+      >
+        {node}
+      </ToastProvider>
+    </ConfirmProvider>
   );
 
   // Route guard: nothing renders until the session check finishes, and
   // unauthenticated visitors always get the login screen.
   if (!store.authChecked) {
-    return (
+    return shell(
       <div
         role="status"
         className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[var(--bg-canvas)] text-sm text-[var(--text-secondary)]"
@@ -379,21 +420,20 @@ export default function App() {
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
           Checking session…
         </span>
+        <div aria-hidden="true" className="w-64 max-w-[80vw] space-y-2">
+          <div className="mx-skeleton h-3 w-full" />
+          <div className="mx-skeleton h-3 w-2/3" />
+        </div>
       </div>
     );
   }
 
   if (!store.currentUser) {
-    return (
-      <>
-        <LoginScreen onSuccess={handleLoginSuccess} />
-        {toastStack}
-      </>
-    );
+    return shell(<LoginScreen onSuccess={handleLoginSuccess} />);
   }
 
   if (path === "/login") {
-    return (
+    return shell(
       <div
         role="status"
         className="flex min-h-dvh items-center justify-center gap-2 bg-[var(--bg-canvas)] px-4 text-center text-sm break-words text-[var(--text-secondary)]"
@@ -447,6 +487,7 @@ export default function App() {
         section={section}
         onNavigate={navigate}
         onOpenPalette={() => setPaletteOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         onSignOut={() => void handleSignOut()}
         store={store}
       >
@@ -469,7 +510,7 @@ export default function App() {
     );
   };
 
-  return (
+  return shell(
     <div className="flex h-dvh w-full overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <a
         href={path.startsWith("/admin") ? "#admin-main" : "#app-main"}
@@ -485,6 +526,7 @@ export default function App() {
         dark={dark}
         onToggleDark={() => setDark((d) => !d)}
         onOpenPalette={() => setPaletteOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         currentUser={store.currentUser}
         onSignOut={() => void handleSignOut()}
         onApiKeySaved={() => {
@@ -497,12 +539,19 @@ export default function App() {
         }}
       />
 
-      <div
-        id="app-main"
-        tabIndex={-1}
-        className="min-w-0 flex-1 overflow-hidden pb-[calc(3.75rem+env(safe-area-inset-bottom))] outline-none md:pb-0"
-      >
-        <RouteErrorBoundary resetKey={path}>{renderWorkspace()}</RouteErrorBoundary>
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <ImpersonationBanner
+          currentUser={store.currentUser}
+          onStopped={handleImpersonationStopped}
+          onError={(msg) => store.notify(msg, "error")}
+        />
+        <div
+          id="app-main"
+          tabIndex={-1}
+          className="min-h-0 min-w-0 flex-1 overflow-hidden pb-[calc(3.75rem+env(safe-area-inset-bottom))] outline-none md:pb-0"
+        >
+          <RouteErrorBoundary resetKey={path}>{renderWorkspace()}</RouteErrorBoundary>
+        </div>
       </div>
 
       <CommandPalette
@@ -513,10 +562,12 @@ export default function App() {
         dark={dark}
         onToggleDark={() => setDark((d) => !d)}
         onSignOut={() => void handleSignOut()}
+        onImpersonate={(email) => void handleImpersonate(email)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         store={store}
       />
 
-      {toastStack}
+      <ShortcutsHelp open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   );
 }

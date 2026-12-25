@@ -184,6 +184,13 @@ pub async fn authorize(
     State(state): State<AppState>,
     Json(payload): Json<AuthorizeRequest>,
 ) -> ApiResult<Json<AuthorizeResponse>> {
+    if identity.is_impersonated() {
+        return Err(MailoxError::Forbidden(
+            "OAuth2 grants cannot be authorized while viewing as a mailbox; return to admin first"
+                .into(),
+        )
+        .into());
+    }
     if identity.is_read_only() {
         return Err(MailoxError::Forbidden(
             "read-only API key cannot authorize OAuth2 grants".into(),

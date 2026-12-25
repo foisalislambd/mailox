@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Upload,
   Trash2,
   TriangleAlert,
   User,
@@ -35,6 +36,26 @@ import type { MailoxStore } from "../../lib/useMailoxData";
 interface ContactsWorkspaceProps {
   store: MailoxStore;
   onSendEmail: (toEmail: string) => void;
+}
+
+/** One-line quick add: "Rahim Uddin rahim@example.com +8801…" — email and
+ *  phone tokens are pulled out, the rest is the name. */
+export function parseQuickContact(raw: string): { name: string; email: string; phone: string } | null {
+  const tokens = raw.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return null;
+  let email = "";
+  let phone = "";
+  const nameParts: string[] = [];
+  for (const token of tokens) {
+    if (!email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(token)) email = token;
+    else if (!phone && /^[+()\-.\d]+$/.test(token) && token.replace(/\D/g, "").length >= 7) phone = token;
+    else nameParts.push(token);
+  }
+  const name =
+    nameParts.join(" ").trim() ||
+    (email ? email.split("@")[0].replace(/[._-]+/g, " ").trim() : "");
+  if (!name) return null;
+  return { name, email, phone };
 }
 
 function InfoTip({
@@ -139,6 +160,11 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
   const [category, setCategory] = useState("");
   const [notes, setNotes] = useState("");
   const [bookHref, setBookHref] = useState("");
+  const [quickText, setQuickText] = useState("");
+  const [quickSaving, setQuickSaving] = useState(false);
+  const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
+  const [showMore, setShowMore] = useState(false);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     // Refresh must not unmount the workspace (focus/scroll/modal loss).
@@ -228,6 +254,12 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
       emailInputRef.current?.focus();
       return;
     }
+    if (
+      email.trim() &&
+      contacts.some((c) => c.email.toLowerCase() === email.trim().toLowerCase()) &&
+      !window.confirm(`${email.trim()} is already in contacts. Add anyway?`)
+    )
+      return;
     setFormError(null);
     const uid = newUid("contact");
     const href = `${bookHref.replace(/\/?$/, "/")}${uid.split("@")[0]}.vcf`;
@@ -268,6 +300,124 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
     }
   };
 
+  const putContact = async (input: {
+    name: string;
+    email: string;
+    phone: string;
+    organization?: string;
+    role?: string;
+    notes?: string;
+    category?: string;
+  }): Promise<string> => {
+    const uid = newUid("contact");
+    const href = `${bookHref.replace(/\/?$/, "/")}${uid.split("@")[0]}.vcf`;
+    await davRequest("PUT", href, {
+      body: buildVCard({
+        uid,
+        name: input.name,
+        email: input.email,
+        phone: input.phone,
+        organization: input.organization ?? "",
+        role: input.role ?? "",
+        notes: input.notes ?? "",
+        category: input.category ?? "",
+      }),
+      contentType: "text/vcard; charset=utf-8",
+    });
+    return href;
+  };
+
+  const quickParsed = quickText.trim() ? parseQuickContact(quickText) : null;
+
+  const createQuick = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    if (!quickParsed || !bookHref || quickSaving) return;
+    if (
+      quickParsed.email &&
+      contacts.some((c) => c.email.toLowerCase() === quickParsed.email.toLowerCase()) &&
+      !window.confirm(`${quickParsed.email} is already in contacts. Add anyway?`)
+    )
+      return;
+    setQuickSaving(true);
+    try {
+      const href = await putContact(quickParsed);
+      setQuickText("");
+      setSearch("");
+      setGroup("All");
+      notify(`Added ${quickParsed.name}`, "success");
+      await load();
+      setSelectedHref(href);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Could not add contact.", "error");
+    } finally {
+      setQuickSaving(false);
+    }
+  };
+
+  /** Import a .vcf file (Google/Apple export). Duplicates by email or
+   *  name+phone are skipped; progress is shown while uploading. */
+  const importVcf = async (file: File) => {
+    if (!bookHref) return;
+    let cards: DavContact[] = [];
+    try {
+      const text = await file.text();
+      cards = (text.match(/BEGIN:VCARD[\s\S]*?END:VCARD/gi) ?? [])
+        .map((card) => parseVCard(card, "", bookHref, ""))
+        .filter((c): c is DavContact => c !== null);
+    } catch {
+      notify("Could not read that file.", "error");
+      return;
+    }
+    if (cards.length === 0) {
+      notify("No contacts found in that file. Choose a .vcf export.", "error");
+      return;
+    }
+    const existing = new Set(
+      contacts.flatMap((c) => [
+        c.email ? `e:${c.email.toLowerCase()}` : "",
+        `n:${c.name.toLowerCase()}|${c.phone}`,
+      ]),
+    );
+    const fresh = cards.filter(
+      (c) =>
+        !(c.email && existing.has(`e:${c.email.toLowerCase()}`)) &&
+        !existing.has(`n:${c.name.toLowerCase()}|${c.phone}`),
+    );
+    setImporting({ done: 0, total: fresh.length });
+    let added = 0;
+    try {
+      for (const c of fresh) {
+        await putContact({
+          name: c.name,
+          email: c.email,
+          phone: c.phone,
+          organization: c.organization,
+          role: c.role,
+          notes: c.notes,
+          category: c.categories[0] ?? "",
+        });
+        added++;
+        setImporting({ done: added, total: fresh.length });
+      }
+      notify(
+        `Imported ${added} contact${added === 1 ? "" : "s"}` +
+          (cards.length - fresh.length > 0
+            ? `, skipped ${cards.length - fresh.length} duplicate${cards.length - fresh.length === 1 ? "" : "s"}`
+            : ""),
+        "success",
+      );
+      await load();
+    } catch (e) {
+      notify(
+        `Imported ${added} of ${fresh.length}. ${e instanceof Error ? e.message : "Import stopped."}`,
+        "error",
+      );
+      await load();
+    } finally {
+      setImporting(null);
+    }
+  };
+
   const deleteContact = async (contact: DavContact) => {
     if (!window.confirm(`Delete contact “${contact.name}”?`)) return;
     try {
@@ -289,6 +439,12 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
     setAddOpen(false);
   };
   const addDialogRef = useDialog(addOpen, closeAdd);
+
+  useEffect(() => {
+    if (addOpen)
+      setShowMore(Boolean(organization || role || category || notes || books.length > 1));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addOpen]);
 
   const copyField = async (field: string, value: string) => {
     try {
@@ -391,7 +547,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                     setSearch("");
                   }
                 }}
-                placeholder="Search contacts…"
+                placeholder="Search name, email, phone…"
                 aria-label="Search contacts"
                 autoCapitalize="none"
                 autoCorrect="off"
@@ -434,6 +590,59 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
               <Plus className="h-3.5 w-3.5" /> Add
             </button>
           </div>
+          <form onSubmit={(e) => void createQuick(e)} className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Plus
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]"
+              />
+              <input
+                value={quickText}
+                onChange={(e) => setQuickText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && quickText) {
+                    e.stopPropagation();
+                    setQuickText("");
+                  }
+                }}
+                disabled={books.length === 0}
+                placeholder={
+                  books.length === 0
+                    ? "Create an address book first"
+                    : 'Quick add — "Name email phone"'
+                }
+                aria-label="Quick add contact: name, email and phone in one line"
+                autoComplete="off"
+                enterKeyHint="done"
+                className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] pr-3 pl-8 text-base text-[var(--text-primary)] transition-colors outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--ring)] disabled:opacity-50 md:text-[13px]"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={!quickParsed || quickSaving}
+              className="min-h-10 shrink-0 rounded-lg bg-[var(--accent)] px-3 text-[13px] font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
+            >
+              {quickSaving ? (
+                <Loader2 aria-hidden className="h-4 w-4 animate-spin motion-reduce:animate-none" />
+              ) : (
+                "Add"
+              )}
+            </button>
+          </form>
+          {quickText.trim() && (
+            <p role="status" className="-mt-1 pl-1 text-xs text-[var(--text-muted)]">
+              {quickParsed ? (
+                <>
+                  <span className="font-medium text-[var(--text-secondary)]">{quickParsed.name}</span>
+                  {quickParsed.email ? ` · ${quickParsed.email}` : ""}
+                  {quickParsed.phone ? ` · ${quickParsed.phone}` : ""}
+                  {" — Enter to add"}
+                </>
+              ) : (
+                "Type a name, plus email or phone if you have it."
+              )}
+            </p>
+          )}
           {groups.length > 1 && (
             <div className="-mx-2.5 flex gap-1 overflow-x-auto px-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {groups.map((g) => (
@@ -515,6 +724,15 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                   <Plus aria-hidden className="h-3.5 w-3.5" /> Add contact
                 </button>
               )}
+              {!search && group === "All" && books.length > 0 && (
+                <button
+                  onClick={() => importInputRef.current?.click()}
+                  disabled={importing !== null}
+                  className="flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
+                >
+                  <Upload aria-hidden className="h-3.5 w-3.5" /> Import .vcf
+                </button>
+              )}
             </div>
             {needsDefaultBook && (
               <button
@@ -558,7 +776,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                     {letter}
                   </li>
                 )}
-              <li>
+              <li className="flex items-stretch">
                 <button
                   data-contact-row
                   onClick={() => {
@@ -566,7 +784,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                     setMobileDetail(true);
                   }}
                   aria-current={selected?.href === c.href ? "true" : undefined}
-                  className={`flex min-h-10 w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] focus-visible:outline-none ${
+                  className={`flex min-h-10 min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] focus-visible:outline-none ${
                     selected?.href === c.href
                       ? "bg-[var(--accent-soft)] shadow-[inset_2px_0_0_var(--accent)]"
                       : ""
@@ -587,6 +805,17 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                     </span>
                   </span>
                 </button>
+                {c.email && (
+                  <button
+                    type="button"
+                    onClick={() => onSendEmail(c.email)}
+                    aria-label={`Send email to ${c.name}`}
+                    title={`Send email to ${c.name}`}
+                    className="flex w-10 shrink-0 items-center justify-center text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent-text)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+                  >
+                    <Mail aria-hidden className="h-4 w-4" />
+                  </button>
+                )}
               </li>
               </Fragment>
               );
@@ -617,8 +846,39 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
               Copied
             </p>
           )}
+          <div className="flex items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              disabled={books.length === 0 || importing !== null}
+              title={books.length === 0 ? "Create an address book first" : "Import a .vcf file from Google or Apple Contacts"}
+              className="flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
+            >
+              {importing ? (
+                <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
+              ) : (
+                <Upload aria-hidden className="h-3.5 w-3.5" />
+              )}
+              {importing ? `Importing ${importing.done}/${importing.total}…` : "Import .vcf"}
+            </button>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".vcf,text/vcard,text/x-vcard"
+              className="hidden"
+              aria-label="Choose a .vcf file to import"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void importVcf(file);
+                e.target.value = "";
+              }}
+            />
+            <p className="text-[11px] text-[var(--text-muted)]">
+              {contacts.length} contact{contacts.length === 1 ? "" : "s"}
+            </p>
+          </div>
           <p className="text-[11px] text-[var(--text-muted)]">
-            {contacts.length} contact{contacts.length === 1 ? "" : "s"}
+            Import a .vcf export from Google or Apple Contacts.
           </p>
         </div>
       </section>
@@ -836,6 +1096,18 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                 className={`${inputCls} mt-1`}
               />
             </label>
+            {!showMore && (
+              <button
+                type="button"
+                onClick={() => setShowMore(true)}
+                aria-expanded={showMore}
+                className="min-h-10 rounded-lg px-2 text-xs font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none sm:min-h-9"
+              >
+                More details (organization, group, notes)
+              </button>
+            )}
+            {showMore && (
+              <>
             <div className="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2">
               <label className="block text-xs font-medium text-[var(--text-muted)]">
                 Organization
@@ -868,16 +1140,18 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                 className={`${inputCls} mt-1`}
               />
             </label>
-            <label className="block text-xs font-medium text-[var(--text-muted)]">
-              Address book
-              <select value={bookHref} onChange={(e) => setBookHref(e.target.value)} className={`${inputCls} mt-1`}>
-                {books.map((b) => (
-                  <option key={b.href} value={b.href}>
-                    {b.displayName}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {books.length > 1 && (
+              <label className="block text-xs font-medium text-[var(--text-muted)]">
+                Address book
+                <select value={bookHref} onChange={(e) => setBookHref(e.target.value)} className={`${inputCls} mt-1`}>
+                  {books.map((b) => (
+                    <option key={b.href} value={b.href}>
+                      {b.displayName}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="block text-xs font-medium text-[var(--text-muted)]">
               Notes
               <textarea
@@ -888,6 +1162,8 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                 className={`${inputCls} mt-1`}
               />
             </label>
+              </>
+            )}
             <div className="flex justify-end gap-2 pt-1">
               <button type="button" onClick={closeAdd} className="min-h-10 rounded-lg px-3 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none">
                 Cancel

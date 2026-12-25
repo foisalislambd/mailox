@@ -676,6 +676,12 @@ pub struct Session {
     pub token_hash: String,
     pub username: String,
     pub is_admin: bool,
+    /// Super-admin username when this mailbox session was minted by admin
+    /// impersonation ("login as user"); `None` for ordinary logins. Such a
+    /// session is blocked from credential changes (password, 2FA, app
+    /// passwords, further impersonation, OAuth2 grants).
+    #[serde(default)]
+    pub impersonated_by: Option<String>,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
 }

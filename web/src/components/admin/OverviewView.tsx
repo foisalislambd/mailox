@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -9,11 +9,16 @@ import {
   Inbox,
   Info,
   Mail,
+  Network,
+  Plus,
   Route,
+  Send,
   ShieldAlert,
   Users,
+  Wand2,
 } from "lucide-react";
 import type { MailoxStore } from "../../lib/useMailoxData";
+import { SetupWizard } from "./SetupWizard";
 
 interface OverviewViewProps {
   store: MailoxStore;
@@ -45,6 +50,7 @@ function InfoTip({ label, text }: { label: string; text: string }) {
 }
 
 export function OverviewView({ store, onNavigate }: OverviewViewProps) {
+  const [wizardStep, setWizardStep] = useState<number | null>(null);
   const quarantineCount = store.quarantine.filter((q) => !q.released).length;
   const deferredCount = store.mailq.filter((q) => q.queue_state === "deferred").length;
   const initialLoading = store.loading && !store.liveConnected;
@@ -116,6 +122,15 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
     store.domains.length === 0 &&
     store.mailboxes.length === 0;
 
+  const dnsAllOk = dnsLoaded && store.domains.length > 0 && missingDnsCount === 0;
+  const setupSteps = [
+    { label: "Add a domain", done: store.domains.length > 0, path: "/admin/domains" },
+    { label: "Publish DNS records", done: dnsAllOk, path: "/admin/dns" },
+    { label: "Create a mailbox", done: store.mailboxes.length > 0, path: "/admin/mailboxes" },
+  ];
+  const setupDone = setupSteps.filter((s) => s.done).length;
+  const setupComplete = setupDone === setupSteps.length;
+
   const attentionBtn =
     "flex min-h-[52px] flex-1 items-center justify-between gap-2 rounded-xl border px-4 py-3 text-left transition hover:border-[var(--border-strong)] sm:min-w-[240px]";
 
@@ -155,36 +170,143 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
         })}
       </section>
 
-      {isEmptyInstall && (
+      {/* Quick actions */}
+      <section aria-label="Quick actions" className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => setWizardStep(0)} className="mx-btn mx-btn-primary">
+          <Wand2 className="h-4 w-4" /> Set up mail
+        </button>
+        <button type="button" onClick={() => onNavigate("/admin/domains")} className="mx-btn mx-btn-outline">
+          <Plus className="h-4 w-4" /> Add domain
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate("/admin/mailboxes")}
+          disabled={store.domains.length === 0}
+          title={store.domains.length === 0 ? "Add a domain first" : undefined}
+          className="mx-btn mx-btn-outline"
+        >
+          <Plus className="h-4 w-4" /> Add mailbox
+        </button>
+        <button
+          type="button"
+          onClick={() => setWizardStep(3)}
+          disabled={store.mailboxes.length === 0}
+          title={store.mailboxes.length === 0 ? "Create a mailbox first" : undefined}
+          className="mx-btn mx-btn-outline"
+        >
+          <Send className="h-4 w-4" /> Test mail
+        </button>
+      </section>
+
+      {/* Setup progress — until domain + DNS + mailbox are all in place */}
+      {!store.loading && !setupComplete && (
         <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
-          <h2 className="flex items-center gap-1 text-sm font-semibold text-[var(--text-primary)]">
-            Get started
-            <InfoTip
-              label="Getting started help"
-              text="Add a domain first, then publish its DNS records (MX, SPF, DKIM, DMARC) so mail can flow."
-            />
-          </h2>
-          <p className="mt-0.5 text-[13px] text-[var(--text-secondary)]">
-            No domains or mailboxes yet.
-          </p>
-          <div className="mt-3.5 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => onNavigate("/admin/domains")}
-              className="mx-btn mx-btn-primary"
-            >
-              <Globe className="h-4 w-4" />
-              Add a domain
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate("/admin/dns")}
-              className="mx-btn mx-btn-outline"
-            >
-              DNS records
-              <ArrowRight className="h-4 w-4" />
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-1 text-sm font-semibold text-[var(--text-primary)]">
+              {isEmptyInstall ? "Get started" : "Finish setup"}
+              <InfoTip
+                label="Setup help"
+                text="Mail flows once a domain exists, its DNS records (MX, SPF, DKIM, DMARC) are published, and a mailbox is created."
+              />
+            </h2>
+            <span className="text-xs font-medium text-[var(--text-muted)]">
+              {setupDone} of {setupSteps.length} done
+            </span>
           </div>
+          <div
+            role="progressbar"
+            aria-label={`Setup ${setupDone} of ${setupSteps.length} done`}
+            aria-valuenow={setupDone}
+            aria-valuemin={0}
+            aria-valuemax={setupSteps.length}
+            className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]"
+          >
+            <div
+              className="h-full rounded-full bg-[var(--accent)] transition-all"
+              style={{ width: `${(setupDone / setupSteps.length) * 100}%` }}
+            />
+          </div>
+          <ol className="mt-3 space-y-1.5">
+            {setupSteps.map((s, i) => (
+              <li key={s.label} className="flex items-center gap-2.5 text-[13px]">
+                {s.done ? (
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                ) : (
+                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[var(--border-strong)] text-[10px] font-semibold text-[var(--text-muted)]">
+                    {i + 1}
+                  </span>
+                )}
+                <span className={s.done ? "text-[var(--text-muted)] line-through" : "font-medium text-[var(--text-primary)]"}>
+                  {s.label}
+                </span>
+                {!s.done && (
+                  <button
+                    type="button"
+                    onClick={() => setWizardStep(i)}
+                    className="ml-auto inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--bg-hover)]"
+                  >
+                    Do it <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
+      {/* DNS status per domain, with a direct fix link */}
+      {store.domains.length > 0 && (
+        <section aria-label="DNS status" className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-4 py-2 sm:px-5">
+            <h2 className="flex items-center gap-1 text-sm font-semibold text-[var(--text-primary)]">
+              <Network className="h-4 w-4 text-[var(--accent)]" /> DNS Status
+              <InfoTip
+                label="About DNS status"
+                text="Records found in public DNS vs. what this server expects. Fix opens the records to publish."
+              />
+            </h2>
+            <span className="shrink-0 text-xs font-medium text-[var(--text-muted)]">
+              {!dnsLoaded
+                ? "Not checked yet"
+                : missingDnsCount === 0
+                  ? "All records OK"
+                  : `${missingDnsCount} pending`}
+            </span>
+          </div>
+          <ul className="divide-y divide-[var(--border-hairline)]">
+            {store.domains.map((d) => {
+              const checks = store.dnsChecks[d.domain];
+              const ok = checks?.filter((c) => c.status === "verified").length ?? 0;
+              const total = checks?.length ?? 0;
+              const pending = total - ok;
+              return (
+                <li key={d.domain} className="flex flex-wrap items-center gap-2 px-4 py-2.5 sm:px-5">
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      !checks ? "bg-[var(--text-muted)]" : pending === 0 ? "bg-emerald-500" : "bg-amber-500"
+                    }`}
+                  />
+                  <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium text-[var(--text-primary)]">
+                    {d.domain}
+                  </span>
+                  <span className="text-xs text-[var(--text-secondary)]">
+                    {!checks
+                      ? "Not checked"
+                      : pending === 0
+                        ? `${ok}/${total} records OK`
+                        : `${ok}/${total} OK · ${pending} pending`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(`/admin/dns/${encodeURIComponent(d.domain)}`)}
+                    className="inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--bg-hover)]"
+                  >
+                    {checks && pending > 0 ? "Fix" : "View"} <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         </section>
       )}
 
@@ -434,6 +556,12 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
           </>
         )}
       </section>
+      <SetupWizard
+        store={store}
+        open={wizardStep !== null}
+        initialStep={wizardStep ?? 0}
+        onClose={() => setWizardStep(null)}
+      />
     </div>
   );
 }

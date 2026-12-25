@@ -41,3 +41,25 @@ Panel overview shows service health, real counts, and recent audit activity. Con
 ## Admin accounts and roles
 
 Super-admins manage everything; domain admins are scoped to their domains (mailboxes, aliases, quarantine, bans, queue). See [Security](security.md).
+
+
+## Login as user (super-admin)
+
+From **Mailboxes** (list, drawer, or command palette) a super-admin can
+open any mailbox's webmail in one click. A banner shows
+"Viewing as user@… (admin: …)" with **Back to admin**. Start/stop and
+blocked attempts are written to the audit log, sessions are capped at
+4 hours, and password, 2FA and app-password changes are blocked while
+impersonating.
+
+## Setup wizard
+
+**Set up mail** walks through Domain -> DNS check -> Mailbox -> Test
+mail with progress and copy buttons. The overview also shows setup
+progress, quick actions and a DNS status summary with fix links.
+
+## Keyboard shortcuts
+
+Press `?` anywhere in the panel for the shortcut list, and
+Ctrl/Cmd+K for the command palette (create mailbox/domain, setup
+wizard, login as user, jump to pages).

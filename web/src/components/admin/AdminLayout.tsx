@@ -5,6 +5,7 @@ import {
   FileText,
   Globe,
   Inbox,
+  Keyboard,
   KeyRound,
   Loader2,
   Lock,
@@ -24,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import type { MailoxStore } from "../../lib/useMailoxData";
+import { SectionSkeleton } from "../shared";
 
 export type AdminSection =
   | "overview"
@@ -44,6 +46,7 @@ interface AdminLayoutProps {
   section: AdminSection;
   onNavigate: (path: string) => void;
   onOpenPalette: () => void;
+  onOpenShortcuts?: () => void;
   onSignOut?: () => void;
   store: MailoxStore;
   children: React.ReactNode;
@@ -69,6 +72,7 @@ export function AdminLayout({
   section,
   onNavigate,
   onOpenPalette,
+  onOpenShortcuts,
   onSignOut,
   store,
   children,
@@ -427,6 +431,19 @@ export function AdminLayout({
               <Search className="h-4 w-4" aria-hidden="true" />
             </button>
 
+            {onOpenShortcuts && (
+              <button
+                type="button"
+                onClick={onOpenShortcuts}
+                title="Keyboard shortcuts (?)"
+                aria-label="Keyboard shortcuts"
+                aria-keyshortcuts="?"
+                className="mx-icon-btn hidden border border-[var(--border-hairline)] sm:inline-flex"
+              >
+                <Keyboard className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => onNavigate("/webmail")}
@@ -471,12 +488,8 @@ export function AdminLayout({
             </div>
           )}
           {store.loading && !store.loadError && (
-            <div
-              role="status"
-              className="mx-auto mb-4 flex max-w-[1320px] items-center gap-2 text-xs font-medium text-[var(--text-muted)]"
-            >
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              Loading…
+            <div className="mx-auto mb-4 max-w-[1320px]">
+              <SectionSkeleton rows={2} label="Loading admin data" />
             </div>
           )}
           <div key={section} className="mx-page">

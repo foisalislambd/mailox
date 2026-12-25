@@ -73,6 +73,7 @@ async fn live_postgres_migrations_and_repository_crud() {
         id: Uuid::new_v4(),
         username: mb.username.clone(),
         is_admin: false,
+        impersonated_by: None,
         token_hash: format!("pg-tok-{suffix}"),
         created_at: Utc::now(),
         expires_at: Utc::now() + Duration::hours(1),

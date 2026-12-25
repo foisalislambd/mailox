@@ -30,6 +30,15 @@ pub fn build_router(state: AppState) -> Router {
             "/auth/change-password",
             post(routes::auth_login::change_password),
         )
+        .route("/auth/impersonate", post(routes::auth_login::impersonate))
+        .route(
+            "/auth/impersonate/stop",
+            post(routes::auth_login::impersonate_stop),
+        )
+        .route(
+            "/admin/test-mail",
+            post(routes::admin_test_mail::send_test_mail),
+        )
         .route(
             "/domains",
             get(routes::domains::list_domains).post(routes::domains::create_domain),

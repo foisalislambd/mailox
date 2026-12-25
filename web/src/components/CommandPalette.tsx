@@ -7,12 +7,16 @@ import {
   Globe,
   Inbox,
   KeyRound,
+  Eye,
+  Keyboard,
   Lock,
   LogOut,
   Mail,
   Moon,
   Network,
   PenSquare,
+  Plus,
+  PlusCircle,
   Route,
   Search,
   SearchX,
@@ -22,9 +26,11 @@ import {
   Sliders,
   Sun,
   Users,
+  Wand2,
 } from "lucide-react";
 import type { MailoxStore } from "../lib/useMailoxData";
 import { isAdminUser } from "../types/api";
+import { isImpersonating, useConfirm, useToast } from "./shared";
 
 interface CommandPaletteProps {
   open: boolean;
@@ -34,6 +40,9 @@ interface CommandPaletteProps {
   dark: boolean;
   onToggleDark: () => void;
   onSignOut?: () => void;
+  /** Start admin login-as for a mailbox email (App owns the API call). */
+  onImpersonate?: (email: string) => void;
+  onOpenShortcuts?: () => void;
   store: MailoxStore;
 }
 
@@ -89,8 +98,12 @@ export function CommandPalette({
   dark,
   onToggleDark,
   onSignOut,
+  onImpersonate,
+  onOpenShortcuts,
   store,
 }: CommandPaletteProps) {
+  const confirm = useConfirm();
+  const toast = useToast();
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -99,10 +112,73 @@ export function CommandPalette({
   const listId = useId().replace(/[^a-zA-Z0-9]/g, "");
   const isAdmin = isAdminUser(store.currentUser);
 
+  // Create-form deep link: navigate, publish the intent for views that
+  // listen (event + sessionStorage), and bridge-click the view's existing
+  // Add button until they do. See components/shared/README.md.
+  const openCreate = (kind: "mailbox" | "domain" | "setup") => {
+    const path =
+      kind === "mailbox"
+        ? "/admin/mailboxes?new=1"
+        : kind === "domain"
+          ? "/admin/domains?new=1"
+          : "/admin/overview?setup=1";
+    const buttonLabel =
+      kind === "mailbox" ? "Add Mailbox" : kind === "domain" ? "Add" : "Set up mail";
+    try {
+      sessionStorage.setItem("mailox_create_intent", kind);
+    } catch {
+      // storage unavailable; the event + bridge click still work
+    }
+    onNavigate(path);
+    window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent("mailox:create", { detail: { kind } }));
+    }, 50);
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      tries += 1;
+      const btn = [...document.querySelectorAll<HTMLButtonElement>("#admin-main button")].find(
+        (b) => b.textContent?.trim() === buttonLabel
+      );
+      if (btn) {
+        window.clearInterval(timer);
+        if (btn.disabled) {
+          toast.push(
+            kind === "mailbox"
+              ? "Create a domain first, then add a mailbox."
+              : "That form isn't available right now.",
+            { tone: "error" }
+          );
+        } else {
+          btn.click();
+        }
+      } else if (tries >= 30) {
+        window.clearInterval(timer);
+      }
+    }, 100);
+  };
+
+  const loginAs = (email: string) => {
+    // Close first so the confirm dialog isn't stacked on the palette.
+    onClose();
+    void (async () => {
+      const ok = await confirm({
+        title: `Log in as ${email}?`,
+        message:
+          "You'll see their webmail, calendar and contacts exactly as they do. " +
+          "An amber banner stays on screen; use “Back to admin” to return.",
+        confirmLabel: "Log in as user",
+      });
+      if (ok) onImpersonate?.(email);
+    })();
+  };
+
   const { items, totalMatches } = useMemo<{ items: PaletteItem[]; totalMatches: number }>(() => {
     const navItems: PaletteItem[] = [
       { id: "compose", group: "Actions", label: "Compose email", hint: "C", keywords: "write new message send", icon: PenSquare, action: () => { onNavigate("/webmail"); onCompose(); } },
       { id: "theme", group: "Actions", label: dark ? "Light mode" : "Dark mode", keywords: "theme appearance night day", icon: dark ? Sun : Moon, action: onToggleDark },
+      ...(onOpenShortcuts
+        ? [{ id: "shortcuts", group: "Actions", label: "Keyboard shortcuts", hint: "?", keywords: "help keys hotkeys shortcut", icon: Keyboard, action: onOpenShortcuts }]
+        : []),
       { id: "webmail", group: "Apps", label: "Webmail", keywords: "inbox mail messages", icon: Mail, action: () => onNavigate("/webmail") },
       { id: "calendar", group: "Apps", label: "Calendar", keywords: "events schedule caldav", icon: Calendar, action: () => onNavigate("/calendar") },
       { id: "contacts", group: "Apps", label: "Contacts", keywords: "address book people carddav", icon: Users, action: () => onNavigate("/contacts") },
@@ -112,6 +188,10 @@ export function CommandPalette({
     // admins; mailbox users previously saw them and landed on a dead console.
     const adminItems: PaletteItem[] = isAdmin
       ? [
+          { id: "create-mailbox", group: "Create", label: "Create mailbox", keywords: "new add user account email address", icon: PlusCircle, action: () => openCreate("mailbox") },
+          { id: "create-domain", group: "Create", label: "Create domain", keywords: "new add domain setup wizard", icon: Plus, action: () => openCreate("domain") },
+          { id: "setup-wizard", group: "Create", label: "Setup wizard — set up mail", keywords: "setup wizard onboarding get started dns records mx spf dkim dmarc", icon: Wand2, action: () => openCreate("setup") },
+          { id: "dns-setup", group: "Create", label: "Check DNS setup", keywords: "dns setup wizard records mx spf dkim dmarc ptr verify", icon: Network, action: () => onNavigate("/admin/dns") },
           { id: "admin-overview", group: "Admin", label: "Overview", keywords: "dashboard home stats", icon: Activity, action: () => onNavigate("/admin/overview") },
           { id: "admin-queue", group: "Admin", label: "Queue", hint: `${store.mailq.length} queued`, keywords: "mailq deferred pending delivery", icon: Inbox, action: () => onNavigate("/admin/queue") },
           { id: "admin-quarantine", group: "Admin", label: "Quarantine", hint: `${store.quarantine.length} held`, keywords: "spam virus held release", icon: ShieldAlert, action: () => onNavigate("/admin/quarantine") },
@@ -165,7 +245,23 @@ export function CommandPalette({
         }))
       : [];
 
-    const all = [...navItems, ...adminItems, ...accountItems, ...domainItems, ...mbItems];
+    // Login-as search: type a mailbox address, pick "Login as …".
+    const loginAsItems: PaletteItem[] =
+      isAdmin && onImpersonate && !isImpersonating(store.currentUser)
+        ? store.mailboxes
+            .filter((m) => m.active)
+            .map((m) => ({
+              id: `login-as-${m.username}`,
+              group: "Login as",
+              label: `Login as ${m.username}`,
+              hint: m.display_name || "view as user",
+              keywords: `impersonate view as login ${m.username} ${m.display_name}`,
+              icon: Eye,
+              action: () => loginAs(m.username),
+            }))
+        : [];
+
+    const all = [...navItems, ...adminItems, ...accountItems, ...domainItems, ...mbItems, ...loginAsItems];
     const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (tokens.length === 0) {
       const initial = [...navItems, ...adminItems].slice(0, 14);
@@ -179,7 +275,10 @@ export function CommandPalette({
       items: ranked.slice(0, MAX_RESULTS).map((r) => r.item),
       totalMatches: ranked.length,
     };
-  }, [query, dark, isAdmin, onCompose, onNavigate, onToggleDark, onSignOut, store.currentUser, store.domains, store.mailboxes, store.aliases.length, store.mailq.length, store.quarantine.length]);
+    // openCreate/loginAs close over onNavigate/confirm/toast/onClose, all
+    // stable or listed here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, dark, isAdmin, onCompose, onNavigate, onToggleDark, onSignOut, onImpersonate, onOpenShortcuts, onClose, confirm, toast, store.currentUser, store.domains, store.mailboxes, store.aliases.length, store.mailq.length, store.quarantine.length]);
 
   useEffect(() => {
     setSelectedIdx(0);
@@ -298,7 +397,7 @@ export function CommandPalette({
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search pages and actions…"
+            placeholder={isAdmin ? "Search pages, actions, or “login as …”" : "Search pages and actions…"}
             role="combobox"
             aria-expanded="true"
             aria-controls={`${listId}-listbox`}
@@ -420,6 +519,7 @@ export function CommandPalette({
           <span>↑↓ Navigate</span>
           <span>Enter Open</span>
           <span>Esc Close</span>
+          <span>? Shortcuts</span>
         </div>
       </div>
     </div>

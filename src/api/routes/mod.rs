@@ -1,3 +1,4 @@
+pub mod admin_test_mail;
 pub mod aliases;
 pub mod app_passwords;
 pub mod auth_login;
