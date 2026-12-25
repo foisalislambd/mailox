@@ -462,6 +462,11 @@ impl MailoxConfig {
                 self.server.hostname = v;
             }
         }
+        if let Ok(v) = std::env::var("MAILOX_DISPLAY_NAME") {
+            if !v.is_empty() {
+                self.server.display_name = v;
+            }
+        }
         if let Ok(v) = std::env::var("MAILOX_BIND_HTTP") {
             if !v.is_empty() {
                 self.server.bind_http = v;

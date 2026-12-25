@@ -83,9 +83,16 @@ fi
 
 CONFIG_FILE="${INSTALL_DIR}/config/mailox.toml"
 if [[ ! -f "${CONFIG_FILE}" && -f "./mailox.example.toml" ]]; then
-  cp ./mailox.example.toml "${CONFIG_FILE}"
+  # Substitute real hostname/domain/admin/display values; a verbatim copy
+  # leaked "Example Mailox Server" / mail.example.com into autodiscovery.
+  sed -e "s/mail\.example\.com/${HOSTNAME}/g" \
+      -e "s/postmaster@example\.com/${ADMIN_EMAIL}/g" \
+      -e "s/example\.com/${DOMAIN}/g" \
+      -e "s/Mailox Mail Server/${DOMAIN} Mail/g" \
+      -e "s/Example Mailox Server/${DOMAIN} Mail/g" \
+      ./mailox.example.toml > "${CONFIG_FILE}"
   chmod 640 "${CONFIG_FILE}"
-  log "Copied starter configuration to ${CONFIG_FILE}."
+  log "Generated starter configuration at ${CONFIG_FILE} for ${HOSTNAME}."
 fi
 
 # --- Engine + proxy configs ----------------------------------------------

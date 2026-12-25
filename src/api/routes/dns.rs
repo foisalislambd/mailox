@@ -226,7 +226,7 @@ pub fn expected_records(
         format!("v=DMARC1; p=quarantine; rua=mailto:dmarc@{domain}; adkim=s; aspf=s"),
         None,
         true,
-        "DMARC: policy + reports for spoofed mail",
+        "DMARC: policy + aggregate reports to dmarc@ mailbox (auto-created with the domain)",
     ));
     out.push(rec(
         "CNAME",

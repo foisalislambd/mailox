@@ -479,8 +479,16 @@ Hello Alice!
     let (restored, _restored_files) = restore_backup_archive(&archive_path, None).unwrap();
     assert_eq!(restored.domains.len(), 1);
     assert_eq!(restored.domains[0].domain, "e2e.example");
-    assert_eq!(restored.mailboxes.len(), 1);
-    assert_eq!(restored.mailboxes[0].username, "alice@e2e.example");
+    // alice + auto-created DMARC report mailbox for the domain
+    assert_eq!(restored.mailboxes.len(), 2);
+    assert!(restored
+        .mailboxes
+        .iter()
+        .any(|m| m.username == "alice@e2e.example"));
+    assert!(restored
+        .mailboxes
+        .iter()
+        .any(|m| m.username == "dmarc@e2e.example"));
     assert_eq!(restored.dkim_keys.len(), 2);
 
     let metrics_text = http
