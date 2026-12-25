@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.3 — PTR / reverse DNS in panel
+
+- DNS API + panel DNS page now include the PTR record as a first-class
+  row: reverse name (`x.x.x.x.in-addr.arpa`), expected mail hostname,
+  live reverse-lookup check (ok / missing / mismatch), copy button, and
+  an info note that PTR is set at the VPS/hosting provider panel
+  (server > reverse DNS / rDNS), not in domain DNS. A banner shows
+  current → expected while PTR is not ok.
+- Docs/README DNS tables explain where to set PTR.
+- HELO SPF row: TXT `v=spf1 a -all` on the mail hostname (fixes SPF_HELO_NONE).
+- Mailcow-style IPv6: when a server IPv6 is known (`MAILOX_SERVER_IPV6`
+  or auto-detected), the DNS page also shows optional AAAA + IPv6 PTR
+  rows with live checks; hidden when no IPv6. Mail works without them.
+
 ## 0.2.0 — wave 2 (user features + platform + engine contracts)
 
 Not 1.0.0: audit rows remain open (see "Known limits"). This release

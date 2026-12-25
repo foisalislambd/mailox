@@ -48,6 +48,9 @@ MAILOX_ADMIN_PASSWORD=${ADMIN_PASS}
 # Public IPv4 of this server, shown on the DNS records page. Fill in
 # manually (no external lookup during install); blank hides the A record.
 MAILOX_PUBLIC_IP=${MAILOX_PUBLIC_IP:-}
+# Public IPv6 (optional): blank = auto-detect; when known, the DNS page
+# shows optional AAAA + IPv6 PTR rows (Mailcow-style).
+MAILOX_SERVER_IPV6=${MAILOX_SERVER_IPV6:-}
 RUST_LOG=info
 
 POSTGRES_DB=mailox
@@ -105,6 +108,9 @@ for var in DOVECRATE_JMAP_SERVICE_SECRET DAVBAY_SERVICE_TOKEN MXSHIELD_API_TOKEN
     printf '%s=%s\n' "${var}" "$(openssl rand -hex 32)" >> "${ENV_FILE}"
   fi
 done
+if ! grep -q '^MAILOX_SERVER_IPV6=' "${ENV_FILE}"; then
+  echo "MAILOX_SERVER_IPV6=" >> "${ENV_FILE}"
+fi
 if ! grep -q '^MXSHIELD_CLAMAV_ENABLED=' "${ENV_FILE}"; then
   echo "MXSHIELD_CLAMAV_ENABLED=false" >> "${ENV_FILE}"
 fi

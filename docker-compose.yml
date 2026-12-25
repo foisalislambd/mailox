@@ -55,6 +55,7 @@ services:
       MAILOX_ADMIN_EMAIL: ${MAILOX_ADMIN_EMAIL:-postmaster@example.com}
       MAILOX_ADMIN_PASSWORD: ${MAILOX_ADMIN_PASSWORD:-}
       MAILOX_PUBLIC_IP: ${MAILOX_PUBLIC_IP:-}
+      MAILOX_SERVER_IPV6: ${MAILOX_SERVER_IPV6:-}
       MAILOX_ENGINES_LIVE_MODE: "true"
       MAILOX_MXWIRE_SMTP_ADDR: mxwire:25
       # Provisioning sync: dovecrate accounts via its own DB, mxwire

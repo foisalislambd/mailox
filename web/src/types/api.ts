@@ -443,12 +443,14 @@ export interface DnsRecord {
   purpose: string;
   status: "ok" | "missing" | "mismatch" | "unknown";
   found: string[];
+  note?: string | null;
 }
 
 export interface DnsRecordsResponse {
   domain: string;
   hostname: string;
   public_ip?: string | null;
+  public_ipv6?: string | null;
   ptr_note: string;
   records: DnsRecord[];
 }
