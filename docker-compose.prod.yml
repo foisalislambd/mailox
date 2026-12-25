@@ -94,3 +94,11 @@ services:
         limits:
           cpus: "1.0"
           memory: 256M
+
+  cert-sync:
+    logging: *prod-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M

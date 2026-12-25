@@ -14,7 +14,7 @@ Repeated failed logins (panel, IMAP, SMTP submission) feed a guard that bans off
 ## TLS
 
 - Panel: Let's Encrypt via Traefik, HTTP redirects to HTTPS, HSTS-friendly headers.
-- Mail: STARTTLS on 587/143, implicit TLS on 465/993/995. Replace the installer's self-signed mail certificate with a real one for your hostname.
+- Mail: STARTTLS on 587/143, implicit TLS on 465/993/995, presenting the same Let's Encrypt certificate as the panel — the `cert-sync` sidecar copies it from Traefik's ACME store into the certs volume on issuance/renewal and the engines restart to load it. The installer's self-signed certificate is only a fallback until first issuance.
 - Outbound: TLS policy, MTA-STS and TLS-RPT supported; DANE where DNSSEC is available.
 
 ## Secrets

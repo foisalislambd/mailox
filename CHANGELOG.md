@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Mail ports now present the panel's Let's Encrypt certificate: new
+  `cert-sync` compose sidecar (`deploy/sync-mail-cert.py`) copies the
+  mail hostname's certificate from Traefik's ACME store into the
+  shared certs volume on first issuance and every renewal
+  (`fullchain.pem` 0644 / `privkey.pem` 0600, uid 10001), and the new
+  `mailox-cert-restart.path` host watcher gracefully restarts
+  mxwire + dovecrate to load it. The installer's self-signed
+  certificate is now only a fallback until first issuance. Re-run
+  `deploy/install.sh` once on existing installs to add the watcher
+  units, then `docker compose up -d`.
+
 ## 0.2.4 — admin drawer/modal popup fix
 
 - Fixed admin edit popups (mailbox drawer, add/edit mailbox, domain and

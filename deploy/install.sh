@@ -120,7 +120,11 @@ set -a; . "${ENV_FILE}"; set +a
 mkdir -p "${INSTALL_DIR}/config/tls" "${INSTALL_DIR}/config/proxy" "${INSTALL_DIR}/config/dkim"
 chmod 700 "${INSTALL_DIR}/config/dkim"
 if [[ ! -f "${INSTALL_DIR}/config/tls/fullchain.pem" ]]; then
-  log "Generating self-signed mail TLS certificate for ${HOSTNAME}..."
+  # Fallback only: once Traefik issues the Let's Encrypt certificate
+  # for ${HOSTNAME}, the cert-sync sidecar replaces this in the certs
+  # volume so mail ports (25/465/587/143/993/995) present the real
+  # certificate too, and keeps it renewed.
+  log "Generating self-signed fallback mail TLS certificate for ${HOSTNAME}..."
   openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
     -keyout "${INSTALL_DIR}/config/tls/privkey.pem" \
     -out "${INSTALL_DIR}/config/tls/fullchain.pem" \
@@ -240,6 +244,15 @@ for f in "${INSTALL_DIR}/config/mxwire.toml.template" "${INSTALL_DIR}/config/mxw
   fi
 done
 touch "${INSTALL_DIR}/config/.restart-engines"
+# cert-sync flag: the sidecar touches this file after installing a new
+# Let's Encrypt certificate into the certs volume; the
+# mailox-cert-restart.path unit then restarts mxwire+dovecrate so the
+# mail ports load it. Create dir+file here so the compose bind mount
+# does not create a root-owned directory on first up.
+mkdir -p "${INSTALL_DIR}/config/cert-sync"
+touch "${INSTALL_DIR}/config/cert-sync/.restart-engines-tls"
+chmod 755 "${INSTALL_DIR}/config/cert-sync"
+chmod 644 "${INSTALL_DIR}/config/cert-sync/.restart-engines-tls"
 # The mailox container runs as uid/gid 10001 and must write the config dir
 # (mxwire.toml rename, DKIM keys, restart file) and read the template.
 # Backup reads the whole config dir as uid 10001; proxy/tls must be readable
@@ -269,27 +282,36 @@ if [[ -f ./deploy/restart-engines.sh ]]; then
   cp ./deploy/restart-engines.sh "${INSTALL_DIR}/restart-engines.sh"
   chmod 750 "${INSTALL_DIR}/restart-engines.sh"
 fi
+if [[ -f ./deploy/restart-engines-tls.sh ]]; then
+  cp ./deploy/restart-engines-tls.sh "${INSTALL_DIR}/restart-engines-tls.sh"
+  chmod 750 "${INSTALL_DIR}/restart-engines-tls.sh"
+fi
 if command -v systemctl >/dev/null 2>&1 && [[ -d /etc/systemd/system && -w /etc/systemd/system ]]; then
-  for unit in mailox-engine-restart.path mailox-engine-restart.service; do
+  for unit in mailox-engine-restart.path mailox-engine-restart.service \
+              mailox-cert-restart.path mailox-cert-restart.service; do
     sed -e "s|/opt/mailox-src|${COMPOSE_DIR}|g" \
         -e "s|/opt/mailox|${INSTALL_DIR}|g" \
         "./deploy/systemd/${unit}" > "/etc/systemd/system/${unit}"
   done
   systemctl daemon-reload
-  if systemctl enable --now mailox-engine-restart.path >/dev/null 2>&1; then
-    log "Installed + enabled mailox-engine-restart.path (compose dir: ${COMPOSE_DIR})."
+  if systemctl enable --now mailox-engine-restart.path mailox-cert-restart.path >/dev/null 2>&1; then
+    log "Installed + enabled mailox-engine-restart.path + mailox-cert-restart.path (compose dir: ${COMPOSE_DIR})."
   else
-    log "WARNING: installed mailox-engine-restart units but enabling failed;"
-    log "         run: systemctl enable --now mailox-engine-restart.path"
+    log "WARNING: installed mailox restart units but enabling failed;"
+    log "         run: systemctl enable --now mailox-engine-restart.path mailox-cert-restart.path"
   fi
 else
-  log "NOTE: systemd not available/writable — engine restart watcher not installed."
-  log "      After provisioning changes, restart manually:"
+  log "NOTE: systemd not available/writable — engine restart watchers not installed."
+  log "      After provisioning changes or a certificate renewal, restart manually:"
   log "      docker compose --env-file ${ENV_FILE} -f docker-compose.yml restart mxwire dovecrate"
-  log "      (or install deploy/systemd/mailox-engine-restart.{path,service} yourself)"
+  log "      (or install deploy/systemd/mailox-{engine,cert}-restart.{path,service} yourself;"
+  log "       cert-sync still installs renewed certificates into the certs volume,"
+  log "       they take effect at the next engine restart)"
 fi
 
 log "Panel: https://${HOSTNAME} (DNS A record -> this server; certificate is automatic)."
+log "Mail ports share that Let's Encrypt certificate via the cert-sync sidecar"
+log "(self-signed fallback only until first issuance; renewals restart the engines)."
 
 cat <<EOF
 

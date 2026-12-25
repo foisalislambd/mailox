@@ -13,7 +13,7 @@ mailox --config mailox.toml doctor
 
 - DNS: `dig +short mail.example.com A` must return your server IP. A proxied (orange-cloud) record or stale cache is the usual cause; wait for propagation or flush DNS.
 - Ports 80/443 open? Proxy container healthy? `docker logs mailox-proxy`.
-- Certificate warning: Let's Encrypt needs the A record pointing at the server and port 80 reachable; until then a self-signed fallback is served.
+- Certificate warning: Let's Encrypt needs the A record pointing at the server and port 80 reachable; until then a self-signed fallback is served. If the panel shows a real certificate but mail clients still warn, check `docker logs mailox-cert-sync` (it installs the panel certificate into the certs volume) and that `mailox-cert-restart.path` is enabled (`systemctl status mailox-cert-restart.path`) so engines restart to load it; without systemd, run `docker compose restart mxwire dovecrate` once.
 
 ## Mail does not arrive
 

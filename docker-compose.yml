@@ -7,7 +7,10 @@ services:
   init-perms:
     image: alpine:3.21
     container_name: mailox-init-perms
-    command: ["sh", "-c", "cp -n /vol/config/tls/fullchain.pem /vol/config/tls/privkey.pem /vol/certs/ 2>/dev/null; chown -R 10001:10001 /vol/certs /vol/maildir /vol/dav /vol/backups /vol/data /vol/mxwire 2>/dev/null; chmod 755 /vol/certs /vol/maildir /vol/dav; echo init-perms-done"]
+    # cp -n: seed the self-signed fallback only when the volume has no
+    # certificate yet; never clobber a Let's Encrypt cert that the
+    # cert-sync sidecar installed (see service 10 below).
+    command: ["sh", "-c", "cp -n /vol/config/tls/fullchain.pem /vol/config/tls/privkey.pem /vol/certs/ 2>/dev/null; chown -R 10001:10001 /vol/certs /vol/maildir /vol/dav /vol/backups /vol/data /vol/mxwire 2>/dev/null; chmod 755 /vol/certs /vol/maildir /vol/dav; chmod 644 /vol/certs/fullchain.pem 2>/dev/null; chmod 600 /vol/certs/privkey.pem 2>/dev/null; echo init-perms-done"]
     volumes:
       - mailox_certs:/vol/certs
       - dovecrate_maildir:/vol/maildir
@@ -365,6 +368,46 @@ services:
       timeout: 5s
       start_period: 10s
       retries: 3
+
+  # 10. cert-sync — share Traefik's Let's Encrypt certificate with the
+  # mail ports. Traefik stores ACME certs in the letsencrypt volume;
+  # mxwire/dovecrate read /etc/mailox/certs/{fullchain,privkey}.pem
+  # from the certs volume (self-signed fallback seeded by init-perms
+  # until first issuance). This sidecar copies the mail hostname's
+  # certificate across on issuance and every renewal, then touches
+  # config/cert-sync/.restart-engines-tls so the host watcher
+  # (mailox-cert-restart.path, installed by deploy/install.sh)
+  # gracefully restarts the engines to load it. No network, no docker
+  # socket, read-only rootfs; root only to chown the cert files to
+  # uid/gid 10001 (fullchain 0644, privkey 0600).
+  cert-sync:
+    image: python:3.13-alpine
+    container_name: mailox-cert-sync
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    read_only: true
+    network_mode: "none"
+    depends_on:
+      init-perms:
+        condition: service_completed_successfully
+    environment:
+      MAILOX_HOSTNAME: ${MAILOX_HOSTNAME:-mail.example.com}
+      MAILOX_CERT_SYNC_INTERVAL: ${MAILOX_CERT_SYNC_INTERVAL:-60}
+    command: ["python3", "/scripts/sync-mail-cert.py", "--loop"]
+    volumes:
+      - mailox_letsencrypt:/letsencrypt:ro
+      - mailox_certs:/certs
+      - ./deploy/sync-mail-cert.py:/scripts/sync-mail-cert.py:ro
+      # Only the flag directory, not the whole config tree (which
+      # holds DKIM keys and engine configs with database passwords).
+      - ${MAILOX_CONFIG_DIR:-/opt/mailox/config}/cert-sync:/flag
 
 networks:
   mailox_edge:
