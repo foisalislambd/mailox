@@ -14,6 +14,26 @@
 - **Built-in TLS & client setup** — ACME HTTP-01/DNS-01 certificate lifecycle, dynamic SNI, Apple `mobileconfig`, Thunderbird Autoconfig, and Outlook Autodiscover.
 - **Security & reliability** — Argon2id password hashing, TOTP/WebAuthn MFA, OIDC/OAuth2, DKIM key generation (Ed25519 / RSA), brute-force guard, Prometheus metrics, and verified `tar.gz` backup/restore.
 
+## Screenshots
+
+The panel is served at your mail hostname (for example `https://mail.example.com`), responsive on desktop and mobile, with light and dark themes.
+
+| Overview (light) | Overview (dark) |
+| --- | --- |
+| ![Overview, desktop light](docs/screenshots/overview-desktop-light.png) | ![Overview, desktop dark](docs/screenshots/overview-desktop-dark.png) |
+
+| DNS records | Mailboxes |
+| --- | --- |
+| ![DNS records with live check](docs/screenshots/dns-desktop-light.png) | ![Mailbox management](docs/screenshots/mailboxes-desktop-light.png) |
+
+| Webmail (desktop) | Settings |
+| --- | --- |
+| ![Webmail, desktop](docs/screenshots/webmail-desktop-light.png) | ![Settings](docs/screenshots/settings-desktop-light.png) |
+
+| Login | Overview (mobile) | Webmail (mobile) |
+| --- | --- | --- |
+| ![Login](docs/screenshots/login-desktop-light.png) | ![Overview, mobile](docs/screenshots/overview-mobile-light.png) | ![Webmail, mobile](docs/screenshots/webmail-mobile-light.png) |
+
 ## Quick Start
 
 ### 1. Run the Full Mailox Stack with Docker Compose (Recommended)
