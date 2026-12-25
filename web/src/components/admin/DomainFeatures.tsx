@@ -232,7 +232,7 @@ export function DomainFeatures({ domain, store }: { domain: Domain; store: Mailo
       </div>
 
       {editOpen && (
-        <div className="fixed inset-0 z-40 flex items-stretch justify-center bg-black/40 backdrop-blur-[1px] sm:items-center sm:p-4" onClick={() => setEditOpen(false)}>
+        <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/40 backdrop-blur-[1px] sm:items-center sm:p-4" onClick={() => setEditOpen(false)}>
           <form
             onSubmit={saveDomain}
             onClick={(e) => e.stopPropagation()}

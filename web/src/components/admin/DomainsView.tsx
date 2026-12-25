@@ -379,7 +379,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
       </section>
 
       {modalOpen && (
-        <div className="fixed inset-0 z-40 flex items-stretch justify-center bg-black/40 backdrop-blur-[1px] sm:items-center sm:p-4" onClick={() => setModalOpen(false)}>
+        <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/40 backdrop-blur-[1px] sm:items-center sm:p-4" onClick={() => setModalOpen(false)}>
           <div className="max-h-full w-full max-w-md overflow-y-auto border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-lg sm:max-h-[90vh] sm:rounded-xl sm:p-5" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">Add Domain · Step {step}/3</h2>
