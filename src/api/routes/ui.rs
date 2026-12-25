@@ -367,14 +367,13 @@ fn webmail_ui_embedded(state: &AppState) -> Response {
 /// Unlike `AuthenticatedAdmin` (admin sessions + API keys only), this also
 /// accepts a *mailbox* session from `POST /api/v1/auth/login`, which is who
 /// actually uses webmail. The session carries only the username — there is
-/// no plaintext mailbox password available here, and none is needed: the
-/// internal engines (dovecrate JMAP on :8081, davbay DAV on :8082) take no
-/// per-user credential from mailox's own clients either (see
-/// `core::clients::dovecrate` / `davbay`: JMAP calls identify the account
-/// via `accountId`, DAV via the principal path). They are internal-only
-/// services, so this proxy is the auth boundary: it authenticates the
-/// panel session, then pins every forwarded call to that user's own
-/// account/principal so one user cannot read another's mail or DAV data.
+/// no plaintext mailbox password available here, and none is needed:
+/// this proxy authenticates the panel session, pins every forwarded
+/// call to that user's own account/principal, and identifies to the
+/// internal engines with their shared service secrets (dovecrate JMAP
+/// Bearer secret with `X-Dovecrate-Account`; davbay DAV service token
+/// with `X-Davbay-Principal`). Direct DAV clients instead use HTTP Basic
+/// with the mailbox password / app password against davbay itself.
 #[derive(Debug, Clone)]
 struct WebmailUser {
     username: String,
@@ -740,7 +739,28 @@ async fn webmail_dav_forward(state: &AppState, user: &WebmailUser, dav: &Value) 
         state.config.engines.davbay_http_url.trim_end_matches('/'),
         raw_path
     );
-    let mut req = engine_client(state).request(method, &url);
+    // davbay requires auth on every DAV request; the panel session has
+    // no mailbox plaintext, so identify via the shared service token +
+    // the pinned principal (davbay impersonation). Without this every
+    // webmail calendar/contacts call 401'd.
+    let Some(service_token) = state
+        .config
+        .engines
+        .davbay_service_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    else {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "dav_service_token_missing",
+            "DAVBAY_SERVICE_TOKEN is not configured; webmail calendar/contacts cannot authenticate to davbay",
+        );
+    };
+    let mut req = engine_client(state)
+        .request(method, &url)
+        .header("X-Service-Token", service_token)
+        .header("X-Davbay-Principal", &mailbox.username);
     if let Some(ct) = dav.get("contentType").and_then(Value::as_str) {
         req = req.header(header::CONTENT_TYPE, ct);
     }

@@ -11,7 +11,7 @@ pub mod state;
 use axum::{
     extract::DefaultBodyLimit,
     middleware as axum_mw,
-    routing::{delete, get, patch, post},
+    routing::{any, delete, get, patch, post},
     Router,
 };
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
@@ -334,11 +334,11 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/.well-known/caldav",
-            get(routes::autodiscover::dav_well_known),
+            any(routes::autodiscover::dav_well_known),
         )
         .route(
             "/.well-known/carddav",
-            get(routes::autodiscover::dav_well_known),
+            any(routes::autodiscover::dav_well_known),
         )
         .route("/tls-rpt/report", post(routes::platform::tls_rpt_report))
         .route(

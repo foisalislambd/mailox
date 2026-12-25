@@ -180,6 +180,18 @@ EOF2
 cat > "${INSTALL_DIR}/config/proxy/dynamic.yml" <<EOF2
 http:
   routers:
+    # CalDAV/CardDAV: public /dav + RFC 6764 discovery go straight to
+    # davbay (HTTP Basic mailbox/app-password auth there). Without this
+    # router every /dav request hit mailox, which has no /dav route
+    # (404), and clients could never reach their calendars/contacts.
+    davbay-https:
+      rule: "Host(\`${HOSTNAME}\`) && (PathPrefix(\`/dav\`) || Path(\`/.well-known/caldav\`) || Path(\`/.well-known/carddav\`))"
+      entryPoints: ["websecure"]
+      service: davbay
+      middlewares: ["strip-dav-service-headers"]
+      priority: 100
+      tls:
+        certResolver: letsencrypt
     mailox-https:
       rule: "Host(\`${HOSTNAME}\`)"
       entryPoints: ["websecure"]
@@ -214,11 +226,24 @@ http:
       redirectScheme:
         scheme: https
         permanent: true
+    # Never let a public client present davbay's internal service
+    # credentials: strip them at the edge (empty value removes the
+    # header). Only mailox's webmail proxy, on the internal network,
+    # may use X-Service-Token + X-Davbay-Principal impersonation.
+    strip-dav-service-headers:
+      headers:
+        customRequestHeaders:
+          X-Service-Token: ""
+          X-Davbay-Principal: ""
   services:
     mailox:
       loadBalancer:
         servers:
           - url: "http://mailox:8080"
+    davbay:
+      loadBalancer:
+        servers:
+          - url: "http://davbay:8082"
 EOF2
 # --- Provisioning sync (mxwire config regeneration + restart watcher) ---
 # Mailox regenerates mxwire.toml from mxwire.toml.template (preserving

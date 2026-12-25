@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.13 — CalDAV/CardDAV public path fixed
+
+- Traefik now routes `https://<mail-host>/dav/*` and
+  `/.well-known/caldav|carddav` to davbay (previously every `/dav`
+  request hit mailox and 404'd). Internal service headers are stripped
+  at the edge so public clients cannot impersonate a principal.
+- `/.well-known/caldav|carddav` on mailox redirect to
+  `https://<configured-hostname>/dav/` instead of the placeholder
+  `mail.example.com`, and answer any method (clients PROPFIND them).
+- Webmail calendar/contacts proxy authenticates to davbay with the
+  service token + pinned principal (previously sent no credential and
+  every call 401'd).
+- davbay (0.2.2) accepts mailbox passwords and `dav` app passwords via
+  read-only mailox DB access (`DAVBAY_MAILOX_DATABASE_URL`, wired in
+  compose), honours inactive/DAV-disabled mailboxes, supports the
+  webmail impersonation headers, and implements principal DELETE for
+  mailbox deletion. Existing installs: re-run `deploy/install.sh` to
+  regenerate the Traefik dynamic config, then `docker compose up -d`.
+
 ## 0.2.12 — vacation/forwarding actually send; app passwords work on IMAP/POP3
 
 - Vacation auto-reply and mailbox forwarding now deliver. Root
