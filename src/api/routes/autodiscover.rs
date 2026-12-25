@@ -180,11 +180,22 @@ pub async fn outlook_autodiscover_json(
     )
 }
 
-/// RFC 6764 CalDAV/CardDAV discovery: redirect to the DAV service root.
+/// RFC 6764 CalDAV/CardDAV discovery: redirect to the DAV service root
+/// on this server's own mail hostname. (Previously this returned the
+/// `AutodiscoverConfig::default()` placeholder
+/// `https://mail.example.com/dav`, because only `hostname` was ever
+/// overridden from config — every real deployment redirected clients
+/// to a domain it does not own.)
 pub async fn dav_well_known(State(state): State<AppState>) -> impl IntoResponse {
+    let host = state.config.server.hostname.trim().trim_end_matches('.');
+    let location = if host.is_empty() {
+        "/dav/".to_string()
+    } else {
+        format!("https://{host}/dav/")
+    };
     (
         StatusCode::MOVED_PERMANENTLY,
-        [(header::LOCATION, state.autodiscover.dav_url.clone())],
+        [(header::LOCATION, location)],
         "",
     )
 }
