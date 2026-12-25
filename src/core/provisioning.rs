@@ -1437,7 +1437,6 @@ bind = "0.0.0.0:8081"
         let written = std::fs::read_to_string(&config_path).expect("config written");
         assert!(written.contains("alice@example.com"));
         assert!(restart_path.is_file());
-        let first_stamp = std::fs::read_to_string(&restart_path).expect("stamp");
 
         // Regression (bind-mount inode pinning): a changed render must
         // rewrite the SAME inode, or the mxwire container's single-file
@@ -1473,13 +1472,14 @@ bind = "0.0.0.0:8081"
         }
 
         // Identical state: no rewrite, no new restart request.
+        let stamp_before_noop = std::fs::read_to_string(&restart_path).expect("stamp");
         let outcome = provisioner
             .sync_mxwire(&sample_state())
             .expect("sync again");
         assert!(!outcome.changed && !outcome.restart_requested);
         assert_eq!(
             std::fs::read_to_string(&restart_path).expect("stamp"),
-            first_stamp
+            stamp_before_noop
         );
     }
 }
