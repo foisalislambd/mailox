@@ -123,6 +123,9 @@ export default function DnsView({ store }: { store: MailoxStore }) {
               {data.public_ip && (
                 <> · IP <span className="font-mono font-semibold text-[var(--text-primary)]">{data.public_ip}</span></>
               )}
+              {data.public_ipv6 && (
+                <> · IPv6 <span className="font-mono font-semibold text-[var(--text-primary)]">{data.public_ipv6}</span></>
+              )}
               {" "}· {okCount}/{data.records.length} OK
             </span>
           )}
@@ -203,7 +206,10 @@ export default function DnsView({ store }: { store: MailoxStore }) {
                           {rec.required ? "Required" : "Optional"}
                         </span>
                       </td>
-                      <td className="max-w-[220px] px-3 py-3 text-[var(--text-secondary)]">{rec.purpose}</td>
+                      <td className="max-w-[220px] px-3 py-3 text-[var(--text-secondary)]">
+                        {rec.purpose}
+                        {rec.note && <InfoTip label={`About ${rec.record_type} record`} text={rec.note} />}
+                      </td>
                       <td className="px-3 py-3">
                         <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize ${STATUS_STYLES[rec.status] ?? STATUS_STYLES.unknown}`}>
                           {rec.status}
@@ -218,11 +224,18 @@ export default function DnsView({ store }: { store: MailoxStore }) {
               </tbody>
             </table>
           </div>
-          {data.ptr_note && (
-            <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3.5 sm:px-5 text-xs text-amber-800 dark:text-amber-200">
-              <span className="font-semibold">PTR / reverse DNS:</span> {data.ptr_note}
-            </div>
-          )}
+          {(() => {
+            const ptr = data.records.find((r) => r.record_type === "PTR" && r.required);
+            if (!ptr || ptr.status === "ok") return null;
+            return (
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3.5 sm:px-5 text-xs text-amber-800 dark:text-amber-200">
+                <span className="font-semibold">PTR / reverse DNS:</span>{" "}
+                current <span className="font-mono break-all">{ptr.found[0] ?? "not set"}</span>
+                {" "}→ should be <span className="font-mono break-all">{ptr.value}</span>.{" "}
+                {ptr.note ?? data.ptr_note}
+              </div>
+            );
+          })()}
         </>
       ) : null}
     </div>

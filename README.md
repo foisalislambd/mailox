@@ -74,7 +74,7 @@ The panel DNS page is the source of truth; in short, per domain:
 | TXT | `mailox._domainkey` | DKIM value shown by the panel |
 | TXT | `_dmarc` | `v=DMARC1; p=quarantine; rua=mailto:dmarc@example.com; adkim=s; aspf=s` |
 | CNAME | `autoconfig`, `autodiscover` | `mail.example.com` |
-| PTR | reverse | `mail.example.com` (set at your VPS provider) |
+| PTR | reverse of server IP | `mail.example.com` — set at your VPS/hosting provider panel (server > reverse DNS / rDNS), **not** in domain DNS; the panel DNS page checks it live |
 
 Plus SRV, MTA-STS and TLS-RPT records — see [DNS and certificates](docs/dns-and-certificates.md).
 
@@ -120,7 +120,7 @@ Guides: [Backup and restore](docs/backup-restore.md) · [Upgrading](docs/upgradi
 
 ## Status and honest limits
 
-Current release: **0.2.2**. The core flow — panel, login, DNS guidance, provisioning, DKIM signing, anti-spam, webmail, calendar/contacts, backup/restore — is implemented and live-tested. This is not 1.0.0 yet: some Mailcow-parity rows remain partial (for example ARC/SRS call-sites, greylist daemon wiring, per-user spam settings), tracked in the audit reports under `audit/` and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
+Current release: **0.2.3**. The core flow — panel, login, DNS guidance, provisioning, DKIM signing, anti-spam, webmail, calendar/contacts, backup/restore — is implemented and live-tested. This is not 1.0.0 yet: some Mailcow-parity rows remain partial (for example ARC/SRS call-sites, greylist daemon wiring, per-user spam settings), tracked in the audit reports under `audit/` and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
 
 ## License
 

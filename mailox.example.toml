@@ -7,6 +7,8 @@ display_name = "Example Mailox Server"
 bind_http = "0.0.0.0:8080"
 bind_https = "0.0.0.0:8443"
 public_url = "https://mail.example.com"
+# public_ip = "203.0.113.10"        # DNS page A + PTR rows
+# server_ipv6 = "2001:db8::10"      # optional; blank = auto-detect, shows AAAA + IPv6 PTR rows
 admin_email = "postmaster@example.com"
 # Reverse proxies allowed to set X-Forwarded-For (Traefik on docker bridge)
 trusted_proxy_cidrs = ["127.0.0.1/32", "::1/128", "172.16.0.0/12"]

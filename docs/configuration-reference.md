@@ -31,7 +31,8 @@ Engine config files are generated — prefer changing settings in the panel/API;
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Database credentials |
 | `VALKEY_PASSWORD` | Cache password |
 | `MAILOX_INSTALL_DIR` | Install directory (default `/opt/mailox`) |
-| `MAILOX_PUBLIC_IP` | Public IP override for DNS checks |
+| `MAILOX_PUBLIC_IP` | Public IPv4 shown on the DNS page (A + PTR rows) |
+| `MAILOX_SERVER_IPV6` | Public IPv6; blank = auto-detect. When known, DNS page shows optional AAAA + IPv6 PTR rows |
 | `MAILOX_BACKUP_PASSPHRASE` | Optional backup encryption passphrase |
 | `RUST_LOG` | Log level |
 

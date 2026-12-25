@@ -37,6 +37,9 @@ pub struct DnsRecord {
     pub status: String,
     /// Values currently found in public DNS.
     pub found: Vec<String>,
+    /// Extra guidance (e.g. PTR is set at the VPS provider, not domain DNS).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -45,6 +48,8 @@ pub struct DnsRecordsResponse {
     pub hostname: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub public_ip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub public_ipv6: Option<String>,
     pub records: Vec<DnsRecord>,
     /// PTR is set at the VPS provider, not in domain DNS.
     pub ptr_note: String,
@@ -67,7 +72,30 @@ fn rec(
         purpose: purpose.into(),
         status: "unknown".into(),
         found: Vec::new(),
+        note: None,
     }
+}
+
+/// `178.18.243.148` -> `148.243.18.178.in-addr.arpa`.
+pub fn reverse_ipv4_name(ip: &str) -> Option<String> {
+    let octets: Vec<&str> = ip.trim().split('.').collect();
+    if octets.len() != 4 || octets.iter().any(|o| o.parse::<u8>().is_err()) {
+        return None;
+    }
+    Some(format!(
+        "{}.{}.{}.{}.in-addr.arpa",
+        octets[3], octets[2], octets[1], octets[0]
+    ))
+}
+
+/// IPv6 -> nibble-reversed `ip6.arpa` name.
+pub fn reverse_ipv6_name(ip: &std::net::Ipv6Addr) -> String {
+    let mut nibbles: Vec<String> = Vec::with_capacity(32);
+    for byte in ip.octets().iter().rev() {
+        nibbles.push(format!("{:x}", byte & 0x0f));
+        nibbles.push(format!("{:x}", byte >> 4));
+    }
+    format!("{}.ip6.arpa", nibbles.join("."))
 }
 
 /// Build the expected record set for `domain` served by `hostname`.
@@ -76,6 +104,7 @@ pub fn expected_records(
     domain: &str,
     hostname: &str,
     public_ip: Option<&str>,
+    server_ipv6: Option<&str>,
     dkim: &[(String, String)],
 ) -> Vec<DnsRecord> {
     let domain = domain.trim_end_matches('.').to_ascii_lowercase();
@@ -106,6 +135,70 @@ pub fn expected_records(
             "SPF: only this server may send mail for the domain",
         ),
     ];
+    // HELO/EHLO SPF: TXT on the mail hostname itself. Fixes
+    // SPF_HELO_NONE in spam checks (mail-tester etc.).
+    let mut helo_spf = rec(
+        "TXT",
+        hostname.clone(),
+        "v=spf1 a -all".into(),
+        None,
+        false,
+        "SPF for the mail hostname (HELO/EHLO identity)",
+    );
+    helo_spf.note = Some(
+        "Recommended. Receiving servers check SPF for the HELO hostname too; without this TXT record on the mail subdomain they report SPF_HELO_NONE."
+            .into(),
+    );
+    out.push(helo_spf);
+    // PTR / reverse DNS: checked live, but set at the VPS/hosting
+    // provider panel — it cannot be published in domain DNS.
+    let ptr_name = public_ip
+        .and_then(reverse_ipv4_name)
+        .unwrap_or_else(|| "<server public IP>".into());
+    let mut ptr = rec(
+        "PTR",
+        ptr_name,
+        hostname.clone(),
+        None,
+        true,
+        "PTR / reverse DNS for the server IP",
+    );
+    ptr.note = Some(
+        "Set at your VPS/hosting provider panel (server > reverse DNS / rDNS), not in domain DNS. The value must be the mail hostname."
+            .into(),
+    );
+    out.push(ptr);
+    // Mailcow-style: only when a server IPv6 is known, also show the
+    // optional AAAA + IPv6 PTR rows. Mail works fine without them;
+    // publish all of AAAA + IPv6 PTR + SPF together or none.
+    if let Some(ipv6) = server_ipv6.and_then(|v| v.trim().parse::<std::net::Ipv6Addr>().ok()) {
+        let mut aaaa = rec(
+            "AAAA",
+            hostname.clone(),
+            ipv6.to_string(),
+            None,
+            false,
+            "Mail host IPv6 address (optional)",
+        );
+        aaaa.note = Some(
+            "Optional. Only publish AAAA if IPv6 PTR (below) is also set and SPF covers IPv6 — a half-configured IPv6 setup hurts deliverability more than none."
+                .into(),
+        );
+        out.push(aaaa);
+        let mut ptr6 = rec(
+            "PTR",
+            reverse_ipv6_name(&ipv6),
+            hostname.clone(),
+            None,
+            false,
+            "PTR / reverse DNS for the server IPv6 (optional)",
+        );
+        ptr6.note = Some(
+            "Optional. Set at your VPS/hosting provider panel (server > reverse DNS / rDNS for the IPv6 address), not in domain DNS. Needed together with AAAA + SPF for full IPv6 mail."
+                .into(),
+        );
+        out.push(ptr6);
+    }
     if dkim.is_empty() {
         out.push(rec(
             "TXT",
@@ -221,7 +314,10 @@ pub fn evaluate(record: &DnsRecord, found: &[String]) -> &'static str {
             // accept when the identifying prefix and key material match.
             "TXT" => {
                 if expected.starts_with("v=spf1") {
-                    f.starts_with("v=spf1") && f.contains("mx")
+                    f.starts_with("v=spf1")
+                        && f.split_whitespace().any(|t| {
+                            t == "mx" || t == "a" || t.starts_with("ip4:") || t.starts_with("ip6:")
+                        })
                 } else if expected.starts_with("v=dmarc1") {
                     f.starts_with("v=dmarc1")
                 } else if expected.starts_with("v=stsv1") {
@@ -235,6 +331,10 @@ pub fn evaluate(record: &DnsRecord, found: &[String]) -> &'static str {
                 } else {
                     f == expected
                 }
+            }
+            "AAAA" => {
+                let parse = |v: &str| v.parse::<std::net::Ipv6Addr>().ok();
+                parse(&f).is_some() && parse(&f) == parse(&expected)
             }
             _ => f == expected,
         }
@@ -250,17 +350,21 @@ pub fn evaluate(record: &DnsRecord, found: &[String]) -> &'static str {
 
 const QTYPE_A: u16 = 1;
 const QTYPE_CNAME: u16 = 5;
+const QTYPE_PTR: u16 = 12;
 const QTYPE_MX: u16 = 15;
 const QTYPE_TXT: u16 = 16;
 const QTYPE_SRV: u16 = 33;
+const QTYPE_AAAA: u16 = 28;
 
 fn qtype_of(record_type: &str) -> Option<u16> {
     match record_type {
         "A" => Some(QTYPE_A),
         "CNAME" => Some(QTYPE_CNAME),
+        "PTR" => Some(QTYPE_PTR),
         "MX" => Some(QTYPE_MX),
         "TXT" => Some(QTYPE_TXT),
         "SRV" => Some(QTYPE_SRV),
+        "AAAA" => Some(QTYPE_AAAA),
         _ => None,
     }
 }
@@ -350,7 +454,12 @@ pub fn parse_answers(buf: &[u8], qtype: u16) -> Vec<String> {
                     buf[rdata + 2],
                     buf[rdata + 3]
                 )),
-                QTYPE_CNAME => read_name(buf, rdata).map(|(n, _)| n),
+                QTYPE_AAAA if rdlen == 16 => {
+                    let mut octets = [0u8; 16];
+                    octets.copy_from_slice(&buf[rdata..rdata + 16]);
+                    Some(std::net::Ipv6Addr::from(octets).to_string())
+                }
+                QTYPE_CNAME | QTYPE_PTR => read_name(buf, rdata).map(|(n, _)| n),
                 QTYPE_MX if rdlen > 2 => {
                     let pref = u16::from_be_bytes([buf[rdata], buf[rdata + 1]]);
                     read_name(buf, rdata + 2).map(|(n, _)| format!("{pref} {n}"))
@@ -412,6 +521,26 @@ async fn query_dns(name: &str, qtype: u16) -> Option<Vec<String>> {
     None
 }
 
+/// Auto-detect the server's global IPv6 (Mailcow detects externally;
+/// here the egress source address toward a public IPv6 resolver).
+/// Config MAILOX_SERVER_IPV6 overrides. None = hide IPv6 rows.
+async fn detect_server_ipv6() -> Option<String> {
+    let socket = UdpSocket::bind("[::]:0").await.ok()?;
+    socket.connect("[2606:4700:4700::1111]:53").await.ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    match ip {
+        std::net::IpAddr::V6(v6)
+            if !v6.is_loopback()
+                && !v6.is_unspecified()
+                && !v6.is_unique_local()
+                && !v6.is_unicast_link_local() =>
+        {
+            Some(v6.to_string())
+        }
+        _ => None,
+    }
+}
+
 pub async fn domain_dns_records(
     admin: AuthenticatedAdmin,
     State(state): State<AppState>,
@@ -434,11 +563,25 @@ pub async fn domain_dns_records(
         .collect();
     let hostname = state.config.server.hostname.clone();
     let public_ip = state.config.server.public_ip.clone();
-    let mut records = expected_records(&hosted.domain, &hostname, public_ip.as_deref(), &dkim);
+    let public_ipv6 = match state.config.server.server_ipv6.clone() {
+        Some(v) if v.trim().parse::<std::net::Ipv6Addr>().is_ok() => Some(v),
+        _ => detect_server_ipv6().await,
+    };
+    let mut records = expected_records(
+        &hosted.domain,
+        &hostname,
+        public_ip.as_deref(),
+        public_ipv6.as_deref(),
+        &dkim,
+    );
     // Check all records concurrently.
     let checks = records.iter().map(|r| {
         let name = r.name.clone();
-        let qtype = qtype_of(&r.record_type);
+        let qtype = if r.name.starts_with('<') {
+            None
+        } else {
+            qtype_of(&r.record_type)
+        };
         async move {
             match qtype {
                 Some(q) => query_dns(&name, q).await,
@@ -460,11 +603,12 @@ pub async fn domain_dns_records(
     }
     Ok(Json(DnsRecordsResponse {
         ptr_note: format!(
-            "Set PTR/rDNS for the server IP to {hostname} in the VPS provider panel (not in domain DNS)."
+            "Set PTR/rDNS for the server IP to {hostname} at your VPS/hosting provider panel (server > reverse DNS / rDNS), not in domain DNS."
         ),
         domain: hosted.domain,
         hostname,
         public_ip,
+        public_ipv6,
         records,
     }))
 }
@@ -492,6 +636,7 @@ mod tests {
             "tufily.com",
             "mail.tufily.com",
             Some("203.0.113.10"),
+            Some("2001:db8::10"),
             &[("mailox".into(), "v=DKIM1; k=ed25519; p=ABC123".into())],
         );
         let names: Vec<&str> = records.iter().map(|r| r.name.as_str()).collect();
@@ -504,11 +649,49 @@ mod tests {
         let mx = records.iter().find(|r| r.record_type == "MX").unwrap();
         assert_eq!(mx.value, "mail.tufily.com");
         assert_eq!(mx.priority, Some(10));
+        let ptr = records.iter().find(|r| r.record_type == "PTR").unwrap();
+        assert_eq!(ptr.name, "10.113.0.203.in-addr.arpa");
+        assert_eq!(ptr.value, "mail.tufily.com");
+        assert!(ptr
+            .note
+            .as_deref()
+            .unwrap()
+            .contains("VPS/hosting provider"));
+        assert_eq!(evaluate(ptr, &["mail.tufily.com.".into()]), "ok");
+        assert_eq!(
+            evaluate(ptr, &["vmi0000000.contaboserver.net".into()]),
+            "mismatch"
+        );
+        assert_eq!(evaluate(ptr, &[]), "missing");
+        assert_eq!(reverse_ipv4_name("not-an-ip"), None);
+        // IPv6 rows appear only when a server IPv6 is known, optional.
+        let aaaa = records.iter().find(|r| r.record_type == "AAAA").unwrap();
+        assert_eq!(aaaa.value, "2001:db8::10");
+        assert!(!aaaa.required);
+        assert_eq!(evaluate(aaaa, &["2001:0db8:0000::0010".into()]), "ok");
+        assert_eq!(evaluate(aaaa, &["2001:db8::99".into()]), "mismatch");
+        let ptr6 = records
+            .iter()
+            .filter(|r| r.record_type == "PTR")
+            .find(|r| r.name.ends_with(".ip6.arpa"))
+            .unwrap();
+        assert!(!ptr6.required);
+        assert_eq!(ptr6.value, "mail.tufily.com");
+        let no6 = expected_records("example.com", "mail.example.com", None, None, &[]);
+        assert!(no6.iter().all(|r| r.record_type != "AAAA"));
+        assert!(no6.iter().all(|r| !r.name.ends_with(".ip6.arpa")));
+        let helo = records
+            .iter()
+            .find(|r| r.record_type == "TXT" && r.name == "mail.tufily.com")
+            .unwrap();
+        assert_eq!(helo.value, "v=spf1 a -all");
+        assert_eq!(evaluate(helo, &["v=spf1 a -all".into()]), "ok");
+        assert_eq!(evaluate(helo, &[]), "missing");
     }
 
     #[test]
     fn evaluate_statuses() {
-        let records = expected_records("example.com", "mail.example.com", None, &[]);
+        let records = expected_records("example.com", "mail.example.com", None, None, &[]);
         let mx = records.iter().find(|r| r.record_type == "MX").unwrap();
         assert_eq!(evaluate(mx, &[]), "missing");
         assert_eq!(evaluate(mx, &["10 mail.example.com.".into()]), "ok");

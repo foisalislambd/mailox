@@ -31,6 +31,10 @@ pub struct ServerConfig {
     pub admin_email: String,
     /// Public IPv4 of this server, shown in the DNS records page (A record).
     pub public_ip: Option<String>,
+    /// Public IPv6 of this server (env MAILOX_SERVER_IPV6). When set — or
+    /// auto-detected — the DNS page also shows optional AAAA + IPv6 PTR
+    /// rows, Mailcow-style. None hides the IPv6 rows.
+    pub server_ipv6: Option<String>,
     /// CIDRs of reverse proxies (Traefik) whose X-Forwarded-For header is
     /// trusted for the real client IP. Direct peers outside these CIDRs
     /// cannot spoof their IP via forwarded headers.
@@ -52,6 +56,7 @@ impl Default for ServerConfig {
             public_url: "https://mail.example.com".to_string(),
             admin_email: "postmaster@example.com".to_string(),
             public_ip: None,
+            server_ipv6: None,
             trusted_proxy_cidrs: vec![
                 "127.0.0.1/32".to_string(),
                 "::1/128".to_string(),
@@ -475,6 +480,11 @@ impl MailoxConfig {
         if let Ok(v) = std::env::var("MAILOX_PUBLIC_IP") {
             if !v.is_empty() {
                 self.server.public_ip = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_SERVER_IPV6") {
+            if !v.is_empty() {
+                self.server.server_ipv6 = Some(v);
             }
         }
         if let Ok(v) = std::env::var("MAILOX_PUBLIC_URL") {

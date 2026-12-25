@@ -12,6 +12,7 @@ Replace `example.com` with your domain and `203.0.113.10` with your server IP.
 | MX | `@` | `10 mail.example.com` | Where inbound mail is delivered |
 | TXT | `@` | `v=spf1 mx -all` | SPF: only your MX may send for the domain |
 | TXT | `mailox._domainkey` | `v=DKIM1; k=ed25519; p=…` | DKIM public key — exact value from the panel/API after generating a key |
+| TXT | `mail` | `v=spf1 a -all` | SPF for the mail hostname (HELO/EHLO) — without it spam checks report SPF_HELO_NONE |
 | TXT | `_dmarc` | `v=DMARC1; p=quarantine; rua=mailto:dmarc@example.com; adkim=s; aspf=s` | DMARC policy + reports |
 | CNAME | `autoconfig` | `mail.example.com` | Thunderbird autoconfig |
 | CNAME | `autodiscover` | `mail.example.com` | Outlook autodiscover |
@@ -19,7 +20,7 @@ Replace `example.com` with your domain and `203.0.113.10` with your server IP.
 | SRV | `_submission._tcp` | `0 1 587 mail.example.com` | SMTP submission discovery |
 | TXT | `_mta-sts` | `v=STSv1; id=…` | MTA-STS policy id (panel shows the value) |
 | TXT | `_smtp._tls` | `v=TLSRPTv1; rua=mailto:tlsrpt@example.com` | TLS reporting |
-| PTR | (reverse) | `mail.example.com` | Set at your VPS provider, not in DNS panel |
+| PTR | `10.113.0.203.in-addr.arpa` (reverse of server IP) | `mail.example.com` | Reverse DNS — set at your VPS provider, not in domain DNS |
 
 Notes:
 
@@ -27,6 +28,33 @@ Notes:
 - If the domain already has an SPF record, merge into one TXT record — two SPF records break SPF.
 - DKIM: generate the key in the panel (or `POST /api/v1/dkim/{domain}/generate`), then publish the exact TXT value it shows. Selector is `mailox` by default.
 - Start DMARC with `p=none` if you want reports first, then move to `quarantine`/`reject`.
+
+## PTR / reverse DNS
+
+PTR is the one record you **cannot** add in your domain DNS panel
+(Cloudflare etc.). It belongs to the IP address, so only the VPS/hosting
+provider can set it:
+
+1. Open your provider panel (e.g. Contabo, Hetzner, DigitalOcean).
+2. Select the server / IP address.
+3. Find **Reverse DNS** (also called rDNS or PTR record).
+4. Set it to your mail hostname, e.g. `mail.example.com`, and save.
+
+The panel DNS page shows the PTR row with a live check: expected value,
+current value found, and ok / missing / mismatch status. Receiving servers
+check that PTR matches the hostname your server greets with — a provider
+default like `vmi1234567.contaboserver.net` hurts deliverability and can
+get mail rejected as spam. Propagation can take a few hours after saving.
+
+### IPv6 (optional, Mailcow-style)
+
+When a server IPv6 is known (`MAILOX_SERVER_IPV6`, or auto-detected), the
+DNS page also shows two **optional** rows: **AAAA** for the mail hostname
+and the **IPv6 PTR** (set at the provider panel like the IPv4 PTR). Mail
+works fine without IPv6. Publish AAAA + IPv6 PTR + SPF together or none —
+a half-configured IPv6 setup (AAAA published but PTR/SPF missing) hurts
+deliverability more than no IPv6 at all. Without a server IPv6 the rows
+are hidden.
 
 ## Certificates
 
