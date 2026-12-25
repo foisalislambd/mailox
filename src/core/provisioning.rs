@@ -23,7 +23,12 @@
 //!    whole `mxwire.toml` from a template, preserving non-managed sections
 //!    verbatim, then touches a restart-request file that a host systemd
 //!    path-unit watcher acts on (`deploy/systemd/mailox-engine-restart.*`).
-//!    No docker socket is mounted into mailox.
+//!    No docker socket is mounted into mailox. The config is rewritten
+//!    **in place** (same inode), never renamed over: compose bind-mounts
+//!    the single file into the mxwire container, and a rename would leave
+//!    that mount pinned to the old inode, so mxwire's SIGHUP reload would
+//!    keep reading the stale routing table (new mailboxes/aliases then
+//!    bounce `550 User unknown` until mxwire restarts).
 //!
 //! DKIM keys are exported to a shared directory for mxwire's `[dkim]`
 //! section. Mailox stores Ed25519 keys in a custom PEM wrapper
@@ -509,8 +514,9 @@ impl Provisioner {
     }
 
     /// Regenerate `mxwire.toml` from the template
-    /// (`MAILOX_MXWIRE_TEMPLATE_PATH`) plus `state`, write it atomically
-    /// to `MAILOX_MXWIRE_CONFIG_PATH` if changed, and touch the
+    /// (`MAILOX_MXWIRE_TEMPLATE_PATH`) plus `state`, write it in place
+    /// (same inode — see module docs) to `MAILOX_MXWIRE_CONFIG_PATH`
+    /// if changed, and touch the
     /// restart-request file (`MAILOX_ENGINE_RESTART_FILE`) so the host
     /// watcher restarts mxwire/dovecrate. Unchanged renders write nothing
     /// and request no restart. In disabled mode this is a warned no-op.
@@ -540,7 +546,7 @@ impl Provisioner {
                 restart_requested: false,
             });
         }
-        atomic_write(&config_path, rendered.as_bytes(), 0o600)?;
+        write_in_place(&config_path, rendered.as_bytes(), 0o600)?;
         self.request_engine_restart()?;
         tracing::info!(
             config = %config_path.display(),
@@ -782,6 +788,45 @@ pub fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
         let _ = dir.sync_all();
     }
     Ok(())
+}
+
+/// Write `bytes` to `path` **in place**, preserving the existing file's
+/// inode, creating parent directories. `mode` is applied on Unix.
+///
+/// This must be used for `mxwire.toml`: docker compose bind-mounts that
+/// single file into the mxwire container, and a bind mount is pinned to
+/// the inode that existed when the container started. An atomic
+/// temp-file + rename (see [`atomic_write`]) replaces the host file with
+/// a new inode that the container never sees, so mxwire's SIGHUP reload
+/// kept re-reading the stale routing table and new mailboxes/aliases
+/// bounced `550 5.1.1 User unknown in virtual mailbox table` until
+/// mxwire restarted and re-created the mount. Truncating and rewriting
+/// the same inode is visible through the mount immediately. The reload
+/// signal is only requested after this write completes (and the host
+/// watcher debounces), so mxwire never reloads a half-written file in
+/// normal operation. A not-yet-existing file is created atomically —
+/// there is no mount to preserve yet.
+pub fn write_in_place(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+    use std::io::{Seek, SeekFrom, Write};
+    if !path.exists() {
+        return atomic_write(path, bytes, mode);
+    }
+    let write = || -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new().write(true).open(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(bytes)?;
+        // Drop any tail of a longer previous render.
+        file.set_len(bytes.len() as u64)?;
+        file.sync_all()
+    };
+    write().map_err(|e| engine_err(&format!("write {} in place", path.display()), &e))
 }
 
 fn toml_string(value: &str) -> String {
@@ -1371,7 +1416,7 @@ bind = "0.0.0.0:8081"
     }
 
     #[test]
-    fn sync_mxwire_writes_atomically_and_touches_restart_file_once() {
+    fn sync_mxwire_writes_in_place_and_touches_restart_file_once() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let template_path = tmp.path().join("mxwire.toml.template");
         let config_path = tmp.path().join("mxwire.toml");
@@ -1393,6 +1438,39 @@ bind = "0.0.0.0:8081"
         assert!(written.contains("alice@example.com"));
         assert!(restart_path.is_file());
         let first_stamp = std::fs::read_to_string(&restart_path).expect("stamp");
+
+        // Regression (bind-mount inode pinning): a changed render must
+        // rewrite the SAME inode, or the mxwire container's single-file
+        // bind mount keeps serving the old routing table on SIGHUP and
+        // new mailboxes/aliases bounce 550 until mxwire restarts.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let inode_before = std::fs::metadata(&config_path).expect("meta").ino();
+            let mut grown = sample_state();
+            grown.mailboxes.push("dave@example.com".to_string());
+            let outcome = provisioner.sync_mxwire(&grown).expect("sync grown");
+            assert!(outcome.changed && outcome.restart_requested);
+            assert_eq!(
+                std::fs::metadata(&config_path).expect("meta").ino(),
+                inode_before,
+                "mxwire.toml inode must be preserved across provisioning syncs"
+            );
+            assert!(std::fs::read_to_string(&config_path)
+                .expect("config")
+                .contains("dave@example.com"));
+            // Restore the sample state for the no-op check below (also
+            // exercises shrinking the file in place).
+            let outcome = provisioner.sync_mxwire(&sample_state()).expect("sync back");
+            assert!(outcome.changed);
+            assert_eq!(
+                std::fs::metadata(&config_path).expect("meta").ino(),
+                inode_before
+            );
+            assert!(!std::fs::read_to_string(&config_path)
+                .expect("config")
+                .contains("dave@example.com"));
+        }
 
         // Identical state: no rewrite, no new restart request.
         let outcome = provisioner

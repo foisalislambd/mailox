@@ -250,7 +250,6 @@ hiding them; fixes are planned and this section will shrink as they land.
 
 | Issue | Detail |
 | --- | --- |
-| **New mailbox/alias not deliverable until mxwire restarts** | Creating a mailbox or alias works in the panel/API and IMAP/POP3/SMTP-auth work immediately, but inbound mail to it returns `550 5.1.1 User unknown` until mxwire fully restarts — the SIGHUP config reload does not reload the virtual mailbox/alias table |
 | **CalDAV/CardDAV public path broken** | `https://mail.example.com/dav/...` returns 404 and the webmail DAV proxy returns 401, so external calendar/contacts clients cannot sync yet; `/.well-known/caldav\|carddav` also redirect to a placeholder hostname |
 | **Vacation auto-reply not firing** | The setting saves and dovecrate logs the reply as scheduled, but no auto-reply is actually sent |
 | **Forwarding not firing** | The keep-copy arrives, but no forwarded copy is sent |
@@ -294,7 +293,7 @@ Legend: ✅ Works · 🟡 Partial · ❌ Missing · ➕ mailox ahead here.
 | BIMI | ➕ 🟡 record/selector/SVG validation | ❌ not in Mailcow core |
 | Sieve filters | ✅ panel CRUD + ManageSieve, core extension set | ✅ Pigeonhole, full extension set |
 | Vacation / forwarding | 🟡 configurable, but neither fired in live v0.2.10 testing (fix planned) | ✅ works |
-| Aliases, catch-all, domain aliases, temp aliases | 🟡 all supported, temp aliases first-class; new alias/mailbox inbound needs an mxwire restart (fix planned) | ✅ aliases/catch-all/domain aliases, temporary aliases |
+| Aliases, catch-all, domain aliases, temp aliases | 🟡 all supported, temp aliases first-class; new alias/mailbox inbound works immediately (SIGHUP routing reload) | ✅ aliases/catch-all/domain aliases, temporary aliases |
 | Fail2ban / rate limiting | 🟡 panel/API bans + SMTP rate limits; no firewall (netfilter) bans yet | ✅ netfilter fail2ban |
 | 2FA TOTP / WebAuthn | ✅ both real, recovery codes included | ✅ TOTP + WebAuthn/YubiKey OTP |
 | App passwords | 🟡 work for SMTP, rejected by IMAP in v0.2.10 (fix planned) | ✅ work for mail protocols |
