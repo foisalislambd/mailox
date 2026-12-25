@@ -140,6 +140,54 @@ Dual DKIM earned its keep in this test: mail-tester passed the Ed25519
 signature, Gmail passed the RSA signature (Google does not verify Ed25519).
 Either signature alone would have failed somewhere.
 
+### Why did the invoice mail land in spam?
+
+Because **authentication passing is necessary, not sufficient.** SPF, DKIM
+and DMARC prove the mail really came from your domain; they do not prove
+recipients want it. Gmail also weighs sender reputation, message content
+and recipient engagement — and on those, a brand-new domain starts at zero.
+
+The evidence from this test points at reputation + content, not a server
+bug: earlier the same day a plain mail from the same domain landed in the
+Gmail **inbox**, while the invoice mail went to **spam** with
+`spf=pass`, `dkim=pass` and `dmarc=pass`. What was different:
+
+- **New domain, new IP, no sending history.** `tufily.com` had essentially
+  never sent mail before this test, so Gmail had no positive reputation to
+  go on. This is the classic cold-sender pattern.
+- **Invoice-style content.** "Invoice/payment" wording, a money amount, a
+  PDF attachment and a large inline image with little text — the same
+  image-heavy shape mail-tester deducted for (`HTML_IMAGE_ONLY`). Phishing
+  mail imitates invoices constantly, so filters treat the pattern harshly
+  from unknown senders.
+- **No prior engagement.** The recipient had never received, opened,
+  replied to or saved mail from this sender before.
+
+How to avoid it on your own server (general guidance; inbox placement is
+never guaranteed by any mail server):
+
+- **Warm up gradually.** Start with small volumes to real recipients who
+  expect your mail. Ask early recipients to mark "Not spam", reply, and add
+  you to their contacts — that engagement is what builds reputation.
+- **Keep authentication perfect** — SPF, DKIM, DMARC and matching PTR/HELO,
+  which mailox sets up and checks on the DNS page. It will not rescue a
+  cold domain by itself, but failing it makes everything worse.
+- **Write lean invoice mail.** More real text than image, a small or no
+  inline logo (with alt text), a plain-text alternative part, links only
+  to your own domain, no URL shorteners, no ALL-CAPS or hype subject lines.
+- **Send consistently** from the same domain/addresses, keep bounce and
+  complaint rates low, never send to bought or scraped lists, and use a
+  separate subdomain for bulk/marketing mail so it cannot poison your
+  transactional reputation.
+- **Watch the signals.** Publish DMARC and actually read the aggregate
+  reports (create the `dmarc@` mailbox the record points at — see Known
+  issues), and check Google Postmaster Tools once you send real volume.
+
+Expect placement to improve as the domain builds history. Until then,
+invoice-style mail from a fresh domain landing in spam is normal behaviour
+for Gmail, not a sign your server is misconfigured — the 10/10 plain-mail
+score and all-pass authentication above are the parts mailox controls.
+
 ### Attachments
 
 Self-sent and fetched back over IMAP; every received file was
