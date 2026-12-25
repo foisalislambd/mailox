@@ -10,7 +10,6 @@ use crate::core::{config::TlsConfig, MailoxError, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use ed25519_dalek::{Signer, SigningKey};
-use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -115,7 +114,7 @@ impl AcmeClient {
         Self {
             directory_url: directory_url.into(),
             contact_email,
-            account_key: SigningKey::generate(&mut OsRng),
+            account_key: SigningKey::generate(&mut rsa::rand_core::UnwrapErr(getrandom::SysRng)),
             challenges,
             http,
         }

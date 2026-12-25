@@ -6,11 +6,10 @@ use crate::core::{
         validate_domain_name, validate_local_part, AdminUser, Alias, ApiKey, AppPassword,
         AuditLogEntry, BccMap, CreateAlias, CreateDomain, CreateDomainAlias, CreateMailbox,
         CreateSieveFilter, DkimKey, Domain, DomainAlias, ForwardingHost, Mailbox,
-        MailboxForwarding, MtaStsPolicy, OAuth2AuthCode, OAuth2Client, OAuth2Token,
-        QuarantineItem, RateLimitRule, RecipientMap, RelayHost, Session, SieveFilter,
-        SpamPolicy, TlsPolicy, TotpEnrollment, TransportMap, UpdateAlias, UpdateDomain,
-        UpdateDomainAlias, UpdateMailbox, UpdateSieveFilter, UpsertForwarding, UpsertVacation,
-        VacationSettings, WebAuthnCredential,
+        MailboxForwarding, MtaStsPolicy, OAuth2AuthCode, OAuth2Client, OAuth2Token, QuarantineItem,
+        RateLimitRule, RecipientMap, RelayHost, Session, SieveFilter, SpamPolicy, TlsPolicy,
+        TotpEnrollment, TransportMap, UpdateAlias, UpdateDomain, UpdateDomainAlias, UpdateMailbox,
+        UpdateSieveFilter, UpsertForwarding, UpsertVacation, VacationSettings, WebAuthnCredential,
     },
     MailoxError, Result,
 };
@@ -130,9 +129,15 @@ impl MailoxRepository for InMemoryRepository {
             guard.aliases.retain(|_, a| a.domain != key);
             guard.dkim_keys.retain(|_, k| k.domain != key);
             guard.domain_aliases.retain(|_, a| a.target_domain != key);
-            guard.sieve_filters.retain(|_, f| !f.mailbox_username.ends_with(&format!("@{key}")));
-            guard.vacation.retain(|m, _| !m.ends_with(&format!("@{key}")));
-            guard.forwarding.retain(|m, _| !m.ends_with(&format!("@{key}")));
+            guard
+                .sieve_filters
+                .retain(|_, f| !f.mailbox_username.ends_with(&format!("@{key}")));
+            guard
+                .vacation
+                .retain(|m, _| !m.ends_with(&format!("@{key}")));
+            guard
+                .forwarding
+                .retain(|m, _| !m.ends_with(&format!("@{key}")));
         }
         Ok(existed)
     }
@@ -143,21 +148,41 @@ impl MailoxRepository for InMemoryRepository {
         let Some(d) = guard.domains.get_mut(&key) else {
             return Ok(None);
         };
-        if let Some(v) = input.description { d.description = v; }
-        if let Some(v) = input.max_aliases { d.max_aliases = v.max(0); }
-        if let Some(v) = input.max_mailboxes { d.max_mailboxes = v.max(0); }
-        if let Some(v) = input.default_mailbox_quota_bytes { d.default_mailbox_quota_bytes = v.max(0); }
-        if let Some(v) = input.max_domain_quota_bytes { d.max_domain_quota_bytes = v.max(0); }
-        if let Some(v) = input.backup_mx { d.backup_mx = v; }
-        if let Some(v) = input.relay_all_recipients { d.relay_all_recipients = v; }
-        if let Some(v) = input.active { d.active = v; }
+        if let Some(v) = input.description {
+            d.description = v;
+        }
+        if let Some(v) = input.max_aliases {
+            d.max_aliases = v.max(0);
+        }
+        if let Some(v) = input.max_mailboxes {
+            d.max_mailboxes = v.max(0);
+        }
+        if let Some(v) = input.default_mailbox_quota_bytes {
+            d.default_mailbox_quota_bytes = v.max(0);
+        }
+        if let Some(v) = input.max_domain_quota_bytes {
+            d.max_domain_quota_bytes = v.max(0);
+        }
+        if let Some(v) = input.backup_mx {
+            d.backup_mx = v;
+        }
+        if let Some(v) = input.relay_all_recipients {
+            d.relay_all_recipients = v;
+        }
+        if let Some(v) = input.active {
+            d.active = v;
+        }
         d.updated_at = Utc::now();
         Ok(Some(d.clone()))
     }
 
     async fn list_domain_aliases(&self) -> Result<Vec<DomainAlias>> {
-        let mut items: Vec<DomainAlias> =
-            self.read_state()?.domain_aliases.values().cloned().collect();
+        let mut items: Vec<DomainAlias> = self
+            .read_state()?
+            .domain_aliases
+            .values()
+            .cloned()
+            .collect();
         items.sort_by(|a, b| a.alias_domain.cmp(&b.alias_domain));
         Ok(items)
     }
@@ -239,7 +264,7 @@ impl MailoxRepository for InMemoryRepository {
         let mut items: Vec<Mailbox> = guard
             .mailboxes
             .values()
-            .filter(|m| filter.as_ref().map_or(true, |f| &m.domain == f))
+            .filter(|m| filter.as_ref().is_none_or(|f| &m.domain == f))
             .cloned()
             .collect();
         items.sort_by(|a, b| a.username.cmp(&b.username));
@@ -319,15 +344,33 @@ impl MailoxRepository for InMemoryRepository {
         let Some(m) = guard.mailboxes.get_mut(&key) else {
             return Ok(None);
         };
-        if let Some(v) = input.display_name { m.display_name = v; }
-        if let Some(v) = input.quota_bytes { m.quota_bytes = v.max(0); }
-        if let Some(v) = input.active { m.active = v; }
-        if let Some(v) = input.force_pw_update { m.force_pw_update = v; }
-        if let Some(v) = input.imap_access { m.imap_access = v; }
-        if let Some(v) = input.pop3_access { m.pop3_access = v; }
-        if let Some(v) = input.smtp_access { m.smtp_access = v; }
-        if let Some(v) = input.sieve_access { m.sieve_access = v; }
-        if let Some(v) = input.dav_access { m.dav_access = v; }
+        if let Some(v) = input.display_name {
+            m.display_name = v;
+        }
+        if let Some(v) = input.quota_bytes {
+            m.quota_bytes = v.max(0);
+        }
+        if let Some(v) = input.active {
+            m.active = v;
+        }
+        if let Some(v) = input.force_pw_update {
+            m.force_pw_update = v;
+        }
+        if let Some(v) = input.imap_access {
+            m.imap_access = v;
+        }
+        if let Some(v) = input.pop3_access {
+            m.pop3_access = v;
+        }
+        if let Some(v) = input.smtp_access {
+            m.smtp_access = v;
+        }
+        if let Some(v) = input.sieve_access {
+            m.sieve_access = v;
+        }
+        if let Some(v) = input.dav_access {
+            m.dav_access = v;
+        }
         m.updated_at = Utc::now();
         Ok(Some(m.clone()))
     }
@@ -351,7 +394,7 @@ impl MailoxRepository for InMemoryRepository {
         let mut items: Vec<Alias> = guard
             .aliases
             .values()
-            .filter(|a| filter.as_ref().map_or(true, |f| &a.domain == f))
+            .filter(|a| filter.as_ref().is_none_or(|f| &a.domain == f))
             .cloned()
             .collect();
         items.sort_by(|a, b| a.address.cmp(&b.address));
@@ -461,9 +504,7 @@ impl MailoxRepository for InMemoryRepository {
         let key = mailbox.trim().to_ascii_lowercase();
         let mut guard = self.write_state()?;
         if !guard.mailboxes.contains_key(&key) {
-            return Err(MailoxError::NotFound(format!(
-                "mailbox '{key}' not found"
-            )));
+            return Err(MailoxError::NotFound(format!("mailbox '{key}' not found")));
         }
         let now = Utc::now();
         let item = SieveFilter {
@@ -501,16 +542,36 @@ impl MailoxRepository for InMemoryRepository {
         else {
             return Ok(None);
         };
-        if let Some(v) = input.name { f.name = v; }
-        if let Some(v) = input.priority { f.priority = v; }
-        if let Some(v) = input.active { f.active = v; }
-        if let Some(v) = input.match_field { f.match_field = v; }
-        if let Some(v) = input.match_header { f.match_header = v; }
-        if let Some(v) = input.match_type { f.match_type = v; }
-        if let Some(v) = input.match_value { f.match_value = v; }
-        if let Some(v) = input.action_type { f.action_type = v; }
-        if let Some(v) = input.action_value { f.action_value = v; }
-        if let Some(v) = input.stop { f.stop = v; }
+        if let Some(v) = input.name {
+            f.name = v;
+        }
+        if let Some(v) = input.priority {
+            f.priority = v;
+        }
+        if let Some(v) = input.active {
+            f.active = v;
+        }
+        if let Some(v) = input.match_field {
+            f.match_field = v;
+        }
+        if let Some(v) = input.match_header {
+            f.match_header = v;
+        }
+        if let Some(v) = input.match_type {
+            f.match_type = v;
+        }
+        if let Some(v) = input.match_value {
+            f.match_value = v;
+        }
+        if let Some(v) = input.action_type {
+            f.action_type = v;
+        }
+        if let Some(v) = input.action_value {
+            f.action_value = v;
+        }
+        if let Some(v) = input.stop {
+            f.stop = v;
+        }
         f.updated_at = Utc::now();
         Ok(Some(f.clone()))
     }
@@ -540,9 +601,7 @@ impl MailoxRepository for InMemoryRepository {
         let key = mailbox.trim().to_ascii_lowercase();
         let mut guard = self.write_state()?;
         if !guard.mailboxes.contains_key(&key) {
-            return Err(MailoxError::NotFound(format!(
-                "mailbox '{key}' not found"
-            )));
+            return Err(MailoxError::NotFound(format!("mailbox '{key}' not found")));
         }
         let item = VacationSettings {
             mailbox_username: key.clone(),
@@ -583,9 +642,7 @@ impl MailoxRepository for InMemoryRepository {
         let key = mailbox.trim().to_ascii_lowercase();
         let mut guard = self.write_state()?;
         if !guard.mailboxes.contains_key(&key) {
-            return Err(MailoxError::NotFound(format!(
-                "mailbox '{key}' not found"
-            )));
+            return Err(MailoxError::NotFound(format!("mailbox '{key}' not found")));
         }
         let item = MailboxForwarding {
             mailbox_username: key.clone(),
@@ -797,7 +854,7 @@ impl MailoxRepository for InMemoryRepository {
         let mut items: Vec<AppPassword> = guard
             .app_passwords
             .values()
-            .filter(|a| filter.as_ref().map_or(true, |f| &a.mailbox_username == f))
+            .filter(|a| filter.as_ref().is_none_or(|f| &a.mailbox_username == f))
             .cloned()
             .collect();
         items.sort_by_key(|a| std::cmp::Reverse(a.created_at));
@@ -1048,7 +1105,7 @@ impl MailoxRepository for InMemoryRepository {
         let mut items: Vec<SpamPolicy> = guard
             .spam_policies
             .values()
-            .filter(|p| filter.as_ref().map_or(true, |f| &p.scope == f))
+            .filter(|p| filter.as_ref().is_none_or(|f| &p.scope == f))
             .cloned()
             .collect();
         items.sort_by(|a, b| a.scope.cmp(&b.scope));

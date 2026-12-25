@@ -61,9 +61,9 @@ async fn check_totp(
     if let Some(enrollment) = state.repo.get_totp(username).await? {
         if enrollment.verified {
             let now = Utc::now().timestamp().max(0) as u64;
-            let ok = code
-                .map(|c| verify_totp(&enrollment.secret_base32, c, now, 1).unwrap_or(false))
-                .unwrap_or(false);
+            let ok = code.is_some_and(|c| {
+                verify_totp(&enrollment.secret_base32, c, now, 1).unwrap_or(false)
+            });
             if !ok {
                 return Err(unauthorized("valid TOTP code required"));
             }

@@ -389,8 +389,7 @@ pub fn parse_answers(buf: &[u8], qtype: u16) -> Vec<String> {
 async fn query_dns(name: &str, qtype: u16) -> Option<Vec<String>> {
     let id = (std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0)
+        .map_or(0, |d| d.subsec_nanos())
         & 0xFFFF) as u16;
     let packet = build_query(id, name, qtype);
     for resolver in ["1.1.1.1:53", "8.8.8.8:53"] {

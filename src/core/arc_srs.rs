@@ -13,7 +13,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
 use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signer as _, SigningKey as EdSigningKey};
 use hmac::{Hmac, Mac};
-use rsa::{pkcs1v15::Pkcs1v15Sign, RsaPrivateKey};
+use rsa::{pkcs1v15::Pkcs1v15Sign, PrivateKey};
 use sha2::{Digest, Sha256};
 
 use crate::core::error::{MailoxError, Result};
@@ -113,7 +113,7 @@ pub fn srs_reverse(srs_address: &str, secret: &str, now: DateTime<Utc>) -> Resul
 /// Signing key for ARC/DKIM-style header signing.
 pub enum ArcSigningKey {
     Ed25519(Box<EdSigningKey>),
-    Rsa(Box<RsaPrivateKey>),
+    Rsa(Box<PrivateKey>),
 }
 
 impl ArcSigningKey {
@@ -128,7 +128,7 @@ impl ArcSigningKey {
             Self::Ed25519(key) => Ok(key.sign(data).to_bytes().to_vec()),
             Self::Rsa(key) => {
                 let hashed = Sha256::digest(data);
-                key.sign(Pkcs1v15Sign::new::<Sha256>(), &hashed)
+                key.sign(Pkcs1v15Sign::new::<rsa::sha2::Sha256>(), &hashed)
                     .map_err(|e| MailoxError::Internal(format!("ARC RSA sign failed: {e}")))
             }
         }
@@ -178,7 +178,7 @@ pub fn body_hash_relaxed(body: &[u8]) -> String {
             collapsed.trim_end().to_string()
         })
         .collect();
-    while lines.last().is_some_and(|l| l.is_empty()) {
+    while lines.last().is_some_and(std::string::String::is_empty) {
         lines.pop();
     }
     let canonical = if lines.is_empty() {
@@ -300,11 +300,11 @@ pub fn arc_seal(
 
     // AS signature covers all prior ARC headers (instance order) + this
     // set's AAR/AMS + the seal header itself (b= empty), per RFC 8617 §5.1.1.
-    let as_base = format!(
+    let seal_base = format!(
         "i={instance}; a={}; cv={cv}; d={domain}; s={selector}; b=",
         key.algorithm()
     );
-    let mut as_signed = String::new();
+    let mut seal_signed_data = String::new();
     for prior in 1..instance {
         for name in [
             "ARC-Authentication-Results",
@@ -315,29 +315,30 @@ pub fn arc_seal(
                 n.eq_ignore_ascii_case(name)
                     && v.split(';').any(|t| t.trim() == format!("i={prior}"))
             }) {
-                as_signed.push_str(&canonicalize_header_relaxed(name, &value.1));
-                as_signed.push_str("\r\n");
+                seal_signed_data.push_str(&canonicalize_header_relaxed(name, &value.1));
+                seal_signed_data.push_str("\r\n");
             }
         }
     }
-    as_signed.push_str(&canonicalize_header_relaxed(
+    seal_signed_data.push_str(&canonicalize_header_relaxed(
         "ARC-Authentication-Results",
         &aar_value,
     ));
-    as_signed.push_str("\r\n");
-    as_signed.push_str(&canonicalize_header_relaxed(
+    seal_signed_data.push_str("\r\n");
+    seal_signed_data.push_str(&canonicalize_header_relaxed(
         "ARC-Message-Signature",
         &ams_value,
     ));
-    as_signed.push_str("\r\n");
-    as_signed.push_str(&canonicalize_header_relaxed("ARC-Seal", &as_base));
-    let as_sig = base64::engine::general_purpose::STANDARD.encode(key.sign(as_signed.as_bytes())?);
-    let as_value = format!("{as_base}{as_sig}");
+    seal_signed_data.push_str("\r\n");
+    seal_signed_data.push_str(&canonicalize_header_relaxed("ARC-Seal", &seal_base));
+    let seal_signature =
+        base64::engine::general_purpose::STANDARD.encode(key.sign(seal_signed_data.as_bytes())?);
+    let seal_value = format!("{seal_base}{seal_signature}");
 
     Ok(vec![
         format!("ARC-Authentication-Results: {aar_value}"),
         format!("ARC-Message-Signature: {ams_value}"),
-        format!("ARC-Seal: {as_value}"),
+        format!("ARC-Seal: {seal_value}"),
     ])
 }
 
@@ -375,7 +376,7 @@ mod tests {
     #[test]
     fn arc_seal_produces_verifiable_ed25519_chain() {
         let raw = b"From: Alice <alice@sender.example>\r\nTo: bob@example.com\r\nSubject: Hi  there\r\nDate: Fri, 25 Dec 2026 10:00:00 +0000\r\nMessage-ID: <1@sender.example>\r\n\r\nHello\r\nWorld\r\n";
-        let sk = EdSigningKey::generate(&mut rand::rngs::OsRng);
+        let sk = EdSigningKey::generate(&mut rsa::rand_core::UnwrapErr(getrandom::SysRng));
         let vk: VerifyingKey = sk.verifying_key();
         let headers = arc_seal(
             raw,
@@ -430,7 +431,7 @@ mod tests {
             headers.join("\r\n"),
             String::from_utf8_lossy(raw)
         );
-        let sk2 = EdSigningKey::generate(&mut rand::rngs::OsRng);
+        let sk2 = EdSigningKey::generate(&mut rsa::rand_core::UnwrapErr(getrandom::SysRng));
         let headers2 = arc_seal(
             sealed_once.as_bytes(),
             "mx2.example.com; arc=pass",

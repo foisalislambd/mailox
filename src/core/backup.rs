@@ -432,7 +432,7 @@ pub fn prune_old_backups(dir: &Path, keep: usize) -> Result<usize> {
             archives.push((modified, entry.path()));
         }
     }
-    archives.sort_by(|a, b| b.0.cmp(&a.0));
+    archives.sort_by_key(|archive| std::cmp::Reverse(archive.0));
     let mut deleted = 0;
     for (_, path) in archives.into_iter().skip(keep) {
         if fs::remove_file(&path).is_ok() {
@@ -462,8 +462,7 @@ pub fn backup_is_fresh(dir: &Path, interval_hours: u64) -> bool {
     }
     newest.is_some_and(|t| {
         t.elapsed()
-            .map(|age| age.as_secs() < interval_hours.saturating_mul(3600))
-            .unwrap_or(false)
+            .is_ok_and(|age| age.as_secs() < interval_hours.saturating_mul(3600))
     })
 }
 

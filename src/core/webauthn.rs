@@ -17,7 +17,7 @@
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
 use ed25519_dalek::{Signature as EdSignature, Verifier, VerifyingKey as EdVerifyingKey};
-use rsa::{pkcs1v15::Pkcs1v15Sign, BigUint, RsaPublicKey};
+use rsa::{pkcs1v15::Pkcs1v15Sign, BoxedUint, PublicKey};
 use sha2::{Digest, Sha256};
 
 use crate::core::error::{MailoxError, Result};
@@ -37,6 +37,22 @@ pub struct RegistrationOutcome {
 pub struct AssertionOutcome {
     pub sign_count: u32,
     pub user_verified: bool,
+}
+
+/// Build an rsa `BoxedUint` from big-endian bytes (COSE RSA `n`/`e`).
+fn boxed_uint_from_be_bytes(bytes: &[u8]) -> BoxedUint {
+    let mut words = Vec::with_capacity(bytes.len().div_ceil(8));
+    for chunk in bytes.rchunks(8) {
+        let mut word = 0u64;
+        for &byte in chunk {
+            word = (word << 8) | u64::from(byte);
+        }
+        words.push(word);
+    }
+    if words.is_empty() {
+        words.push(0);
+    }
+    BoxedUint::from_words(words)
 }
 
 fn validation(msg: impl Into<String>) -> MailoxError {
@@ -223,7 +239,7 @@ fn parse_client_data(raw: &[u8], expected_type: &str) -> Result<ClientData> {
     }
     if value
         .get("crossOrigin")
-        .and_then(|v| v.as_bool())
+        .and_then(serde_json::Value::as_bool)
         .unwrap_or(false)
     {
         return Err(validation("cross-origin WebAuthn ceremonies are rejected"));
@@ -354,8 +370,12 @@ fn verify_cose_signature(cose_key: &Cbor, signed: &[u8], signature: &[u8]) -> Re
                 .map_err(|e| validation(format!("invalid ES256 public key: {e}")))?;
             let sig = p256::ecdsa::Signature::from_der(signature)
                 .map_err(|e| validation(format!("invalid ES256 DER signature: {e}")))?;
-            use p256::ecdsa::signature::Verifier as _;
-            Ok(verifying.verify(signed, &sig).is_ok())
+            Ok(
+                <p256::ecdsa::VerifyingKey as p256::ecdsa::signature::Verifier<_>>::verify(
+                    &verifying, signed, &sig,
+                )
+                .is_ok(),
+            )
         }
         -8 => {
             // EdDSA: OKP key, x=-2
@@ -385,11 +405,11 @@ fn verify_cose_signature(cose_key: &Cbor, signed: &[u8], signature: &[u8]) -> Re
                 .get_int(-2)
                 .and_then(Cbor::as_bytes)
                 .ok_or_else(|| validation("RS256 COSE key missing e"))?;
-            let public = RsaPublicKey::new(BigUint::from_bytes_be(n), BigUint::from_bytes_be(e))
+            let public = PublicKey::new(boxed_uint_from_be_bytes(n), boxed_uint_from_be_bytes(e))
                 .map_err(|err| validation(format!("invalid RSA public key: {err}")))?;
             let hashed = Sha256::digest(signed);
             Ok(public
-                .verify(Pkcs1v15Sign::new::<Sha256>(), &hashed, signature)
+                .verify(Pkcs1v15Sign::new::<rsa::sha2::Sha256>(), &hashed, signature)
                 .is_ok())
         }
         other => Err(validation(format!(
@@ -526,7 +546,7 @@ pub fn verify_assertion(
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer as _, SigningKey as EdSigningKey};
-    use rand::rngs::OsRng;
+    use p256::elliptic_curve::Generate as _;
 
     // Tiny CBOR encoders for building authenticator payloads in tests.
     fn enc_head(major: u8, arg: u64) -> Vec<u8> {
@@ -534,9 +554,9 @@ mod tests {
         if arg < 24 {
             vec![mt | arg as u8]
         } else if arg < 256 {
-            vec![mt | 24, arg as u8]
+            vec![mt | 0x18, arg as u8]
         } else {
-            let mut v = vec![mt | 25];
+            let mut v = vec![mt | 0x19];
             v.extend_from_slice(&(arg as u16).to_be_bytes());
             v
         }
@@ -596,7 +616,7 @@ mod tests {
     fn eddsa_none_attestation_and_assertion_roundtrip() {
         let rp = "mail.example.com";
         let origin = "https://mail.example.com".to_string();
-        let sk = EdSigningKey::generate(&mut OsRng);
+        let sk = EdSigningKey::generate(&mut rsa::rand_core::UnwrapErr(getrandom::SysRng));
         let cose = enc_map(&[
             (enc_int(1), enc_int(1)),  // kty OKP
             (enc_int(3), enc_int(-8)), // alg EdDSA
@@ -688,8 +708,8 @@ mod tests {
     fn es256_packed_self_attestation_and_assertion_roundtrip() {
         let rp = "mail.example.com";
         let origin = "https://mail.example.com".to_string();
-        let sk = p256::ecdsa::SigningKey::random(&mut OsRng);
-        let point = sk.verifying_key().to_encoded_point(false);
+        let sk = p256::ecdsa::SigningKey::generate();
+        let point = sk.verifying_key().to_sec1_point(false);
         let cose = enc_map(&[
             (enc_int(1), enc_int(2)),  // kty EC2
             (enc_int(3), enc_int(-7)), // alg ES256
@@ -703,15 +723,15 @@ mod tests {
         let ad = auth_data(rp, 0x41 | 0x04, 1, Some((&cred_id, &cose)));
         let mut signed = ad.clone();
         signed.extend_from_slice(&Sha256::digest(&cd));
-        use p256::ecdsa::signature::Signer as _;
-        let sig: p256::ecdsa::Signature = sk.sign(&signed);
+        let sig: p256::ecdsa::Signature =
+            <p256::ecdsa::SigningKey as p256::ecdsa::signature::Signer<_>>::sign(&sk, &signed);
         let att_obj = enc_map(&[
             (enc_text("fmt"), enc_text("packed")),
             (
                 enc_text("attStmt"),
                 enc_map(&[
                     (enc_text("alg"), enc_int(-7)),
-                    (enc_text("sig"), enc_bytes(&sig.to_der().as_bytes())),
+                    (enc_text("sig"), enc_bytes(sig.to_der().as_bytes())),
                 ]),
             ),
             (enc_text("authData"), enc_bytes(&ad)),

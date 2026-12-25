@@ -387,8 +387,14 @@ fn webmail_token(headers: &HeaderMap) -> Option<String> {
             return Some(v.trim().to_string());
         }
     }
-    if let Some(v) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
-        if let Some(b) = v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")) {
+    if let Some(v) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some(b) = v
+            .strip_prefix("Bearer ")
+            .or_else(|| v.strip_prefix("bearer "))
+        {
             if !b.trim().is_empty() {
                 return Some(b.trim().to_string());
             }
@@ -424,7 +430,7 @@ async fn authenticate_webmail(state: &AppState, headers: &HeaderMap) -> ApiResul
         if api_key.active
             && api_key
                 .expires_at
-                .map_or(true, |exp| exp > chrono::Utc::now())
+                .is_none_or(|exp| exp > chrono::Utc::now())
         {
             return Ok(WebmailUser {
                 username: api_key.owner_username,
@@ -437,7 +443,7 @@ async fn authenticate_webmail(state: &AppState, headers: &HeaderMap) -> ApiResul
     )))
 }
 
-fn json_error(status: StatusCode, code: &str, message: String) -> Response {
+fn json_error(status: StatusCode, code: &str, message: &str) -> Response {
     (
         status,
         Json(serde_json::json!({ "error": code, "message": message })),
@@ -456,12 +462,12 @@ async fn require_mailbox(
         Ok(Some(_)) => Err(json_error(
             StatusCode::FORBIDDEN,
             "mailbox_inactive",
-            format!("mailbox {} is inactive", user.username),
+            &format!("mailbox {} is inactive", user.username),
         )),
         Ok(None) => Err(json_error(
             StatusCode::FORBIDDEN,
             "no_mailbox",
-            format!(
+            &format!(
                 "signed in as {} ({}), which has no mailbox; sign in with a mailbox account to use webmail/calendar/contacts",
                 user.username,
                 if user.is_admin { "admin" } else { "user" }
@@ -545,31 +551,31 @@ pub async fn webmail_jmap_proxy(
         return json_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "engines_not_live",
-            "mail engines are not in live mode (MAILOX_LIVE_ENGINES); webmail cannot load real mail".into(),
+            "mail engines are not in live mode (MAILOX_LIVE_ENGINES); webmail cannot load real mail",
         );
     }
-    let Some(calls) = payload
-        .get_mut("methodCalls")
-        .and_then(Value::as_array_mut)
-    else {
+    let Some(calls) = payload.get_mut("methodCalls").and_then(Value::as_array_mut) else {
         return json_error(
             StatusCode::BAD_REQUEST,
             "bad_jmap_request",
-            "JMAP request must contain a methodCalls array".into(),
+            "JMAP request must contain a methodCalls array",
         );
     };
     // Pin every call to the signed-in account; never trust a client-supplied
     // accountId (that would let one mailbox read another's mail).
     for call in calls.iter_mut() {
-        let Some(parts) = call.as_array_mut() else { continue };
-        let method = parts.first().and_then(Value::as_str).unwrap_or("").to_string();
+        let Some(parts) = call.as_array_mut() else {
+            continue;
+        };
+        let method = parts
+            .first()
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let Some(args) = parts.get_mut(1).and_then(Value::as_object_mut) else {
             continue;
         };
-        args.insert(
-            "accountId".into(),
-            Value::String(mailbox.username.clone()),
-        );
+        args.insert("accountId".into(), Value::String(mailbox.username.clone()));
         if method == "EmailSubmission/set" {
             if let Some(create) = args.get_mut("create").and_then(Value::as_object_mut) {
                 for submission in create.values_mut() {
@@ -619,7 +625,7 @@ pub async fn webmail_jmap_proxy(
         return json_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "jmap_service_secret_missing",
-            "DOVECRATE_JMAP_SERVICE_SECRET is not configured; webmail JMAP cannot authenticate to dovecrate".into(),
+            "DOVECRATE_JMAP_SERVICE_SECRET is not configured; webmail JMAP cannot authenticate to dovecrate",
         );
     };
     let request = engine_client(&state)
@@ -634,7 +640,7 @@ pub async fn webmail_jmap_proxy(
                 return json_error(
                     StatusCode::BAD_GATEWAY,
                     "jmap_engine_error",
-                    format!(
+                    &format!(
                         "dovecrate JMAP returned HTTP {status}: {}",
                         text.chars().take(300).collect::<String>()
                     ),
@@ -645,14 +651,14 @@ pub async fn webmail_jmap_proxy(
                 Err(_) => json_error(
                     StatusCode::BAD_GATEWAY,
                     "jmap_engine_error",
-                    "dovecrate JMAP returned a non-JSON response".into(),
+                    "dovecrate JMAP returned a non-JSON response",
                 ),
             }
         }
         Err(e) => json_error(
             StatusCode::BAD_GATEWAY,
             "jmap_engine_unreachable",
-            format!("dovecrate JMAP unreachable at {url}: {e}"),
+            &format!("dovecrate JMAP unreachable at {url}: {e}"),
         ),
     }
 }
@@ -670,14 +676,14 @@ async fn webmail_dav_forward(state: &AppState, user: &WebmailUser, dav: &Value) 
         return json_error(
             StatusCode::FORBIDDEN,
             "dav_access_disabled",
-            format!("DAV access is disabled for mailbox {}", mailbox.username),
+            &format!("DAV access is disabled for mailbox {}", mailbox.username),
         );
     }
     if !state.config.engines.live_mode {
         return json_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "engines_not_live",
-            "mail engines are not in live mode (MAILOX_LIVE_ENGINES); calendar/contacts cannot load real data".into(),
+            "mail engines are not in live mode (MAILOX_LIVE_ENGINES); calendar/contacts cannot load real data",
         );
     }
     let method_name = dav
@@ -692,7 +698,7 @@ async fn webmail_dav_forward(state: &AppState, user: &WebmailUser, dav: &Value) 
         return json_error(
             StatusCode::BAD_REQUEST,
             "bad_dav_method",
-            format!("DAV method {method_name:?} is not allowed through this proxy"),
+            &format!("DAV method {method_name:?} is not allowed through this proxy"),
         );
     }
     let raw_path = dav.get("path").and_then(Value::as_str).unwrap_or("");
@@ -716,21 +722,18 @@ async fn webmail_dav_forward(state: &AppState, user: &WebmailUser, dav: &Value) 
         return json_error(
             StatusCode::FORBIDDEN,
             "dav_path_forbidden",
-            format!(
+            &format!(
                 "DAV path must stay under your own collections (/dav/calendars/{}/, /dav/addressbooks/{}/)",
                 mailbox.username, mailbox.username
             ),
         );
     }
-    let method = match reqwest::Method::from_bytes(method_name.as_bytes()) {
-        Ok(m) => m,
-        Err(_) => {
-            return json_error(
-                StatusCode::BAD_REQUEST,
-                "bad_dav_method",
-                "invalid DAV method".into(),
-            )
-        }
+    let Ok(method) = reqwest::Method::from_bytes(method_name.as_bytes()) else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "bad_dav_method",
+            "invalid DAV method",
+        );
     };
     let url = format!(
         "{}{}",
@@ -775,7 +778,7 @@ async fn webmail_dav_forward(state: &AppState, user: &WebmailUser, dav: &Value) 
         Err(e) => json_error(
             StatusCode::BAD_GATEWAY,
             "dav_engine_unreachable",
-            format!("davbay unreachable: {e}"),
+            &format!("davbay unreachable: {e}"),
         ),
     }
 }

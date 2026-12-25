@@ -77,10 +77,7 @@ pub async fn create_alias(
     payload.goto = goto;
     if let Some(expires_at) = payload.expires_at {
         if expires_at <= Utc::now() {
-            return Err(MailoxError::Validation(
-                "expires_at must be in the future".into(),
-            )
-            .into());
+            return Err(MailoxError::Validation("expires_at must be in the future".into()).into());
         }
     }
     if let Some(domain) = state.repo.get_domain(&payload.domain).await? {
@@ -101,7 +98,10 @@ pub async fn create_alias(
         &admin.username,
         "alias.create",
         &created.address,
-        format!("goto={:?} expires_at={:?}", created.goto, created.expires_at),
+        format!(
+            "goto={:?} expires_at={:?}",
+            created.goto, created.expires_at
+        ),
     )
     .await;
     if let Err(err) = state.sync_mxwire().await {
@@ -169,10 +169,7 @@ pub async fn update_alias(
     }
     if let Some(Some(expires_at)) = payload.expires_at {
         if expires_at <= Utc::now() {
-            return Err(MailoxError::Validation(
-                "expires_at must be in the future".into(),
-            )
-            .into());
+            return Err(MailoxError::Validation("expires_at must be in the future".into()).into());
         }
     }
     let updated = state
@@ -197,7 +194,10 @@ pub async fn update_alias(
         &admin.username,
         "alias.update",
         &updated.address,
-        format!("goto={:?} active={} expires_at={:?}", updated.goto, updated.active, updated.expires_at),
+        format!(
+            "goto={:?} active={} expires_at={:?}",
+            updated.goto, updated.active, updated.expires_at
+        ),
     )
     .await;
     Ok(Json(updated))

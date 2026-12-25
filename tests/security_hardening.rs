@@ -374,7 +374,10 @@ async fn seed_admin(
             username: username.into(),
             password_hash: "unused".into(),
             role,
-            allowed_domains: domains.iter().map(|d| d.to_string()).collect(),
+            allowed_domains: domains
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect(),
             acl_permissions: Vec::new(),
             active,
             created_at: Utc::now(),
@@ -662,7 +665,10 @@ async fn domain_admin_rbac_scoping_across_resources() {
             .smtp
             .enqueue_message(MailEnvelope {
                 sender: "sender@outside.test".into(),
-                recipients: recipients.iter().map(|r| r.to_string()).collect(),
+                recipients: recipients
+                    .iter()
+                    .map(std::string::ToString::to_string)
+                    .collect(),
                 raw_rfc5322: b"Subject: hi\r\n\r\nbody\r\n".to_vec(),
             })
             .await

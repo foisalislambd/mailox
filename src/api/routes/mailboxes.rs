@@ -10,8 +10,8 @@
 
 use crate::core::{
     models::{CreateMailbox, Mailbox, UpdateMailbox},
-    provisioning::AccountAccess,
     password::hash_password,
+    provisioning::AccountAccess,
     MailoxError,
 };
 use axum::{
@@ -72,11 +72,9 @@ pub async fn create_mailbox(
     // Enforce domain limits (0 = unlimited).
     if let Some(domain) = state.repo.get_domain(&payload.domain).await? {
         if !domain.active {
-            return Err(MailoxError::Conflict(format!(
-                "domain '{}' is inactive",
-                payload.domain
-            ))
-            .into());
+            return Err(
+                MailoxError::Conflict(format!("domain '{}' is inactive", payload.domain)).into(),
+            );
         }
         if domain.max_mailboxes > 0 {
             let count = state
@@ -92,8 +90,7 @@ pub async fn create_mailbox(
                 .into());
             }
         }
-        if domain.max_domain_quota_bytes > 0
-            && payload.quota_bytes > domain.max_domain_quota_bytes
+        if domain.max_domain_quota_bytes > 0 && payload.quota_bytes > domain.max_domain_quota_bytes
         {
             return Err(MailoxError::Validation(format!(
                 "quota_bytes {} exceeds domain cap {}",
@@ -304,7 +301,11 @@ pub async fn update_mailbox(
     // DB edit is kept so the admin can retry the same PATCH.
     let mut engine_errors: Vec<String> = Vec::new();
     if updated.quota_bytes != existing.quota_bytes {
-        if let Err(err) = state.provisioner.set_quota(&email, updated.quota_bytes).await {
+        if let Err(err) = state
+            .provisioner
+            .set_quota(&email, updated.quota_bytes)
+            .await
+        {
             tracing::error!(mailbox = %email, %err, "dovecrate quota sync failed");
             engine_errors.push(format!("dovecrate quota sync: {err}"));
         }
@@ -355,7 +356,10 @@ pub async fn update_mailbox(
             &admin.username,
             "mailbox.update.engine_sync_failed",
             &email,
-            format!("DB updated; engine sync failed: {}", engine_errors.join("; ")),
+            format!(
+                "DB updated; engine sync failed: {}",
+                engine_errors.join("; ")
+            ),
         )
         .await;
         return Err(MailoxError::Engine {

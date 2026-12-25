@@ -115,7 +115,7 @@ async fn user_features_end_to_end() {
         Some(json!({
             "local_part": "alice", "domain": "example.com",
             "display_name": "Alice", "password": "correct horse battery",
-            "quota_bytes": 1073741824
+            "quota_bytes": 1_073_741_824
         })),
     )
     .await;
@@ -157,14 +157,14 @@ async fn user_features_end_to_end() {
         "PATCH",
         "/api/v1/mailboxes/alice%40example.com",
         Some(json!({
-            "display_name": "Alice A.", "quota_bytes": 2147483648i64,
+            "display_name": "Alice A.", "quota_bytes": 2_147_483_648_i64,
             "pop3_access": false, "password": "new correct horse"
         })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{mb}");
     assert_eq!(mb["display_name"], "Alice A.");
-    assert_eq!(mb["quota_bytes"], 2147483648i64);
+    assert_eq!(mb["quota_bytes"], 2_147_483_648_i64);
     assert_eq!(mb["pop3_access"], false);
 
     // Sieve filter CRUD + rendered script (dev mode: stored, not pushed).

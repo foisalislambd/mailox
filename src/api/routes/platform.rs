@@ -156,12 +156,10 @@ pub async fn list_backups(
                 continue;
             }
             let meta = entry.metadata().ok();
-            let encrypted = std::fs::read(entry.path())
-                .map(|b| b.starts_with(b"MLXBKP1\0"))
-                .unwrap_or(false);
+            let encrypted = std::fs::read(entry.path()).is_ok_and(|b| b.starts_with(b"MLXBKP1\0"));
             items.push(BackupListItem {
                 name,
-                size_bytes: meta.as_ref().map_or(0, |m| m.len()),
+                size_bytes: meta.as_ref().map_or(0, std::fs::Metadata::len),
                 modified_at: meta
                     .and_then(|m| m.modified().ok())
                     .map(|t| chrono::DateTime::<Utc>::from(t).to_rfc3339()),
