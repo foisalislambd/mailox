@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { Filter, Forward, Hourglass, Plane, Trash2 } from "lucide-react";
+import { Filter, Forward, Hourglass, Plane, Trash2,
+  Info,
+} from "lucide-react";
 import { mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type {
@@ -16,10 +18,30 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+function InfoTip({ text, label = "More info" }: { text: string; label?: string }) {
+  return (
+    <span className="group relative inline-flex shrink-0 align-middle">
+      <button
+        type="button"
+        aria-label={label}
+        className="-my-2 inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent-text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+      >
+        <Info className="h-4 w-4" />
+      </button>
+      <span
+        role="tooltip"
+        className="pointer-events-none absolute top-full left-0 z-30 mt-1 w-60 max-w-[75vw] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-left text-[11px] leading-relaxed font-normal whitespace-normal text-[var(--text-secondary)] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+      >
+        {text}
+      </span>
+    </span>
+  );
+}
+
 const inputCls =
-  "w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]";
+  "min-h-10 w-full min-w-0 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-2 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25";
 const btnCls =
-  "rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50";
+  "inline-flex min-h-10 items-center justify-center rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50";
 const cardCls = "rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4";
 
 function toLocalInput(iso?: string | null): string {
@@ -328,20 +350,20 @@ export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: M
     <>
       {/* Edit mailbox */}
       <div className={cardCls}>
-        <div className="mb-2 font-semibold text-[var(--text-primary)]">Edit Mailbox</div>
+        <div className="mb-2 flex items-center font-semibold text-[var(--text-primary)]">Edit Mailbox<InfoTip label="About mailbox settings" text="Quota, active and password are pushed to the mail store. Sieve gates filters/auto-reply here; other protocol toggles are stored, but the engine has no per-protocol account flags yet." /></div>
         <div className="space-y-2">
           <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Display name" className={inputCls} />
-          <label className="flex items-center gap-2 text-[var(--text-secondary)]">
+          <label className="flex min-h-10 items-center gap-2 text-[var(--text-secondary)]">
             <input type="number" min={1} max={1000} value={quotaGb} onChange={(e) => setQuotaGb(Number(e.target.value))} className={inputCls} />
             GB quota
           </label>
-          <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Reset password (leave blank to keep)" className={inputCls} autoComplete="new-password" />
+          <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Reset password (blank = keep)" className={inputCls} autoComplete="new-password" />
           <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[var(--text-secondary)]">
-            <label className="flex items-center gap-1.5">
-              <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} className="accent-[var(--accent)]" /> Active
+            <label className="flex min-h-10 items-center gap-1.5">
+              <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Active
             </label>
-            <label className="flex items-center gap-1.5">
-              <input type="checkbox" checked={forcePw} onChange={(e) => setForcePw(e.target.checked)} className="accent-[var(--accent)]" /> Force password change
+            <label className="flex min-h-10 items-center gap-1.5">
+              <input type="checkbox" checked={forcePw} onChange={(e) => setForcePw(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Force password change
             </label>
             {(Object.keys(protocols) as (keyof typeof protocols)[]).map((key) => (
               <label key={key} className="flex items-center gap-1.5 font-mono text-[11px]">
@@ -349,19 +371,14 @@ export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: M
                   type="checkbox"
                   checked={protocols[key]}
                   onChange={(e) => setProtocols((p) => ({ ...p, [key]: e.target.checked }))}
-                  className="accent-[var(--accent)]"
+                  className="h-4 w-4 shrink-0 accent-[var(--accent)]"
                 />
                 {key.replace("_access", "").toUpperCase()}
               </label>
             ))}
           </div>
-          <p className="text-[11px] text-[var(--text-muted)]">
-            Quota, active and password are pushed to the mail store. Sieve toggle gates
-            filters/vacation here; other protocol toggles are stored but the engine has no
-            per-protocol account flags yet.
-          </p>
           <button type="button" onClick={() => void saveMailbox()} disabled={busy} className={btnCls}>
-            {busy ? "Saving…" : "Save Mailbox"}
+            {busy ? "Saving…" : "Save"}
           </button>
         </div>
       </div>
@@ -374,17 +391,17 @@ export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: M
         <div className="space-y-2">
           <input value={fwdDest} onChange={(e) => setFwdDest(e.target.value)} placeholder="Destination(s), comma-separated" className={`${inputCls} font-mono`} />
           <div className="flex flex-wrap gap-x-4 text-[var(--text-secondary)]">
-            <label className="flex items-center gap-1.5">
-              <input type="checkbox" checked={fwdKeep} onChange={(e) => setFwdKeep(e.target.checked)} className="accent-[var(--accent)]" /> Keep a copy in this mailbox
+            <label className="flex min-h-10 items-center gap-1.5">
+              <input type="checkbox" checked={fwdKeep} onChange={(e) => setFwdKeep(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Keep a copy
             </label>
-            <label className="flex items-center gap-1.5">
-              <input type="checkbox" checked={fwdActive} onChange={(e) => setFwdActive(e.target.checked)} className="accent-[var(--accent)]" /> Active
+            <label className="flex min-h-10 items-center gap-1.5">
+              <input type="checkbox" checked={fwdActive} onChange={(e) => setFwdActive(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Active
             </label>
           </div>
           <div className="flex gap-2">
-            <button type="button" onClick={() => void saveForwarding()} disabled={busy} className={btnCls}>Save Forwarding</button>
+            <button type="button" onClick={() => void saveForwarding()} disabled={busy} className={btnCls}>Save</button>
             {forwarding && (
-              <button type="button" onClick={() => void removeForwarding()} className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)]">Remove</button>
+              <button type="button" onClick={() => void removeForwarding()} className="rounded-lg border border-[var(--border-strong)] min-h-10 px-3 py-2 text-xs font-medium text-[var(--text-secondary)]">Remove</button>
             )}
           </div>
         </div>
@@ -393,12 +410,12 @@ export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: M
       {/* Vacation */}
       <div className={cardCls}>
         <div className="mb-2 flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-          <Plane className="h-3.5 w-3.5 text-[var(--accent)]" /> Vacation / Auto-Reply
+          <Plane className="h-3.5 w-3.5 text-[var(--accent)]" /> Auto-Reply
         </div>
         <div className="space-y-2">
           <input value={vacSubject} onChange={(e) => setVacSubject(e.target.value)} placeholder="Subject (optional)" className={inputCls} />
           <textarea value={vacBody} onChange={(e) => setVacBody(e.target.value)} placeholder="Auto-reply message" rows={4} className={inputCls} />
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
             <label className="text-[var(--text-secondary)]">
               From
               <input type="datetime-local" value={vacStart} onChange={(e) => setVacStart(e.target.value)} className={inputCls} />
@@ -409,19 +426,19 @@ export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: M
             </label>
           </div>
           <div className="flex flex-wrap items-center gap-4 text-[var(--text-secondary)]">
-            <label className="flex items-center gap-1.5">
-              <input type="checkbox" checked={vacActive} onChange={(e) => setVacActive(e.target.checked)} className="accent-[var(--accent)]" /> Active
+            <label className="flex min-h-10 items-center gap-1.5">
+              <input type="checkbox" checked={vacActive} onChange={(e) => setVacActive(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Active
             </label>
-            <label className="flex items-center gap-1.5">
-              Reply at most every
-              <input type="number" min={1} max={365} value={vacInterval} onChange={(e) => setVacInterval(Number(e.target.value))} className="w-16 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-1 text-xs outline-none focus:border-[var(--accent)]" />
-              day(s) per sender
+            <label className="flex min-h-10 items-center gap-1.5">
+              Every
+              <input type="number" min={1} max={365} value={vacInterval} onChange={(e) => setVacInterval(Number(e.target.value))} className="w-16 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] min-h-10 px-2 py-2 text-xs outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
+              day(s) / sender
             </label>
           </div>
           <div className="flex gap-2">
-            <button type="button" onClick={() => void saveVacation()} disabled={busy || !vacBody.trim()} className={btnCls}>Save Vacation</button>
+            <button type="button" onClick={() => void saveVacation()} disabled={busy || !vacBody.trim()} className={btnCls}>Save</button>
             {vacation && (
-              <button type="button" onClick={() => void removeVacation()} className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)]">Remove</button>
+              <button type="button" onClick={() => void removeVacation()} className="rounded-lg border border-[var(--border-strong)] min-h-10 px-3 py-2 text-xs font-medium text-[var(--text-secondary)]">Remove</button>
             )}
           </div>
         </div>
@@ -433,16 +450,16 @@ export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: M
           <span className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
             <Filter className="h-3.5 w-3.5 text-[var(--accent)]" /> Sieve Filters
           </span>
-          <button type="button" onClick={() => void showScript()} className="text-[11px] font-medium text-[var(--accent-text)]">
-            View / re-push script
+          <button type="button" onClick={() => void showScript()} className="-my-2 inline-flex min-h-10 items-center rounded-lg px-2 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--bg-hover)]">
+            Script
           </button>
         </div>
         <div className="space-y-1.5">
           {filters.length === 0 ? (
-            <div className="text-[11px] text-[var(--text-muted)]">No filters for this mailbox.</div>
+            <div className="text-[11px] text-[var(--text-muted)]">No filters.</div>
           ) : (
             filters.map((f) => (
-              <div key={f.id} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2">
+              <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2">
                 <div className="min-w-0">
                   <div className="font-medium text-[var(--text-primary)]">
                     {f.name} {!f.active && <span className="text-[var(--text-muted)]">(disabled)</span>}
@@ -453,10 +470,10 @@ export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: M
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <button type="button" onClick={() => void toggleFilter(f)} className="rounded border border-[var(--border-strong)] px-2 py-1 text-[11px] text-[var(--text-secondary)]">
+                  <button type="button" onClick={() => void toggleFilter(f)} className="rounded border border-[var(--border-strong)] min-h-10 px-2 py-2 text-[11px] text-[var(--text-secondary)]">
                     {f.active ? "Disable" : "Enable"}
                   </button>
-                  <button type="button" onClick={() => void removeFilter(f)} className="rounded p-1 text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600" title="Delete filter">
+                  <button type="button" onClick={() => void removeFilter(f)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600" title="Delete filter">
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
@@ -466,7 +483,7 @@ export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: M
         </div>
         <div className="mt-3 space-y-2 border-t border-[var(--border-hairline)] pt-3">
           <input value={fName} onChange={(e) => setFName(e.target.value)} placeholder="Filter name" className={inputCls} />
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
             <select value={fField} onChange={(e) => setFField(e.target.value as SieveMatchField)} className={inputCls}>
               <option value="from">From</option>
               <option value="to">To</option>
@@ -506,7 +523,7 @@ export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: M
           </button>
         </div>
         {script !== null && (
-          <pre className="mt-3 max-h-64 overflow-auto rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 font-mono text-[10.5px] whitespace-pre-wrap text-[var(--text-secondary)]">
+          <pre className="mt-3 max-h-64 overflow-auto rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 font-mono text-[10.5px] break-all whitespace-pre-wrap text-[var(--text-secondary)]">
             {script}
           </pre>
         )}
@@ -516,21 +533,19 @@ export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: M
       <div className={cardCls}>
         <div className="mb-2 flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
           <Hourglass className="h-3.5 w-3.5 text-[var(--accent)]" /> Temporary Address
+          <InfoTip label="About temporary addresses" text="Delivers to this mailbox, then stops routing and is deleted after expiry." />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <input value={tempPrefix} onChange={(e) => setTempPrefix(e.target.value)} placeholder="prefix" className="w-28 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-xs outline-none focus:border-[var(--accent)]" />
+          <input value={tempPrefix} onChange={(e) => setTempPrefix(e.target.value)} placeholder="prefix" className="min-h-10 min-w-0 flex-1 rounded-lg sm:w-28 sm:flex-none border border-[var(--border-strong)] bg-[var(--bg-surface)] min-h-10 px-2.5 py-2 font-mono text-xs outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
           <label className="flex items-center gap-1.5 text-[var(--text-secondary)]">
             for
-            <input type="number" min={1} max={8760} value={tempTtl} onChange={(e) => setTempTtl(Number(e.target.value))} className="w-20 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs outline-none focus:border-[var(--accent)]" />
+            <input type="number" min={1} max={8760} value={tempTtl} onChange={(e) => setTempTtl(Number(e.target.value))} className="min-h-10 w-20 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-2 text-xs outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
             hour(s)
           </label>
           <button type="button" onClick={() => void createTemp()} disabled={busy} className={btnCls}>
-            Create Temporary Address
+            Create
           </button>
         </div>
-        <p className="mt-2 text-[11px] text-[var(--text-muted)]">
-          Delivers to this mailbox, then stops routing and is deleted after expiry.
-        </p>
       </div>
     </>
   );

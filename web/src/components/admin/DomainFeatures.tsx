@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { Globe, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Globe, Pencil, Plus, Trash2, X,
+  Info,
+} from "lucide-react";
 import { mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { Domain, DomainAlias } from "../../types/api";
@@ -8,8 +10,28 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+function InfoTip({ text, label = "More info" }: { text: string; label?: string }) {
+  return (
+    <span className="group relative inline-flex shrink-0 align-middle">
+      <button
+        type="button"
+        aria-label={label}
+        className="-my-2 inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent-text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+      >
+        <Info className="h-4 w-4" />
+      </button>
+      <span
+        role="tooltip"
+        className="pointer-events-none absolute top-full left-0 z-30 mt-1 w-60 max-w-[75vw] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-left text-[11px] leading-relaxed font-normal whitespace-normal text-[var(--text-secondary)] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+      >
+        {text}
+      </span>
+    </span>
+  );
+}
+
 const inputCls =
-  "w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]";
+  "min-h-10 w-full min-w-0 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25";
 const labelCls = "mb-1 block font-semibold text-[var(--text-secondary)]";
 
 /** Domain edit form + domain-alias (alias domain) management for the
@@ -137,37 +159,32 @@ export function DomainFeatures({ domain, store }: { domain: Domain; store: Mailo
         <button
           type="button"
           onClick={openEdit}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] min-h-10 px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
         >
-          <Pencil className="h-3.5 w-3.5" /> Edit Domain
+          <Pencil className="h-3.5 w-3.5" /> Edit
         </button>
-        <span className="text-[11px] text-[var(--text-muted)]">
-          Limits are enforced on mailbox/alias creation (0 = unlimited).
-        </span>
+        <InfoTip label="About domain limits" text="Limits are enforced on mailbox/alias creation. 0 = unlimited." />
       </div>
 
       <div className="mt-4 border-t border-[var(--border-hairline)] pt-3.5">
         <div className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
           <Globe className="h-4 w-4 text-[var(--accent)]" /> Domain Aliases
+          <InfoTip label="About domain aliases" text={`Every mailbox and alias of ${domain.domain} also receives mail at the alias domain (same local part). Publish MX for the alias domain pointing at this server.`} />
         </div>
-        <p className="mb-2 text-[11px] text-[var(--text-muted)]">
-          Every mailbox and alias of {domain.domain} also receives mail at the alias domain
-          (same local part). Publish MX records for the alias domain pointing at this server.
-        </p>
         {aliasesError ? (
           <div className="text-xs text-rose-700 dark:text-rose-400">
             Failed to load domain aliases: {aliasesError}
           </div>
         ) : aliases.length === 0 ? (
-          <div className="text-xs text-[var(--text-muted)]">No domain aliases for {domain.domain}.</div>
+          <div className="text-xs text-[var(--text-muted)]">No domain aliases.</div>
         ) : (
           <div className="space-y-1.5">
             {aliases.map((a) => (
               <div
                 key={a.alias_domain}
-                className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-xs"
               >
-                <span className="font-mono text-[var(--text-primary)]">
+                <span className="min-w-0 font-mono break-all text-[var(--text-primary)]">
                   {a.alias_domain} <span className="text-[var(--text-muted)]">→ {a.target_domain}</span>
                 </span>
                 <span className="flex items-center gap-1.5">
@@ -179,14 +196,14 @@ export function DomainFeatures({ domain, store }: { domain: Domain; store: Mailo
                   <button
                     type="button"
                     onClick={() => void toggleAlias(a)}
-                    className="rounded border border-[var(--border-strong)] px-2 py-1 text-[11px] text-[var(--text-secondary)]"
+                    className="rounded border border-[var(--border-strong)] min-h-10 px-2 py-2 text-[11px] text-[var(--text-secondary)]"
                   >
                     {a.active ? "Disable" : "Enable"}
                   </button>
                   <button
                     type="button"
                     onClick={() => void removeAlias(a)}
-                    className="rounded p-1 text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600"
+                    className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-rose-500/10 hover:text-rose-600"
                     title="Delete domain alias"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -196,7 +213,7 @@ export function DomainFeatures({ domain, store }: { domain: Domain; store: Mailo
             ))}
           </div>
         )}
-        <div className="mt-2.5 flex gap-2">
+        <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
           <input
             value={newAliasDomain}
             onChange={(e) => setNewAliasDomain(e.target.value)}
@@ -207,25 +224,25 @@ export function DomainFeatures({ domain, store }: { domain: Domain; store: Mailo
             type="button"
             onClick={() => void addAlias()}
             disabled={busy || !newAliasDomain.trim()}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
           >
-            <Plus className="h-3.5 w-3.5" /> Add Alias Domain
+            <Plus className="h-3.5 w-3.5" /> Add
           </button>
         </div>
       </div>
 
       {editOpen && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]" onClick={() => setEditOpen(false)}>
+        <div className="fixed inset-0 z-40 flex items-stretch justify-center bg-black/40 backdrop-blur-[1px] sm:items-center sm:p-4" onClick={() => setEditOpen(false)}>
           <form
             onSubmit={saveDomain}
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-2xl"
+            className="max-h-full w-full max-w-md overflow-y-auto border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-lg sm:max-h-[90vh] sm:rounded-xl sm:p-5"
           >
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                Edit Domain <span className="font-mono">{domain.domain}</span>
+                Edit <span className="font-mono break-all">{domain.domain}</span>
               </h2>
-              <button type="button" onClick={() => setEditOpen(false)} className="rounded p-1 text-[var(--text-muted)]">
+              <button type="button" onClick={() => setEditOpen(false)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)]">
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -234,42 +251,42 @@ export function DomainFeatures({ domain, store }: { domain: Domain; store: Mailo
                 <label className={labelCls}>Description</label>
                 <input value={description} onChange={(e) => setDescription(e.target.value)} className={`${inputCls} font-sans`} />
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2">
                 <div>
-                  <label className={labelCls}>Max Mailboxes (0 = unlimited)</label>
+                  <label className={labelCls}>Max mailboxes</label>
                   <input type="number" min={0} max={10000} value={maxMailboxes} onChange={(e) => setMaxMailboxes(Number(e.target.value))} className={inputCls} />
                 </div>
                 <div>
-                  <label className={labelCls}>Max Aliases (0 = unlimited)</label>
+                  <label className={labelCls}>Max aliases</label>
                   <input type="number" min={0} max={10000} value={maxAliases} onChange={(e) => setMaxAliases(Number(e.target.value))} className={inputCls} />
                 </div>
                 <div>
-                  <label className={labelCls}>Default Mailbox Quota (GB)</label>
+                  <label className={labelCls}>Mailbox quota (GB)</label>
                   <input type="number" min={1} max={1000} value={mailboxQuotaGb} onChange={(e) => setMailboxQuotaGb(Number(e.target.value))} className={inputCls} />
                 </div>
                 <div>
-                  <label className={labelCls}>Domain Quota Cap (GB)</label>
+                  <label className={labelCls}>Domain cap (GB)</label>
                   <input type="number" min={1} max={10000} value={domainQuotaGb} onChange={(e) => setDomainQuotaGb(Number(e.target.value))} className={inputCls} />
                 </div>
               </div>
               <div className="space-y-1.5 text-[var(--text-secondary)]">
-                <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} className="accent-[var(--accent)]" /> Active
+                <label className="flex min-h-10 items-center gap-2">
+                  <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Active
                 </label>
-                <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={backupMx} onChange={(e) => setBackupMx(e.target.checked)} className="accent-[var(--accent)]" /> Backup MX
+                <label className="flex min-h-10 items-center gap-2">
+                  <input type="checkbox" checked={backupMx} onChange={(e) => setBackupMx(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Backup MX
                 </label>
-                <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={relayAll} onChange={(e) => setRelayAll(e.target.checked)} className="accent-[var(--accent)]" /> Relay all recipients
+                <label className="flex min-h-10 items-center gap-2">
+                  <input type="checkbox" checked={relayAll} onChange={(e) => setRelayAll(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Relay all recipients
                 </label>
               </div>
             </div>
             <div className="mt-5 flex justify-end gap-2">
-              <button type="button" onClick={() => setEditOpen(false)} className="rounded-lg border border-[var(--border-hairline)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-secondary)]">
+              <button type="button" onClick={() => setEditOpen(false)} className="rounded-lg border border-[var(--border-hairline)] min-h-10 px-3.5 py-2 text-xs font-medium text-[var(--text-secondary)]">
                 Cancel
               </button>
-              <button type="submit" disabled={busy} className="rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-white disabled:opacity-50">
-                {busy ? "Saving…" : "Save Domain"}
+              <button type="submit" disabled={busy} className="rounded-lg bg-[var(--accent)] min-h-10 px-4 py-2 text-xs font-medium text-white disabled:opacity-50">
+                {busy ? "Saving…" : "Save"}
               </button>
             </div>
           </form>

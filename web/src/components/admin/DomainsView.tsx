@@ -11,6 +11,7 @@ import {
   Search,
   Trash2,
   X,
+  Info,
 } from "lucide-react";
 import { mailoxApi } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
@@ -20,6 +21,26 @@ import { DomainFeatures } from "./DomainFeatures";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+function InfoTip({ text, label = "More info" }: { text: string; label?: string }) {
+  return (
+    <span className="group relative inline-flex shrink-0 align-middle">
+      <button
+        type="button"
+        aria-label={label}
+        className="-my-2 inline-flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--accent-text)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+      >
+        <Info className="h-4 w-4" />
+      </button>
+      <span
+        role="tooltip"
+        className="pointer-events-none absolute top-full left-0 z-30 mt-1 w-60 max-w-[75vw] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-left text-[11px] leading-relaxed font-normal whitespace-normal text-[var(--text-secondary)] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+      >
+        {text}
+      </span>
+    </span>
+  );
 }
 
 export function DomainsView({ store }: { store: MailoxStore }) {
@@ -187,30 +208,30 @@ export function DomainsView({ store }: { store: MailoxStore }) {
     }
   };
 
-  const inputCls = "w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]";
+  const inputCls = "w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] min-h-10 px-3 py-2 font-mono text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25";
   const labelCls = "mb-1 block font-semibold text-[var(--text-secondary)]";
 
   return (
-    <div className="mx-auto flex h-full max-w-[1320px] gap-5">
-      <aside className="flex w-[290px] shrink-0 flex-col overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+    <div className="mx-auto flex w-full min-w-0 max-w-[1320px] flex-col gap-4 lg:h-full lg:flex-row">
+      <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-xl lg:w-[290px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
         <div className="border-b border-[var(--border-hairline)] p-3.5">
           <div className="flex items-center justify-between">
             <span className="text-[13px] font-semibold text-[var(--text-primary)]">Domains ({store.domains.length})</span>
             <button
               type="button"
               onClick={() => { setStep(1); setNewDomain(""); setNewDesc(""); setCreatedDomain(null); setCreateNote(null); setModalOpen(true); }}
-              className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]"
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] min-h-10 px-2.5 py-2 text-xs font-semibold text-white hover:bg-[var(--accent-hover)] transition-colors"
             >
               <Plus className="h-3.5 w-3.5" /> Add
             </button>
           </div>
           <div className="relative mt-2.5">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filter domains..." className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] py-1.5 pr-3 pl-8 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Filter…" aria-label="Filter domains" className="min-h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] py-2 pr-3 pl-8 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
           </div>
         </div>
 
-        <div className="flex-1 divide-y divide-[var(--border-hairline)] overflow-y-auto">
+        <div className="max-h-72 divide-y divide-[var(--border-hairline)] overflow-y-auto lg:max-h-none lg:flex-1">
           {filteredDomains.length === 0 ? (
             <div className="px-4 py-12 text-center text-xs text-[var(--text-muted)]">
               {store.domains.length === 0 ? "No domains yet. Add your first domain." : "No domains match your filter."}
@@ -243,7 +264,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
         </div>
       </aside>
 
-      <section className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto">
+      <section className="flex min-w-0 flex-1 flex-col gap-4 lg:overflow-y-auto">
         {!selectedDomain ? (
           <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]">
             <Globe className="mb-2 h-7 w-7" />
@@ -255,17 +276,17 @@ export function DomainsView({ store }: { store: MailoxStore }) {
             <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
-                  <h2 className="font-mono text-lg font-semibold text-[var(--text-primary)]">{selectedDomain.domain}</h2>
+                  <h2 className="min-w-0 font-mono text-lg font-semibold break-all text-[var(--text-primary)]">{selectedDomain.domain}</h2>
                   <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${selectedDomain.active ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300" : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"}`}>
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     {selectedDomain.active ? "Active" : "Inactive"}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <a href={`/admin/dns/${encodeURIComponent(selectedDomain.domain)}`} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)]">
-                    <Network className="h-3.5 w-3.5" /> DNS Records
+                  <a href={`/admin/dns/${encodeURIComponent(selectedDomain.domain)}`} className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)]">
+                    <Network className="h-3.5 w-3.5" /> DNS
                   </a>
-                  <button type="button" onClick={() => void handleDeleteDomain(selectedDomain.domain)} className="rounded-lg border border-[var(--border-strong)] p-1.5 text-[var(--text-secondary)] hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-500/10 dark:hover:text-rose-400" title="Delete domain">
+                  <button type="button" onClick={() => void handleDeleteDomain(selectedDomain.domain)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-[var(--border-strong)] p-2 text-[var(--text-secondary)] hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-500/10 dark:hover:text-rose-400 transition-colors" title="Delete domain">
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
@@ -287,22 +308,19 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                   </div>
                 </div>
                 <div>
-                  <div className="text-xs font-medium text-[var(--text-muted)]">Default Quota</div>
+                  <div className="text-xs font-medium text-[var(--text-muted)]">Mailbox quota</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">{formatBytes(selectedDomain.default_mailbox_quota_bytes)}</div>
                 </div>
                 <div>
-                  <div className="text-xs font-medium text-[var(--text-muted)]">Domain Cap</div>
+                  <div className="text-xs font-medium text-[var(--text-muted)]">Domain cap</div>
                   <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">{formatBytes(selectedDomain.max_domain_quota_bytes)}</div>
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
-                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-secondary)]">backup_mx: {selectedDomain.backup_mx ? "on" : "off"}</span>
-                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-secondary)]">relay_all_recipients: {selectedDomain.relay_all_recipients ? "on" : "off"}</span>
+                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-secondary)]">Backup MX: {selectedDomain.backup_mx ? "on" : "off"}</span>
+                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-secondary)]">Relay all: {selectedDomain.relay_all_recipients ? "on" : "off"}</span>
               </div>
               <DomainFeatures key={selectedDomain.domain} domain={selectedDomain} store={store} />
-              <p className="mt-3 text-[11px] text-[var(--text-muted)]">
-                DNS records and their live verification status are on the DNS Records page.
-              </p>
             </div>
 
             {/* DKIM */}
@@ -310,19 +328,20 @@ export function DomainsView({ store }: { store: MailoxStore }) {
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-4 py-3">
                 <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
                   <KeyRound className="h-4 w-4 text-[var(--accent)]" /> DKIM Keys
+                  <InfoTip label="About DKIM keys" text="Generate a key, then publish its TXT record in DNS. Rotating deactivates the old key — update DNS after." />
                 </h3>
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <input value={dkimSelector} onChange={(e) => setDkimSelector(e.target.value)} placeholder="Selector" className="w-28 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono outline-none focus:border-[var(--accent)]" />
-                  <select value={dkimAlgo} onChange={(e) => setDkimAlgo(e.target.value as DkimAlgorithm)} className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono outline-none focus:border-[var(--accent)]">
+                <div className="flex w-full flex-wrap items-center gap-2 text-xs sm:w-auto">
+                  <input aria-label="DKIM selector" value={dkimSelector} onChange={(e) => setDkimSelector(e.target.value)} placeholder="Selector" className="min-w-0 flex-1 rounded-lg sm:w-28 sm:flex-none border border-[var(--border-strong)] bg-[var(--bg-canvas)] min-h-10 px-2.5 py-2 font-mono outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
+                  <select value={dkimAlgo} onChange={(e) => setDkimAlgo(e.target.value as DkimAlgorithm)} className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] min-h-10 px-2.5 py-2 font-mono outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25">
                     <option value="ed25519">ed25519</option>
                     <option value="rsa2048">rsa2048</option>
                     <option value="rsa4096">rsa4096</option>
                   </select>
-                  <button type="button" onClick={() => void loadDkim(selectedDomain.domain)} disabled={dkimLoading} className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] px-2.5 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50">
+                  <button type="button" onClick={() => void loadDkim(selectedDomain.domain)} disabled={dkimLoading} className="inline-flex min-h-10 flex-1 items-center justify-center gap-1 rounded-lg border border-[var(--border-strong)] px-2.5 py-2 font-medium sm:flex-none text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 transition-colors">
                     <RefreshCw className={`h-3.5 w-3.5 ${dkimLoading ? "animate-spin" : ""}`} /> Refresh
                   </button>
-                  <button type="button" onClick={() => void handleGenerateDkim()} disabled={busy} className="rounded-lg bg-[var(--accent)] px-3 py-1.5 font-medium text-white disabled:opacity-50">Generate</button>
-                  <button type="button" onClick={() => void handleRotateDkim()} disabled={busy} className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50">Rotate</button>
+                  <button type="button" onClick={() => void handleGenerateDkim()} disabled={busy} className="min-h-10 flex-1 rounded-lg bg-[var(--accent)] px-3 py-2 font-medium text-white transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50 sm:flex-none">Generate</button>
+                  <button type="button" onClick={() => void handleRotateDkim()} disabled={busy} className="min-h-10 flex-1 rounded-lg border border-[var(--border-strong)] px-3 py-2 font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50 sm:flex-none">Rotate</button>
                 </div>
               </div>
               {dkimError ? (
@@ -344,9 +363,9 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                           {key.active ? "Active" : "Inactive"}
                         </span>
                       </div>
-                      <div className="mt-2 flex items-start gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5">
+                      <div className="mt-2 flex items-start gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] min-h-10 px-2.5 py-2">
                         <code className="min-w-0 flex-1 font-mono text-[11.5px] break-all text-[var(--text-primary)]">{key.dns_txt_record}</code>
-                        <button type="button" onClick={() => void copyValue(key.id, key.dns_txt_record)} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]">
+                        <button type="button" onClick={() => void copyValue(key.id, key.dns_txt_record)} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] min-h-10 px-2 py-2 text-[11px] font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors">
                           {copiedId === key.id ? <><Check className="h-3 w-3 text-emerald-600" /> Copied</> : <><Copy className="h-3 w-3" /> Copy TXT</>}
                         </button>
                       </div>
@@ -360,48 +379,48 @@ export function DomainsView({ store }: { store: MailoxStore }) {
       </section>
 
       {modalOpen && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]" onClick={() => setModalOpen(false)}>
-          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-40 flex items-stretch justify-center bg-black/40 backdrop-blur-[1px] sm:items-center sm:p-4" onClick={() => setModalOpen(false)}>
+          <div className="max-h-full w-full max-w-md overflow-y-auto border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-lg sm:max-h-[90vh] sm:rounded-xl sm:p-5" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">Add Domain · Step {step}/3</h2>
-              <button type="button" onClick={() => setModalOpen(false)} className="rounded p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"><X className="h-4 w-4" /></button>
+              <button type="button" onClick={() => setModalOpen(false)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)]"><X className="h-4 w-4" /></button>
             </div>
 
             {step === 1 && (
               <div className="mt-4 space-y-3 text-xs">
                 <div>
-                  <label className={labelCls}>Domain Name</label>
+                  <label className={labelCls}>Domain</label>
                   <input autoFocus placeholder="example.com" value={newDomain} onChange={(e) => setNewDomain(e.target.value)} className={inputCls} />
                 </div>
                 <div>
                   <label className={labelCls}>Description</label>
                   <input placeholder="Optional description" value={newDesc} onChange={(e) => setNewDesc(e.target.value)} className={`${inputCls} font-sans`} />
                 </div>
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2">
                   <div>
-                    <label className={labelCls}>Max Mailboxes</label>
+                    <label className={labelCls}>Max mailboxes</label>
                     <input type="number" min={1} max={10000} value={newMaxMailboxes} onChange={(e) => setNewMaxMailboxes(Number(e.target.value))} className={inputCls} />
                   </div>
                   <div>
-                    <label className={labelCls}>Max Aliases</label>
+                    <label className={labelCls}>Max aliases</label>
                     <input type="number" min={1} max={10000} value={newMaxAliases} onChange={(e) => setNewMaxAliases(Number(e.target.value))} className={inputCls} />
                   </div>
                   <div>
-                    <label className={labelCls}>Default Mailbox Quota (GB)</label>
+                    <label className={labelCls}>Mailbox quota (GB)</label>
                     <input type="number" min={1} max={1000} value={newMailboxQuotaGb} onChange={(e) => setNewMailboxQuotaGb(Number(e.target.value))} className={inputCls} />
                   </div>
                   <div>
-                    <label className={labelCls}>Domain Quota Cap (GB)</label>
+                    <label className={labelCls}>Domain cap (GB)</label>
                     <input type="number" min={1} max={10000} value={newDomainQuotaGb} onChange={(e) => setNewDomainQuotaGb(Number(e.target.value))} className={inputCls} />
                   </div>
                 </div>
                 <div className="space-y-1.5 text-[var(--text-secondary)]">
-                  <label className="flex items-center gap-2"><input type="checkbox" checked={newActive} onChange={(e) => setNewActive(e.target.checked)} className="accent-[var(--accent)]" /> Active</label>
-                  <label className="flex items-center gap-2"><input type="checkbox" checked={newBackupMx} onChange={(e) => setNewBackupMx(e.target.checked)} className="accent-[var(--accent)]" /> Backup MX</label>
-                  <label className="flex items-center gap-2"><input type="checkbox" checked={newRelayAll} onChange={(e) => setNewRelayAll(e.target.checked)} className="accent-[var(--accent)]" /> Relay all recipients</label>
+                  <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={newActive} onChange={(e) => setNewActive(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Active</label>
+                  <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={newBackupMx} onChange={(e) => setNewBackupMx(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Backup MX</label>
+                  <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={newRelayAll} onChange={(e) => setNewRelayAll(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Relay all recipients</label>
                 </div>
                 <div className="flex justify-end pt-2">
-                  <button type="button" disabled={!newDomain.trim()} onClick={() => setStep(2)} className="rounded-lg bg-[var(--accent)] px-4 py-1.5 font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50">Next</button>
+                  <button type="button" disabled={!newDomain.trim()} onClick={() => setStep(2)} className="rounded-lg bg-[var(--accent)] min-h-10 px-4 py-2 font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 transition-colors">Next</button>
                 </div>
               </div>
             )}
@@ -409,8 +428,8 @@ export function DomainsView({ store }: { store: MailoxStore }) {
             {step === 2 && (
               <div className="mt-4 space-y-3 text-xs">
                 <label className="flex items-center gap-2 text-[var(--text-secondary)]">
-                  <input type="checkbox" checked={createDkim} onChange={(e) => setCreateDkim(e.target.checked)} className="accent-[var(--accent)]" />
-                  Generate a DKIM key (selector <span className="font-mono">mailox</span>) right after creating the domain
+                  <input type="checkbox" checked={createDkim} onChange={(e) => setCreateDkim(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" />
+                  Generate DKIM key (selector <span className="font-mono">mailox</span>)
                 </label>
                 <div className="grid grid-cols-3 gap-2.5">
                   {(["ed25519", "rsa2048", "rsa4096"] as DkimAlgorithm[]).map((algo) => (
@@ -421,8 +440,8 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                   ))}
                 </div>
                 <div className="flex justify-between pt-2">
-                  <button type="button" onClick={() => setStep(1)} className="rounded-lg border border-[var(--border-strong)] px-3.5 py-1.5 font-semibold text-[var(--text-secondary)]">Back</button>
-                  <button type="button" onClick={() => void handleCreateDomain()} disabled={busy} className="rounded-lg bg-[var(--accent)] px-4 py-1.5 font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50">
+                  <button type="button" onClick={() => setStep(1)} className="rounded-lg border border-[var(--border-strong)] min-h-10 px-3.5 py-2 font-semibold text-[var(--text-secondary)]">Back</button>
+                  <button type="button" onClick={() => void handleCreateDomain()} disabled={busy} className="rounded-lg bg-[var(--accent)] min-h-10 px-4 py-2 font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50 transition-colors">
                     {busy ? "Creating…" : "Create Domain"}
                   </button>
                 </div>
@@ -439,10 +458,10 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                     {createNote && <span className="mt-1 block">{createNote}</span>}
                   </span>
                 </div>
-                <div className="flex justify-end gap-2 pt-2">
-                  <button type="button" onClick={() => setModalOpen(false)} className="rounded-lg border border-[var(--border-strong)] px-3.5 py-1.5 font-semibold text-[var(--text-secondary)]">Done</button>
-                  <a href={`/admin/dns/${encodeURIComponent(createdDomain)}`} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-1.5 font-semibold text-white hover:bg-[var(--accent-hover)]">
-                    <Network className="h-3.5 w-3.5" /> Open DNS Records
+                <div className="flex flex-wrap justify-end gap-2 pt-2">
+                  <button type="button" onClick={() => setModalOpen(false)} className="rounded-lg border border-[var(--border-strong)] min-h-10 px-3.5 py-2 font-semibold text-[var(--text-secondary)]">Done</button>
+                  <a href={`/admin/dns/${encodeURIComponent(createdDomain)}`} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] min-h-10 px-4 py-2 font-semibold text-white hover:bg-[var(--accent-hover)] transition-colors">
+                    <Network className="h-3.5 w-3.5" /> Open DNS
                   </a>
                 </div>
               </div>
