@@ -259,7 +259,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
       </div>
 
       {inspected && (
-        <div className="fixed inset-0 z-40 flex justify-end bg-black/30 backdrop-blur-[1px]" role="dialog" aria-modal="true" aria-label={`Mailbox ${inspected.username}`} onClick={() => setInspectedName(null)}>
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/30 backdrop-blur-[1px]" role="dialog" aria-modal="true" aria-label={`Mailbox ${inspected.username}`} onClick={() => setInspectedName(null)}>
           <div onClick={(e) => e.stopPropagation()} className="flex h-dvh w-full max-w-md flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-lg">
             <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-4 sm:px-5">
               <div className="min-w-0">
@@ -368,7 +368,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
       )}
 
       {addOpen && (
-        <div className="fixed inset-0 z-40 flex items-stretch justify-center bg-black/35 backdrop-blur-[1px] sm:items-center sm:p-4" onClick={() => setAddOpen(false)}>
+        <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/35 backdrop-blur-[1px] sm:items-center sm:p-4" onClick={() => setAddOpen(false)}>
           <form onSubmit={handleCreate} onClick={(e) => e.stopPropagation()} className="max-h-full w-full max-w-md overflow-y-auto border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-lg sm:max-h-[90vh] sm:rounded-xl sm:p-5">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">New Mailbox</h2>

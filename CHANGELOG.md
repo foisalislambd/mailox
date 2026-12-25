@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.6 — admin popups above mobile bottom nav
+
+- Admin drawer/modals now stack above the mobile bottom navigation
+  (z-50), so their bottom fields/buttons are no longer covered on
+  phones. Follow-up to the 0.2.4 popup fix.
+
 ## Unreleased
 
 - Mail ports now present the panel's Let's Encrypt certificate: new
