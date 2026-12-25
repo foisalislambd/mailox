@@ -12,6 +12,56 @@ use crate::core::{
     models::{validate_domain_name, DkimAlgorithm, DkimKey},
 };
 
+/// Default selector for the primary Ed25519 DKIM key.
+pub const DEFAULT_ED25519_SELECTOR: &str = "mailox";
+/// Default selector for the second (RSA-2048) DKIM key used for dual
+/// signing: many receivers still only verify RSA, so outbound mail is
+/// signed with both Ed25519 (`mailox`) and RSA (`mailox-rsa`).
+pub const DEFAULT_RSA_SELECTOR: &str = "mailox-rsa";
+
+/// True for RSA family algorithms (2048/4096), false for Ed25519.
+pub fn is_rsa_algorithm(algorithm: DkimAlgorithm) -> bool {
+    matches!(algorithm, DkimAlgorithm::Rsa2048 | DkimAlgorithm::Rsa4096)
+}
+
+/// Pick the dual-signing pair from a domain's keys: the newest active
+/// Ed25519 key as primary (falling back to the newest active RSA key)
+/// plus the newest active key of the other algorithm family with a
+/// different selector, when one exists. Inactive keys never sign.
+/// `keys` is expected newest-first (repository order).
+pub fn dual_dkim_pair(keys: &[DkimKey]) -> Option<(&DkimKey, Option<&DkimKey>)> {
+    let active: Vec<&DkimKey> = keys.iter().filter(|k| k.active).collect();
+    let primary = active
+        .iter()
+        .find(|k| k.algorithm == DkimAlgorithm::Ed25519)
+        .or_else(|| active.first())?;
+    let second = active.iter().find(|k| {
+        is_rsa_algorithm(k.algorithm) != is_rsa_algorithm(primary.algorithm)
+            && k.selector != primary.selector
+    });
+    Some((primary, second.copied()))
+}
+
+/// Which counterpart keys must be generated so the domain dual-signs.
+/// Only reconciles domains that already have an active key (a domain
+/// with no DKIM at all stays untouched until the admin generates one):
+/// missing RSA -> RSA-2048 at `mailox-rsa`, missing Ed25519 ->
+/// Ed25519 at `mailox`.
+pub fn missing_dual_dkim_keys(keys: &[DkimKey]) -> Vec<(&'static str, DkimAlgorithm)> {
+    let active: Vec<&DkimKey> = keys.iter().filter(|k| k.active).collect();
+    if active.is_empty() {
+        return Vec::new();
+    }
+    let mut missing = Vec::new();
+    if !active.iter().any(|k| k.algorithm == DkimAlgorithm::Ed25519) {
+        missing.push((DEFAULT_ED25519_SELECTOR, DkimAlgorithm::Ed25519));
+    }
+    if !active.iter().any(|k| is_rsa_algorithm(k.algorithm)) {
+        missing.push((DEFAULT_RSA_SELECTOR, DkimAlgorithm::Rsa2048));
+    }
+    missing
+}
+
 fn normalize_selector(selector: &str) -> Result<String> {
     let normalized_selector = selector.trim().to_ascii_lowercase();
     if normalized_selector.is_empty()
@@ -147,6 +197,58 @@ mod tests {
         assert!(key.dns_txt_record.starts_with("v=DKIM1; k=rsa; p="));
         assert!(key.private_key_pem.contains("BEGIN PRIVATE KEY"));
         assert!(key.public_key_b64.len() > 300);
+    }
+
+    fn fake_key(selector: &str, algorithm: DkimAlgorithm, active: bool) -> DkimKey {
+        DkimKey {
+            id: Uuid::new_v4(),
+            domain: "example.com".into(),
+            selector: selector.into(),
+            algorithm,
+            private_key_pem: String::new(),
+            public_key_b64: String::new(),
+            dns_txt_record: String::new(),
+            active,
+            created_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn dual_pair_prefers_ed25519_primary_and_rsa_second() {
+        let keys = vec![
+            fake_key("mailox-rsa", DkimAlgorithm::Rsa2048, true),
+            fake_key("mailox", DkimAlgorithm::Ed25519, true),
+            fake_key("old", DkimAlgorithm::Ed25519, false),
+        ];
+        let (primary, second) = dual_dkim_pair(&keys).expect("pair");
+        assert_eq!(primary.selector, "mailox");
+        assert_eq!(second.expect("second").selector, "mailox-rsa");
+    }
+
+    #[test]
+    fn dual_pair_rsa_only_and_missing_counterparts() {
+        let keys = vec![fake_key("rsa1", DkimAlgorithm::Rsa4096, true)];
+        let (primary, second) = dual_dkim_pair(&keys).expect("pair");
+        assert_eq!(primary.selector, "rsa1");
+        assert!(second.is_none());
+        assert_eq!(
+            missing_dual_dkim_keys(&keys),
+            vec![(DEFAULT_ED25519_SELECTOR, DkimAlgorithm::Ed25519)]
+        );
+        let ed_only = vec![fake_key("mailox", DkimAlgorithm::Ed25519, true)];
+        assert_eq!(
+            missing_dual_dkim_keys(&ed_only),
+            vec![(DEFAULT_RSA_SELECTOR, DkimAlgorithm::Rsa2048)]
+        );
+        // No active key: nothing auto-generated.
+        assert_eq!(missing_dual_dkim_keys(&[]).len(), 0);
+        assert!(dual_dkim_pair(&[]).is_none());
+        // Both present: nothing missing.
+        let both = vec![
+            fake_key("mailox", DkimAlgorithm::Ed25519, true),
+            fake_key("mailox-rsa", DkimAlgorithm::Rsa2048, true),
+        ];
+        assert_eq!(missing_dual_dkim_keys(&both).len(), 0);
     }
 
     #[test]

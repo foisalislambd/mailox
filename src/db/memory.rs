@@ -5,7 +5,7 @@ use crate::core::{
     models::{
         validate_domain_name, validate_local_part, AdminUser, Alias, ApiKey, AppPassword,
         AuditLogEntry, BccMap, CreateAlias, CreateDomain, CreateDomainAlias, CreateMailbox,
-        CreateSieveFilter, DkimKey, Domain, DomainAlias, ForwardingHost, Mailbox,
+        CreateSieveFilter, DkimAlgorithm, DkimKey, Domain, DomainAlias, ForwardingHost, Mailbox,
         MailboxForwarding, MtaStsPolicy, OAuth2AuthCode, OAuth2Client, OAuth2Token, QuarantineItem,
         RateLimitRule, RecipientMap, RelayHost, Session, SieveFilter, SpamPolicy, TlsPolicy,
         TotpEnrollment, TransportMap, UpdateAlias, UpdateDomain, UpdateDomainAlias, UpdateMailbox,
@@ -685,12 +685,20 @@ impl MailoxRepository for InMemoryRepository {
         Ok(key)
     }
 
-    async fn deactivate_dkim_keys(&self, domain: &str) -> Result<u64> {
+    async fn deactivate_dkim_keys(
+        &self,
+        domain: &str,
+        algorithm: Option<DkimAlgorithm>,
+    ) -> Result<u64> {
         let key = domain.trim().to_ascii_lowercase();
         let mut guard = self.write_state()?;
         let mut count = 0u64;
         for item in guard.dkim_keys.values_mut() {
-            if item.domain == key && item.active {
+            let family_matches = algorithm.is_none_or(|alg| {
+                crate::core::dkim::is_rsa_algorithm(item.algorithm)
+                    == crate::core::dkim::is_rsa_algorithm(alg)
+            });
+            if item.domain == key && item.active && family_matches {
                 item.active = false;
                 count += 1;
             }
@@ -1205,5 +1213,42 @@ mod tests {
             .await
             .expect("get")
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn deactivate_dkim_keys_only_same_family() {
+        let repo = InMemoryRepository::new();
+        repo.create_domain(CreateDomain {
+            domain: "example.com".into(),
+            description: String::new(),
+            max_aliases: 100,
+            max_mailboxes: 50,
+            default_mailbox_quota_bytes: 1024 * 1024,
+            max_domain_quota_bytes: 10 * 1024 * 1024,
+            backup_mx: false,
+            relay_all_recipients: false,
+            active: true,
+        })
+        .await
+        .expect("domain");
+        for (selector, algorithm) in [
+            ("mailox", DkimAlgorithm::Ed25519),
+            ("mailox-rsa", DkimAlgorithm::Rsa2048),
+        ] {
+            let key = crate::core::dkim::generate_dkim_key("example.com", selector, algorithm)
+                .expect("key");
+            repo.save_dkim_key(key).await.expect("save");
+        }
+        // Rotating Ed25519 must not deactivate the RSA dual-signing key.
+        let n = repo
+            .deactivate_dkim_keys("example.com", Some(DkimAlgorithm::Ed25519))
+            .await
+            .expect("deactivate ed");
+        assert_eq!(n, 1);
+        let keys = repo.list_dkim_keys("example.com").await.expect("list");
+        let rsa = keys.iter().find(|k| k.selector == "mailox-rsa").unwrap();
+        assert!(rsa.active, "RSA key stays active after Ed25519 rotation");
+        let ed = keys.iter().find(|k| k.selector == "mailox").unwrap();
+        assert!(!ed.active);
     }
 }

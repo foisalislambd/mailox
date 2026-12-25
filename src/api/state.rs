@@ -152,12 +152,14 @@ impl AppState {
         }
         let aliases: Vec<(String, Vec<String>)> = alias_map.into_iter().collect();
         // mxwire supports a single [dkim] signing domain; use the first
-        // active key found across hosted domains.
+        // hosted domain with an active key, dual-signed (Ed25519 + RSA)
+        // when both families exist. Reconcile first so existing
+        // Ed25519-only domains gain their RSA-2048 counterpart.
         let mut dkim = None;
         for domain in &domains {
-            if let Ok(keys) = self.repo.list_dkim_keys(domain).await {
-                if let Some(key) = keys.into_iter().find(|k| k.active) {
-                    dkim = Some(self.provisioner.prepare_dkim(&key)?);
+            if let Ok(keys) = self.ensure_dual_dkim(domain).await {
+                if let Some((primary, second)) = crate::core::dkim::dual_dkim_pair(&keys) {
+                    dkim = Some(self.provisioner.prepare_dual_dkim(primary, second)?);
                     break;
                 }
             }
@@ -171,6 +173,37 @@ impl AppState {
         };
         self.provisioner.sync_mxwire(&state)?;
         Ok(())
+    }
+
+    /// Ensure `domain` can dual-sign DKIM: if it has an active key of
+    /// one algorithm family but not the other, generate and save the
+    /// missing counterpart (RSA-2048 at selector `mailox-rsa`, or
+    /// Ed25519 at `mailox`). Domains with no active key are left
+    /// alone. Returns the domain's keys after reconciliation.
+    pub async fn ensure_dual_dkim(
+        &self,
+        domain: &str,
+    ) -> crate::core::Result<Vec<crate::core::models::DkimKey>> {
+        let mut keys = self.repo.list_dkim_keys(domain).await?;
+        for (selector, algorithm) in crate::core::dkim::missing_dual_dkim_keys(&keys) {
+            // A stale inactive key may already own the default selector;
+            // generating a second key with it is fine (selectors only
+            // need to be unique among active signing keys), but skip if
+            // an active key already uses it.
+            if keys.iter().any(|k| k.active && k.selector == selector) {
+                continue;
+            }
+            let key = crate::core::dkim::generate_dkim_key(domain, selector, algorithm)?;
+            let saved = self.repo.save_dkim_key(key).await?;
+            tracing::info!(
+                domain = %saved.domain,
+                selector = %saved.selector,
+                algorithm = ?saved.algorithm,
+                "generated missing DKIM counterpart for dual signing; publish its DNS TXT record"
+            );
+            keys.insert(0, saved);
+        }
+        Ok(keys)
     }
 
     /// Render the mailbox's combined Sieve script (active filters +

@@ -90,7 +90,12 @@ pub async fn rotate_dkim_key(
 ) -> ApiResult<(StatusCode, Json<RotateDkimResponse>)> {
     admin.require_write()?;
     admin.require_domain_access(&domain)?;
-    let deactivated_count = state.repo.deactivate_dkim_keys(&domain).await?;
+    // Rotate only the same algorithm family: deactivating every key
+    // would kill dual signing's other key (Ed25519 vs RSA).
+    let deactivated_count = state
+        .repo
+        .deactivate_dkim_keys(&domain, Some(payload.algorithm))
+        .await?;
     let selector = next_rotation_selector(&payload.selector_prefix);
     let key = core_generate_dkim_key(&domain, &selector, payload.algorithm)?;
     let active_key = state.repo.save_dkim_key(key).await?;

@@ -552,9 +552,10 @@ pub async fn domain_dns_records(
         .get_domain(&domain)
         .await?
         .ok_or_else(|| MailoxError::NotFound(format!("domain '{domain}' not found")))?;
+    // Reconcile dual DKIM first so an Ed25519-only domain gains its
+    // RSA counterpart and both TXT records are shown for publishing.
     let dkim: Vec<(String, String)> = state
-        .repo
-        .list_dkim_keys(&hosted.domain)
+        .ensure_dual_dkim(&hosted.domain)
         .await
         .unwrap_or_default()
         .into_iter()
@@ -687,6 +688,31 @@ mod tests {
         assert_eq!(helo.value, "v=spf1 a -all");
         assert_eq!(evaluate(helo, &["v=spf1 a -all".into()]), "ok");
         assert_eq!(evaluate(helo, &[]), "missing");
+    }
+
+    #[test]
+    fn expected_records_include_both_dual_dkim_txt() {
+        let records = expected_records(
+            "tufily.com",
+            "mail.tufily.com",
+            Some("203.0.113.10"),
+            None,
+            &[
+                ("mailox".into(), "v=DKIM1; k=ed25519; p=EDKEY".into()),
+                ("mailox-rsa".into(), "v=DKIM1; k=rsa; p=RSAKEY".into()),
+            ],
+        );
+        let ed = records
+            .iter()
+            .find(|r| r.name == "mailox._domainkey.tufily.com")
+            .expect("ed25519 DKIM TXT");
+        assert!(ed.value.contains("k=ed25519"));
+        let rsa = records
+            .iter()
+            .find(|r| r.name == "mailox-rsa._domainkey.tufily.com")
+            .expect("rsa DKIM TXT");
+        assert!(rsa.value.contains("k=rsa"));
+        assert!(rsa.required);
     }
 
     #[test]

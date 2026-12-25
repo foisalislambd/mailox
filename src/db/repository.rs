@@ -1,12 +1,12 @@
 use crate::core::{
     models::{
         AdminUser, Alias, ApiKey, AppPassword, AuditLogEntry, BccMap, CreateAlias, CreateDomain,
-        CreateDomainAlias, CreateMailbox, CreateSieveFilter, DkimKey, Domain, DomainAlias,
-        ForwardingHost, Mailbox, MailboxForwarding, MtaStsPolicy, OAuth2AuthCode, OAuth2Client,
-        OAuth2Token, QuarantineItem, RateLimitRule, RecipientMap, RelayHost, Session, SieveFilter,
-        SpamPolicy, TlsPolicy, TotpEnrollment, TransportMap, UpdateAlias, UpdateDomain,
-        UpdateDomainAlias, UpdateMailbox, UpdateSieveFilter, UpsertForwarding, UpsertVacation,
-        VacationSettings, WebAuthnCredential,
+        CreateDomainAlias, CreateMailbox, CreateSieveFilter, DkimAlgorithm, DkimKey, Domain,
+        DomainAlias, ForwardingHost, Mailbox, MailboxForwarding, MtaStsPolicy, OAuth2AuthCode,
+        OAuth2Client, OAuth2Token, QuarantineItem, RateLimitRule, RecipientMap, RelayHost, Session,
+        SieveFilter, SpamPolicy, TlsPolicy, TotpEnrollment, TransportMap, UpdateAlias,
+        UpdateDomain, UpdateDomainAlias, UpdateMailbox, UpdateSieveFilter, UpsertForwarding,
+        UpsertVacation, VacationSettings, WebAuthnCredential,
     },
     Result,
 };
@@ -91,7 +91,15 @@ pub trait MailoxRepository: Send + Sync {
     // DKIM Keys
     async fn list_dkim_keys(&self, domain: &str) -> Result<Vec<DkimKey>>;
     async fn save_dkim_key(&self, key: DkimKey) -> Result<DkimKey>;
-    async fn deactivate_dkim_keys(&self, domain: &str) -> Result<u64>;
+    /// Deactivate active DKIM keys for `domain`. With `algorithm` set,
+    /// only that algorithm family is deactivated (Ed25519, or RSA
+    /// 2048+4096) so rotating one key never kills dual signing's other
+    /// key. `None` deactivates every active key.
+    async fn deactivate_dkim_keys(
+        &self,
+        domain: &str,
+        algorithm: Option<DkimAlgorithm>,
+    ) -> Result<u64>;
 
     // Quarantine
     async fn list_quarantine(&self) -> Result<Vec<QuarantineItem>>;
