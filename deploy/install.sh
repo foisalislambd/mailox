@@ -133,6 +133,7 @@ if [[ ! -f "${INSTALL_DIR}/config/mxwire.toml" ]]; then
   sed -e "s/mail\.example\.com/${HOSTNAME}/g" \
       -e "s/example\.com/${DOMAIN}/g" \
       -e "s|postgres://mailox:CHANGE_ME@|postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@|" \
+      -e "s/MXSHIELD_API_TOKEN_PLACEHOLDER/${MXSHIELD_API_TOKEN}/g" \
       ./deploy/mxwire.example.toml > "${INSTALL_DIR}/config/mxwire.toml"
   chmod 600 "${INSTALL_DIR}/config/mxwire.toml"
 fi
@@ -188,13 +189,13 @@ http:
     # MTA-STS / autoconfig / autodiscover service hosts for any hosted
     # domain (DNS CNAMEs point here; LE issues per-host certs via HTTP-01).
     mailox-services-https:
-      rule: "HostRegexp(\`^(mta-sts|autoconfig|autodiscover)\\..+\`)"
+      rule: 'HostRegexp(\`^(mta-sts|autoconfig|autodiscover)\..+\`)'
       entryPoints: ["websecure"]
       service: mailox
       tls:
         certResolver: letsencrypt
     mailox-services-redirect:
-      rule: "HostRegexp(\`^(mta-sts|autoconfig|autodiscover)\\..+\`)"
+      rule: 'HostRegexp(\`^(mta-sts|autoconfig|autodiscover)\..+\`)'
       entryPoints: ["web"]
       service: mailox
       middlewares: ["https-redirect"]
@@ -219,9 +220,26 @@ if [[ ! -f "${INSTALL_DIR}/config/mxwire.toml.template" && -f "${INSTALL_DIR}/co
   chmod 600 "${INSTALL_DIR}/config/mxwire.toml.template"
   log "Copied generated mxwire.toml to mxwire.toml.template for provisioning renders."
 fi
+# Upgrade backfill: pre-wave2 configs have no [mxshield] hook. Append it to
+# the template (provisioning preserves it) and to the live file. Sender
+# enforcement flags default to true in mxwire itself.
+for f in "${INSTALL_DIR}/config/mxwire.toml.template" "${INSTALL_DIR}/config/mxwire.toml"; do
+  if [[ -f "${f}" ]] && ! grep -q '^\[mxshield\]' "${f}"; then
+    log "Backfilling [mxshield] hook into ${f} (token not printed)."
+    {
+      printf '\n[mxshield]\nbase_url = "http://mxshield:11333"\ntimeout_secs = 10\nfail_open = true\n'
+      printf 'api_token = "%s"\n' "${MXSHIELD_API_TOKEN}"
+    } >> "${f}"
+    chmod 600 "${f}"
+  fi
+done
 touch "${INSTALL_DIR}/config/.restart-engines"
 # The mailox container runs as uid/gid 10001 and must write the config dir
 # (mxwire.toml rename, DKIM keys, restart file) and read the template.
+# Backup reads the whole config dir as uid 10001; proxy/tls must be readable
+# by it too (Traefik runs as root and still reads them).
+chown -R 10001:10001 "${INSTALL_DIR}/config" 2>/dev/null || true
+chmod 750 "${INSTALL_DIR}/config/proxy" "${INSTALL_DIR}/config/tls" 2>/dev/null || true
 if chown 10001:10001 "${INSTALL_DIR}/config" "${INSTALL_DIR}/config/dkim" \
      "${INSTALL_DIR}/config/.restart-engines" 2>/dev/null; then
   chown 10001:10001 "${INSTALL_DIR}/config/mxwire.toml" \
@@ -233,6 +251,13 @@ else
 fi
 chmod 600 "${INSTALL_DIR}/config/.restart-engines"
 
+# Postgres init scripts are bind-mounted read-only and read by the
+# postgres user (uid 70) on first boot; a 2770 checkout dir makes fresh
+# installs fail with "can't open /docker-entrypoint-initdb.d".
+if [[ -d ./deploy/postgres-init ]]; then
+  chmod 755 ./deploy/postgres-init 2>/dev/null || true
+  chmod 644 ./deploy/postgres-init/*.sql 2>/dev/null || true
+fi
 COMPOSE_DIR="${MAILOX_COMPOSE_DIR:-$(pwd)}"
 if [[ -f ./deploy/restart-engines.sh ]]; then
   cp ./deploy/restart-engines.sh "${INSTALL_DIR}/restart-engines.sh"

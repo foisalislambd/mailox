@@ -129,13 +129,40 @@ impl MxWireClient {
 }
 
 impl MxWireClient {
-    /// Read-modify-write one queue metadata file atomically enough for a
-    /// shared queue dir (write temp + rename in the same directory).
-    fn update_queue_item<F: FnOnce(&mut QueuedMessage)>(&self, id: &str, f: F) -> Result<bool> {
+    /// mxwire's on-disk queue layout is `queue/meta/{id}.json` +
+    /// `queue/body/{id}.eml`; older flat `queue/{id}.json` is still read.
+    fn meta_dir(&self) -> PathBuf {
+        let d = self.queue_dir.join("meta");
+        if d.is_dir() { d } else { self.queue_dir.clone() }
+    }
+
+    fn body_dir(&self) -> PathBuf {
+        let d = self.queue_dir.join("body");
+        if d.is_dir() { d } else { self.queue_dir.clone() }
+    }
+
+    /// Parse one mxwire meta file. `held` is derived from mxwire's
+    /// `status == "held"` (its scheduler only delivers active/deferred).
+    fn parse_queue_meta(raw: &str) -> Option<QueuedMessage> {
+        let mut msg: QueuedMessage = serde_json::from_str(raw).ok()?;
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) {
+            if v.get("status").and_then(|x| x.as_str()) == Some("held") {
+                msg.held = true;
+            }
+        }
+        Some(msg)
+    }
+
+    /// Read-modify-write one queue metadata file, preserving every mxwire
+    /// field mailox does not model (status/client_ip/auth_user/dsn/...).
+    /// Writing back only the mailox view would corrupt the meta for
+    /// mxwire's scheduler, which requires `status`/`updated_at`.
+    fn update_queue_item<F: FnOnce(&mut serde_json::Value)>(&self, id: &str, f: F) -> Result<bool> {
         if id.contains('/') || id.contains("..") {
             return Err(MailoxError::Validation("invalid queue item id".into()));
         }
-        let path = self.queue_dir.join(format!("{id}.json"));
+        let dir = self.meta_dir();
+        let path = dir.join(format!("{id}.json"));
         if !path.is_file() {
             return Ok(false);
         }
@@ -143,17 +170,23 @@ impl MxWireClient {
             engine: "mxwire".into(),
             message: format!("failed to read queue metadata: {e}"),
         })?;
-        let mut msg: QueuedMessage =
+        let mut value: serde_json::Value =
             serde_json::from_str(&raw).map_err(|e| MailoxError::Engine {
                 engine: "mxwire".into(),
                 message: format!("queue metadata for '{id}' is not valid JSON: {e}"),
             })?;
-        f(&mut msg);
-        let updated = serde_json::to_string_pretty(&msg).map_err(|e| MailoxError::Engine {
+        f(&mut value);
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert(
+                "updated_at".into(),
+                serde_json::Value::String(Utc::now().to_rfc3339()),
+            );
+        }
+        let updated = serde_json::to_string_pretty(&value).map_err(|e| MailoxError::Engine {
             engine: "mxwire".into(),
             message: format!("failed to encode queue metadata: {e}"),
         })?;
-        let tmp = self.queue_dir.join(format!(".{id}.json.tmp"));
+        let tmp = dir.join(format!(".{id}.json.tmp"));
         fs::write(&tmp, updated).map_err(|e| MailoxError::Engine {
             engine: "mxwire".into(),
             message: format!("failed to write queue metadata: {e}"),
@@ -163,6 +196,20 @@ impl MxWireClient {
             message: format!("failed to replace queue metadata: {e}"),
         })?;
         Ok(true)
+    }
+
+    fn set_held(value: &mut serde_json::Value, held: bool, next: chrono::DateTime<Utc>) {
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("held".into(), serde_json::Value::Bool(held));
+            obj.insert(
+                "status".into(),
+                serde_json::Value::String(if held { "held" } else { "active" }.into()),
+            );
+            obj.insert(
+                "next_attempt_at".into(),
+                serde_json::Value::String(next.to_rfc3339()),
+            );
+        }
     }
 }
 
@@ -330,7 +377,7 @@ impl SmtpEngine for MxWireClient {
             return Ok(Vec::new());
         }
         let mut items = Vec::new();
-        let entries = fs::read_dir(&self.queue_dir).map_err(|e| MailoxError::Engine {
+        let entries = fs::read_dir(self.meta_dir()).map_err(|e| MailoxError::Engine {
             engine: "mxwire".into(),
             message: format!("failed to read queue dir: {e}"),
         })?;
@@ -338,7 +385,7 @@ impl SmtpEngine for MxWireClient {
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("json") {
                 if let Ok(raw) = fs::read_to_string(&path) {
-                    if let Ok(msg) = serde_json::from_str::<QueuedMessage>(&raw) {
+                    if let Some(msg) = Self::parse_queue_meta(&raw) {
                         items.push(msg);
                     }
                 }
@@ -354,42 +401,40 @@ impl SmtpEngine for MxWireClient {
         }
         let mut flushed = 0u64;
         let now = Utc::now();
-        let entries = fs::read_dir(&self.queue_dir).map_err(|e| MailoxError::Engine {
+        let entries = fs::read_dir(self.meta_dir()).map_err(|e| MailoxError::Engine {
             engine: "mxwire".into(),
             message: format!("failed to read queue dir: {e}"),
         })?;
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("json") {
-                if let Ok(raw) = fs::read_to_string(&path) {
-                    if let Ok(mut msg) = serde_json::from_str::<QueuedMessage>(&raw) {
-                        if msg.held {
-                            continue;
-                        }
-                        msg.next_attempt_at = Some(now);
-                        if let Ok(updated) = serde_json::to_string_pretty(&msg) {
-                            if fs::write(&path, updated).is_ok() {
-                                flushed += 1;
-                            }
-                        }
-                    }
-                }
+            if path.extension().and_then(|s| s.to_str()) != Some("json") {
+                continue;
+            }
+            let Some(id) = path.file_stem().and_then(|x| x.to_str()).map(str::to_string) else {
+                continue;
+            };
+            let Ok(raw) = fs::read_to_string(&path) else { continue };
+            let Some(msg) = Self::parse_queue_meta(&raw) else { continue };
+            if msg.held {
+                continue;
+            }
+            if self
+                .update_queue_item(&id, |v| Self::set_held(v, false, now))
+                .unwrap_or(false)
+            {
+                flushed += 1;
             }
         }
         Ok(flushed)
     }
 
     async fn retry_queue_item(&self, id: &str) -> Result<bool> {
-        self.update_queue_item(id, |msg| {
-            msg.held = false;
-            msg.next_attempt_at = Some(Utc::now());
-        })
+        self.update_queue_item(id, |v| Self::set_held(v, false, Utc::now()))
     }
 
     async fn hold_queue_item(&self, id: &str) -> Result<bool> {
-        self.update_queue_item(id, |msg| {
-            msg.held = true;
-            msg.next_attempt_at = Some(Utc::now() + chrono::Duration::days(3650));
+        self.update_queue_item(id, |v| {
+            Self::set_held(v, true, Utc::now() + chrono::Duration::days(3650));
         })
     }
 
@@ -401,8 +446,8 @@ impl SmtpEngine for MxWireClient {
         if id.contains('/') || id.contains("..") {
             return Err(MailoxError::Validation("invalid queue item id".into()));
         }
-        let meta = self.queue_dir.join(format!("{id}.json"));
-        let body = self.queue_dir.join(format!("{id}.eml"));
+        let meta = self.meta_dir().join(format!("{id}.json"));
+        let body = self.body_dir().join(format!("{id}.eml"));
         let mut removed = false;
         if meta.is_file() {
             fs::remove_file(&meta).map_err(|e| MailoxError::Engine {

@@ -1,6 +1,26 @@
 name: mailox
 
 services:
+  # 0. One-shot volume ownership fix: shared volumes are first created by
+  # whichever engine mounts them (root/999), but mailox (uid 10001) must
+  # write certs/mail/DAV trees for backup+restore. Runs before engines.
+  init-perms:
+    image: alpine:3.21
+    container_name: mailox-init-perms
+    command: ["sh", "-c", "cp -n /vol/config/tls/fullchain.pem /vol/config/tls/privkey.pem /vol/certs/ 2>/dev/null; chown -R 10001:10001 /vol/certs /vol/maildir /vol/dav /vol/backups /vol/data /vol/mxwire 2>/dev/null; chmod 755 /vol/certs /vol/maildir /vol/dav; echo init-perms-done"]
+    volumes:
+      - mailox_certs:/vol/certs
+      - dovecrate_maildir:/vol/maildir
+      - davbay_data:/vol/dav
+      - mailox_backups:/vol/backups
+      - mailox_data:/vol/data
+      - mxwire_shared:/vol/mxwire
+      # install.sh generates the self-signed mail TLS cert here; seed the
+      # certs volume from it on first boot (mxwire/dovecrate read the volume).
+      - ${MAILOX_CONFIG_DIR:-/opt/mailox/config}:/vol/config:ro
+    networks:
+      - mailox_internal
+
   # 1. Mailox Control Plane, Admin API/UI, Webmail UI, OAuth2/OIDC, ACME & Watchdog
   mailox:
     build:
@@ -12,6 +32,8 @@ services:
     security_opt:
       - no-new-privileges:true
     depends_on:
+      init-perms:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       valkey:
@@ -99,6 +121,8 @@ services:
     security_opt:
       - no-new-privileges:true
     depends_on:
+      init-perms:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       mxshield:
@@ -141,6 +165,8 @@ services:
     security_opt:
       - no-new-privileges:true
     depends_on:
+      init-perms:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       valkey:
@@ -200,7 +226,7 @@ services:
       MXSHIELD_CLAMAV_FAIL_CLOSED: ${MXSHIELD_CLAMAV_FAIL_CLOSED:-false}
       MXSHIELD_QUARANTINE_ENABLED: ${MXSHIELD_QUARANTINE_ENABLED:-true}
       MXSHIELD_QUARANTINE_DIR: /var/lib/mxshield/quarantine
-      MXSHIELD_GREYLIST_DELAY_SECS: ${MXSHIELD_GREYLIST_DELAY_SECS:-300}
+      MXSHIELD_GREYLIST_DELAY_SECS: ${MXSHIELD_GREYLIST_DELAY_SECS:-60}
       RUST_LOG: ${RUST_LOG:-info}
     volumes:
       - mxshield_data:/var/lib/mxshield

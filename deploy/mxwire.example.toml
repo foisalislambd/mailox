@@ -8,6 +8,11 @@ session_timeout_secs = 300
 command_timeout_secs = 60
 max_line_len = 16384
 bare_newline_policy = "reject"
+# Sender anti-spoofing (also mxwire defaults; explicit for operators):
+# authenticated users may only send as themselves / a sender alias, and
+# unauthenticated mail claiming a local domain is rejected.
+enforce_sender_login_match = true
+reject_unauthenticated_local_sender = true
 
 [tls]
 cert_path = "/etc/mailox/certs/fullchain.pem"
@@ -83,11 +88,14 @@ tls_level = "mta_sts"
 # [routing.catch_alls]
 # "example.com" = ["alice@example.com"]
 
-# Optional mxshield anti-spam HTTP filter hook:
-# [mxshield]
-# base_url = "http://127.0.0.1:8081"
-# timeout_secs = 10
-# fail_open = true
+# mxshield anti-spam HTTP filter hook (enabled; preserved verbatim by
+# mailox provisioning renders). install.sh substitutes the generated
+# MXSHIELD_API_TOKEN for the placeholder below.
+[mxshield]
+base_url = "http://mxshield:11333"
+timeout_secs = 10
+fail_open = true
+api_token = "MXSHIELD_API_TOKEN_PLACEHOLDER"
 
 # Optional outbound DKIM signing (ed25519 or rsa):
 # Mailox provisioning renders this section and exports the key (PKCS#8 PEM,

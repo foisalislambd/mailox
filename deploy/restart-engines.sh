@@ -22,5 +22,13 @@ if [[ -f docker-compose.prod.yml ]]; then
   args+=(-f docker-compose.prod.yml)
 fi
 
-echo "[mailox-engine-restart] restarting mxwire dovecrate (compose dir: ${COMPOSE_DIR})"
-exec docker compose "${args[@]}" restart mxwire dovecrate
+# mxwire reloads routing/sender-alias/DKIM on SIGHUP and dovecrate reads
+# accounts live from its DB, so a full restart (seconds of IMAP/SMTP
+# refusal on every provisioning change) is unnecessary. Fall back to a
+# restart only if the signal cannot be delivered.
+echo "[mailox-engine-restart] SIGHUP mxwire config reload (compose dir: ${COMPOSE_DIR})"
+if docker kill --signal=HUP mailox-mxwire >/dev/null 2>&1; then
+  exit 0
+fi
+echo "[mailox-engine-restart] SIGHUP failed; restarting mxwire"
+exec docker compose "${args[@]}" restart mxwire

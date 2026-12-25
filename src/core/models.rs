@@ -334,7 +334,7 @@ pub struct AppPassword {
     pub id: Uuid,
     pub mailbox_username: String,
     pub label: String,
-    #[serde(skip_serializing)]
+    #[serde(default, skip_serializing)]
     pub password_hash: String,
     pub protocols: Vec<String>,
     pub active: bool,
@@ -578,7 +578,7 @@ pub enum AdminRole {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdminUser {
     pub username: String,
-    #[serde(skip_serializing)]
+    #[serde(default, skip_serializing)]
     pub password_hash: String,
     pub role: AdminRole,
     #[serde(default)]
@@ -593,10 +593,10 @@ pub struct AdminUser {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TotpEnrollment {
     pub username: String,
-    #[serde(skip_serializing)]
+    #[serde(default, skip_serializing)]
     pub secret_base32: String,
     pub verified: bool,
-    #[serde(skip_serializing)]
+    #[serde(default, skip_serializing)]
     pub recovery_code_hashes: Vec<String>,
     pub created_at: DateTime<Utc>,
 }
@@ -617,7 +617,7 @@ pub struct WebAuthnCredential {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OAuth2Client {
     pub client_id: String,
-    #[serde(skip_serializing)]
+    #[serde(default, skip_serializing)]
     pub client_secret_hash: String,
     pub name: String,
     pub redirect_uris: Vec<String>,
@@ -658,7 +658,7 @@ pub struct OAuth2Token {
 pub struct ApiKey {
     pub id: Uuid,
     pub label: String,
-    #[serde(skip_serializing)]
+    #[serde(default, skip_serializing)]
     pub key_hash: String,
     pub owner_username: String,
     pub read_only: bool,
@@ -672,7 +672,7 @@ pub struct ApiKey {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
     pub id: Uuid,
-    #[serde(skip_serializing)]
+    #[serde(default, skip_serializing)]
     pub token_hash: String,
     pub username: String,
     pub is_admin: bool,
