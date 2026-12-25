@@ -25,7 +25,7 @@ use crate::api::{
     state::AppState,
 };
 
-const ALLOWED_PROTOCOLS: &[&str] = &["imap", "smtp", "dav", "eas", "jmap", "sieve"];
+const ALLOWED_PROTOCOLS: &[&str] = &["imap", "pop3", "smtp", "dav", "eas", "jmap", "sieve"];
 
 #[derive(Debug, Deserialize)]
 pub struct ListAppPasswordsQuery {
@@ -41,7 +41,7 @@ pub struct CreateAppPasswordRequest {
 }
 
 fn default_protocols() -> Vec<String> {
-    vec!["imap".into(), "smtp".into(), "dav".into()]
+    vec!["imap".into(), "pop3".into(), "smtp".into(), "dav".into()]
 }
 
 #[derive(Debug, Serialize)]
@@ -119,6 +119,20 @@ pub async fn create_app_password(
         created_at: Utc::now(),
     };
     let saved = state.repo.save_app_password(item).await?;
+    // dovecrate (IMAP/POP3) has its own DB: sync the hash there or
+    // the app password only works on SMTP (mxwire reads this DB).
+    // A sync failure fails loudly; the row is kept for retry via the
+    // startup reconcile.
+    state
+        .provisioner
+        .sync_app_password(
+            saved.id,
+            &saved.mailbox_username,
+            &saved.password_hash,
+            &saved.protocols,
+            saved.active,
+        )
+        .await?;
     append_audit_log_logged(
         &state,
         &admin.username,
@@ -181,6 +195,10 @@ pub async fn delete_app_password(
         .find(|item| item.id == id)
         .ok_or_else(|| MailoxError::NotFound(format!("app password '{id}' not found")))?;
     admin.require_address_access(&existing.mailbox_username)?;
+    // Revoke in dovecrate first: if the mailox delete then fails, a
+    // retry still finds the row and finishes the job, instead of an
+    // orphaned IMAP credential surviving revocation.
+    state.provisioner.delete_app_password(id).await?;
     let deleted = state.repo.delete_app_password(id).await?;
     if !deleted {
         return Err(MailoxError::NotFound(format!("app password '{id}' not found")).into());

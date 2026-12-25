@@ -258,6 +258,21 @@ async fn user_features_end_to_end() {
     .await;
     assert_eq!(status, StatusCode::OK, "{fwd}");
     assert_eq!(fwd["forwarding"]["keep_copy"], true);
+    // Forwarding renders as Sieve redirect+keep in the mailbox script.
+    let (status, script) = call(
+        &app,
+        "POST",
+        "/api/v1/mailboxes/alice%40example.com/sieve-script",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{script}");
+    let script_text = script["script"].as_str().unwrap();
+    assert!(
+        script_text.contains("redirect \"alice@elsewhere.example\";"),
+        "{script_text}"
+    );
+    assert!(script_text.contains("keep;"), "{script_text}");
     let (status, _) = call(
         &app,
         "PUT",

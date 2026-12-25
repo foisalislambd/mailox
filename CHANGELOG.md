@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.12 — vacation/forwarding actually send; app passwords work on IMAP/POP3
+
+- Vacation auto-reply and mailbox forwarding now deliver. Root
+  causes: dovecrate's LMTP only *logged* Sieve `vacation`/`redirect`
+  actions, and forwarding was an mxwire alias that never took
+  effect until a full MTA restart. Forwarding now renders as Sieve
+  `redirect` (+`keep` for keep-copy) in the mailbox script;
+  dovecrate submits vacation replies and redirects to mxwire over
+  the internal network (`DOVECRATE_OUTBOUND_SMTP_ADDR=mxwire:25`,
+  mxwire `trusted_relay_networks = ["172.16.0.0/12"]`, backfilled
+  by `deploy/install.sh`), which queues, DKIM-signs local senders
+  and delivers. Vacation replies are once per sender per interval
+  and suppressed for auto-submitted/list/bulk mail.
+- App passwords now work on IMAP/POP3, not just SMTP: mailox syncs
+  the Argon2id hash into dovecrate's new `app_passwords` table on
+  create/delete, with a startup/restore reconcile for existing
+  ones. `pop3` is a selectable/default app-password protocol.
+- Requires dovecrate 0.2.2 and mxwire 0.2.4. Existing installs:
+  re-run `deploy/install.sh` once (trusted-relay backfill), then
+  `docker compose up -d`.
+
 ## 0.2.9 — dual DKIM signing (Ed25519 + RSA) + mail-port Let's Encrypt cert
 
 - Provisioning now dual-signs outbound mail: the active Ed25519 key

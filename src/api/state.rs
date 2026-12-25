@@ -100,21 +100,12 @@ impl AppState {
                 add_alias(alias.address.clone(), alias.goto.clone());
             }
         }
-        // Mailbox forwarding: redirect, plus the mailbox itself when
-        // keep_copy is set. Only for active mailboxes.
-        for fwd in self.repo.list_forwarding().await? {
-            if !fwd.active || fwd.destinations.is_empty() {
-                continue;
-            }
-            if !mailboxes.contains(&fwd.mailbox_username) {
-                continue;
-            }
-            let mut goto = fwd.destinations.clone();
-            if fwd.keep_copy && !goto.contains(&fwd.mailbox_username) {
-                goto.push(fwd.mailbox_username.clone());
-            }
-            add_alias(fwd.mailbox_username.clone(), goto);
-        }
+        // Mailbox forwarding is NOT an mxwire alias: it renders as
+        // Sieve redirect (+keep) in the mailbox script and dovecrate
+        // executes it at LMTP delivery (see sync_sieve). That takes
+        // effect on push, without waiting for an mxwire config
+        // reload, and keep-copy cannot be lost to alias cycle
+        // detection.
         // Domain aliases: the alias domain becomes a virtual domain and
         // every mailbox/alias of the target domain is reachable at the
         // same local part under the alias domain.
@@ -222,7 +213,15 @@ impl AppState {
                 None
             }
         });
-        let script = sieve::render_script(&filters, vacation_arg);
+        let forwarding = self.repo.get_forwarding(mailbox).await?;
+        let forwarding_arg = forwarding.as_ref().and_then(|f| {
+            if f.active && !f.destinations.is_empty() {
+                Some((f.destinations.as_slice(), f.keep_copy))
+            } else {
+                None
+            }
+        });
+        let script = sieve::render_script(&filters, vacation_arg, forwarding_arg);
         if self.provisioner.is_disabled() {
             return Ok(SieveSyncOutcome {
                 pushed: false,
@@ -244,5 +243,71 @@ impl AppState {
             ),
             script,
         })
+    }
+
+    /// Push every mailbox's Sieve script (filters + vacation +
+    /// forwarding) to dovecrate. Startup/restore reconcile: scripts
+    /// rendered by older versions gain forwarding redirects, and
+    /// vacation windows are re-evaluated. Best-effort per mailbox;
+    /// returns how many pushes succeeded.
+    pub async fn sync_sieve_all(&self) -> usize {
+        if self.provisioner.is_disabled() {
+            return 0;
+        }
+        let mailboxes = match self.repo.list_mailboxes(None).await {
+            Ok(rows) => rows,
+            Err(err) => {
+                tracing::error!(%err, "sieve reconcile: listing mailboxes failed");
+                return 0;
+            }
+        };
+        let mut pushed = 0;
+        for mb in mailboxes.iter().filter(|m| m.active) {
+            match self.sync_sieve(&mb.username).await {
+                Ok(_) => pushed += 1,
+                Err(err) => {
+                    tracing::warn!(mailbox = %mb.username, %err, "sieve reconcile push failed");
+                }
+            }
+        }
+        pushed
+    }
+
+    /// Sync every app password hash into dovecrate's `app_passwords`
+    /// table so IMAP/POP3 accept them (SMTP already verifies against
+    /// this DB via mxwire). Startup/restore reconcile for app
+    /// passwords created before dovecrate sync existed.
+    /// Best-effort per item; returns how many synced.
+    pub async fn sync_app_passwords_all(&self) -> usize {
+        if self.provisioner.is_disabled() {
+            return 0;
+        }
+        let items = match self.repo.list_app_passwords(None).await {
+            Ok(items) => items,
+            Err(err) => {
+                tracing::error!(%err, "app-password reconcile: listing failed");
+                return 0;
+            }
+        };
+        let mut synced = 0;
+        for item in &items {
+            match self
+                .provisioner
+                .sync_app_password(
+                    item.id,
+                    &item.mailbox_username,
+                    &item.password_hash,
+                    &item.protocols,
+                    item.active,
+                )
+                .await
+            {
+                Ok(()) => synced += 1,
+                Err(err) => {
+                    tracing::warn!(mailbox = %item.mailbox_username, %err, "app-password reconcile sync failed");
+                }
+            }
+        }
+        synced
     }
 }

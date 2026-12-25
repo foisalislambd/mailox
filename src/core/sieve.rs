@@ -232,9 +232,18 @@ pub fn vacation_in_window(
 }
 
 /// Render the combined script. `vacation` is `(subject, body, interval_days)`
-/// already window-checked by the caller. Empty input renders a valid
-/// keep-only script so SETACTIVE never points at a missing script.
-pub fn render_script(filters: &[SieveFilter], vacation: Option<(&str, &str, i32)>) -> String {
+/// already window-checked by the caller; `forwarding` is
+/// `(destinations, keep_copy)` for an active mailbox forwarding.
+/// Forwarding renders as Sieve `redirect` (+ `keep` for keep-copy)
+/// executed by dovecrate at LMTP time — not as an mxwire alias — so
+/// it takes effect immediately on push, with no MTA config reload.
+/// Empty input renders a valid keep-only script so SETACTIVE never
+/// points at a missing script.
+pub fn render_script(
+    filters: &[SieveFilter],
+    vacation: Option<(&str, &str, i32)>,
+    forwarding: Option<(&[String], bool)>,
+) -> String {
     let mut active: Vec<&SieveFilter> = filters.iter().filter(|f| f.active).collect();
     active.sort_by(|a, b| {
         a.priority
@@ -267,6 +276,15 @@ pub fn render_script(filters: &[SieveFilter], vacation: Option<(&str, &str, i32)
         out.push_str(&render_filter(f));
         out.push('\n');
     }
+    if let Some((destinations, keep_copy)) = forwarding {
+        out.push_str("# mailbox forwarding\n");
+        for dest in destinations {
+            out.push_str(&format!("redirect {};\n", quote(dest)));
+        }
+        if keep_copy {
+            out.push_str("keep;\n");
+        }
+    }
     if let Some((subject, body, interval_days)) = vacation {
         out.push_str("# vacation / auto-reply\n");
         out.push_str(&format!("vacation :days {} ", interval_days.max(1)));
@@ -276,7 +294,7 @@ pub fn render_script(filters: &[SieveFilter], vacation: Option<(&str, &str, i32)
         out.push_str(&text_literal(body.trim()));
         out.push_str(";\n");
     }
-    if active.is_empty() && vacation.is_none() {
+    if active.is_empty() && vacation.is_none() && forwarding.is_none() {
         out.push_str("keep;\n");
     }
     out
@@ -311,6 +329,7 @@ mod tests {
         let script = render_script(
             &[filter("fileinto", Some("News"))],
             Some(("Away", "Back Monday.\n.Line", 3)),
+            None,
         );
         assert!(script.contains("require [\"fileinto\", \"vacation\"];"));
         assert!(script.contains("address :contains \"From\" \"news@\""));
@@ -321,10 +340,10 @@ mod tests {
 
     #[test]
     fn empty_script_keeps_and_escaping_works() {
-        assert!(render_script(&[], None).contains("keep;"));
+        assert!(render_script(&[], None, None).contains("keep;"));
         let mut f = filter("discard", None);
         f.match_value = "a\"b\\c".into();
-        assert!(render_script(&[f], None).contains("\"a\\\"b\\\\c\""));
+        assert!(render_script(&[f], None, None).contains("\"a\\\"b\\\\c\""));
     }
 
     #[test]
@@ -346,5 +365,17 @@ mod tests {
         assert!(validate_filter(&input).is_err());
         input.action_value = Some("ok@example.org".into());
         assert!(validate_filter(&input).is_ok());
+    }
+
+    #[test]
+    fn renders_forwarding_redirect_with_and_without_keep_copy() {
+        let dests = vec!["a@remote.test".to_string(), "b@remote.test".to_string()];
+        let script = render_script(&[], None, Some((&dests, true)));
+        assert!(script.contains("redirect \"a@remote.test\";"), "{script}");
+        assert!(script.contains("redirect \"b@remote.test\";"), "{script}");
+        assert!(script.contains("keep;"), "{script}");
+        let script = render_script(&[], None, Some((&dests, false)));
+        assert!(script.contains("redirect \"a@remote.test\";"), "{script}");
+        assert!(!script.contains("keep;"), "{script}");
     }
 }

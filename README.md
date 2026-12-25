@@ -251,9 +251,6 @@ hiding them; fixes are planned and this section will shrink as they land.
 | Issue | Detail |
 | --- | --- |
 | **CalDAV/CardDAV public path broken** | `https://mail.example.com/dav/...` returns 404 and the webmail DAV proxy returns 401, so external calendar/contacts clients cannot sync yet; `/.well-known/caldav\|carddav` also redirect to a placeholder hostname |
-| **Vacation auto-reply not firing** | The setting saves and dovecrate logs the reply as scheduled, but no auto-reply is actually sent |
-| **Forwarding not firing** | The keep-copy arrives, but no forwarded copy is sent |
-| **App password rejected by IMAP** | App passwords work for SMTP submission but IMAP login with one is rejected |
 | **Mail queue list does not shrink** | Delivered messages stay listed as `active` in the queue view, so it keeps growing and cannot be trusted as-is |
 | **Autodiscovery placeholders** | Autoconfig/autodiscover still contain placeholder domain/display-name values, and the `autoconfig`/`autodiscover`/`mta-sts` service hostnames need their DNS records published |
 | **DMARC report mailbox missing** | The published DMARC record points `rua=` at a `dmarc@` mailbox that is not created automatically, so aggregate reports would bounce until you create it (or an alias) |
@@ -292,11 +289,11 @@ Legend: ✅ Works · 🟡 Partial · ❌ Missing · ➕ mailox ahead here.
 | ARC / SRS | 🟡 implemented and tested as libraries, **not yet wired** into the live mail path | ✅ wired in |
 | BIMI | ➕ 🟡 record/selector/SVG validation | ❌ not in Mailcow core |
 | Sieve filters | ✅ panel CRUD + ManageSieve, core extension set | ✅ Pigeonhole, full extension set |
-| Vacation / forwarding | 🟡 configurable, but neither fired in live v0.2.10 testing (fix planned) | ✅ works |
+| Vacation / forwarding | ✅ Sieve vacation (once per sender per interval) + redirect forwarding with optional keep-copy, relayed via mxwire | ✅ works |
 | Aliases, catch-all, domain aliases, temp aliases | 🟡 all supported, temp aliases first-class; new alias/mailbox inbound works immediately (SIGHUP routing reload) | ✅ aliases/catch-all/domain aliases, temporary aliases |
 | Fail2ban / rate limiting | 🟡 panel/API bans + SMTP rate limits; no firewall (netfilter) bans yet | ✅ netfilter fail2ban |
 | 2FA TOTP / WebAuthn | ✅ both real, recovery codes included | ✅ TOTP + WebAuthn/YubiKey OTP |
-| App passwords | 🟡 work for SMTP, rejected by IMAP in v0.2.10 (fix planned) | ✅ work for mail protocols |
+| App passwords | ✅ work for SMTP, IMAP and POP3 (per-protocol scoping) | ✅ work for mail protocols |
 | OAuth2/OIDC provider | 🟡 endpoints + PKCE exist, treat as partial | 🟡 OAuth2 for app access |
 | External IdP (LDAP/AD/Keycloak) | ❌ missing | ✅ supported |
 | Backup / restore | ✅ verified snapshots incl. mail/DAV/certs, optional encryption, scheduled | ✅ backup script, documented restore |

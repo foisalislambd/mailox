@@ -218,7 +218,7 @@ export function AccessView({ store }: { store: MailoxStore }) {
       const res = await mailoxApi.createAppPassword({
         mailbox_username: appPwMailbox,
         label: appPwLabel.trim(),
-        protocols: ["imap", "smtp", "dav"],
+        protocols: ["imap", "pop3", "smtp", "dav"],
       });
       try {
         store.setAppPasswords(await mailoxApi.listAppPasswords());
