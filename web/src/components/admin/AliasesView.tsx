@@ -192,7 +192,7 @@ export function AliasesView({ store }: { store: MailoxStore }) {
       </div>
 
       {open && (
-        <div className="fixed inset-0 z-40 flex items-stretch justify-center bg-black/35 backdrop-blur-[1px] sm:items-center sm:p-4" onClick={() => setOpen(false)}>
+        <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/35 backdrop-blur-[1px] sm:items-center sm:p-4" onClick={() => setOpen(false)}>
           <form onSubmit={handleCreate} onClick={(e) => e.stopPropagation()} className="max-h-full w-full max-w-md overflow-y-auto border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-lg sm:max-h-[90vh] sm:rounded-xl sm:p-5">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">New Alias</h2>
@@ -222,7 +222,7 @@ export function AliasesView({ store }: { store: MailoxStore }) {
       )}
 
       {editing && (
-        <div className="fixed inset-0 z-40 flex items-stretch justify-center bg-black/35 backdrop-blur-[1px] sm:items-center sm:p-4" onClick={() => setEditing(null)}>
+        <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/35 backdrop-blur-[1px] sm:items-center sm:p-4" onClick={() => setEditing(null)}>
           <form onSubmit={handleUpdate} onClick={(e) => e.stopPropagation()} className="max-h-full w-full max-w-md overflow-y-auto border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 shadow-lg sm:max-h-[90vh] sm:rounded-xl sm:p-5">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="min-w-0 text-sm font-semibold break-all text-[var(--text-primary)]">Edit <span className="font-mono">{editing.address}</span></h2>

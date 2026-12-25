@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.5 — admin popups above mobile bottom nav
+
+- Admin drawer/modals now stack above the mobile bottom navigation
+  (z-50), so their bottom fields/buttons are no longer covered on
+  phones. Follow-up to the 0.2.4 popup fix.
+
 ## 0.2.4 — admin drawer/modal popup fix
 
 - Fixed admin edit popups (mailbox drawer, add/edit mailbox, domain and
