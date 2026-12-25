@@ -24,6 +24,10 @@ pub struct DovecrateClient {
     pub jmap_url: String,
     pub lhlo_domain: String,
     pub io_timeout: Duration,
+    /// JMAP service secret (`DOVECRATE_JMAP_SERVICE_SECRET`); when set,
+    /// JMAP calls use Bearer service auth + `X-Dovecrate-Account` instead
+    /// of mailbox passwords.
+    service_secret: Option<String>,
     http: reqwest::Client,
 }
 
@@ -40,6 +44,7 @@ impl DovecrateClient {
             jmap_url: cfg.dovecrate_jmap_url.trim_end_matches('/').to_string(),
             lhlo_domain: "mailox.local".into(),
             io_timeout,
+            service_secret: cfg.dovecrate_jmap_service_secret.clone(),
             http,
         }
     }
@@ -112,17 +117,39 @@ impl DovecrateClient {
         self.jmap_call_auth(body, None).await
     }
 
-    /// JMAP call with HTTP Basic auth (dovecrate requires mailbox
-    /// credentials; unauthenticated calls return 401).
+    /// JMAP call acting as `account` via service auth when a secret is
+    /// configured, else HTTP Basic with the given mailbox credentials.
     pub async fn jmap_call_auth(
         &self,
         body: &serde_json::Value,
         credentials: Option<(&str, &str)>,
     ) -> Result<serde_json::Value> {
+        self.jmap_call_as(body, credentials.map(|(u, _)| u), credentials)
+            .await
+    }
+
+    /// JMAP call for `account`: Bearer service secret +
+    /// `X-Dovecrate-Account` when configured (preferred; no mailbox
+    /// password involved), otherwise Basic auth fallback.
+    pub async fn jmap_call_as(
+        &self,
+        body: &serde_json::Value,
+        account: Option<&str>,
+        credentials: Option<(&str, &str)>,
+    ) -> Result<serde_json::Value> {
         let url = format!("{}/jmap", self.jmap_url);
         let mut request = self.http.post(&url);
-        if let Some((user, pass)) = credentials {
-            request = request.basic_auth(user, Some(pass));
+        match (&self.service_secret, account) {
+            (Some(secret), Some(account)) => {
+                request = request
+                    .bearer_auth(secret)
+                    .header("X-Dovecrate-Account", account);
+            }
+            _ => {
+                if let Some((user, pass)) = credentials {
+                    request = request.basic_auth(user, Some(pass));
+                }
+            }
         }
         let resp =
             request
@@ -233,7 +260,7 @@ impl MailStoreEngine for DovecrateClient {
             ]
         });
         let resp = self
-            .jmap_call_auth(&payload, password.map(|pw| (email, pw)))
+            .jmap_call_as(&payload, Some(email), password.map(|pw| (email, pw)))
             .await?;
         validate_jmap_set_response(&resp, "Mailbox/set")
     }
@@ -261,7 +288,7 @@ impl MailStoreEngine for DovecrateClient {
                 ["Mailbox/get", { "accountId": email }, "c1"]
             ]
         });
-        let resp = self.jmap_call(&payload).await?;
+        let resp = self.jmap_call_as(&payload, Some(email), None).await?;
         parse_mailbox_usage(&resp)
     }
 
@@ -564,6 +591,7 @@ mod tests {
             jmap_url: format!("http://{jmap_addr}"),
             lhlo_domain: "mailox.test".into(),
             io_timeout: Duration::from_secs(5),
+            service_secret: None,
             http: reqwest::Client::new(),
         };
 

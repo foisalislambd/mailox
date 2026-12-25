@@ -2,6 +2,7 @@
 //! OAuth2/OIDC, address rewriting, backup archives, and live engine clients for
 //! the **Mailox** mail suite.
 
+pub mod arc_srs;
 pub mod backup;
 pub mod clients;
 pub mod config;
@@ -13,7 +14,11 @@ pub mod oauth2;
 pub mod password;
 pub mod provisioning;
 pub mod rewriting;
+pub mod settings;
+pub mod sieve;
 pub mod totp;
+pub mod update;
+pub mod webauthn;
 
 pub use config::MailoxConfig;
 pub use error::{MailoxError, Result};

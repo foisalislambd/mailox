@@ -86,3 +86,11 @@ services:
         limits:
           cpus: "2.0"
           memory: 3G
+
+  proxy:
+    logging: *prod-logging
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M

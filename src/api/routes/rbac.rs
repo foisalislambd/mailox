@@ -45,6 +45,9 @@ pub struct CreateApiKeyRequest {
     pub owner_username: String,
     #[serde(default)]
     pub read_only: bool,
+    /// Days until the key expires; omit/null = never expires.
+    #[serde(default)]
+    pub expires_in_days: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -144,6 +147,26 @@ pub async fn create_api_key(
     Json(payload): Json<CreateApiKeyRequest>,
 ) -> ApiResult<(StatusCode, Json<CreateApiKeyResponse>)> {
     admin.require_super_admin()?;
+    if payload.label.trim().is_empty() {
+        return Err(MailoxError::Validation("label must not be empty".into()).into());
+    }
+    let owner_username = payload.owner_username.trim().to_ascii_lowercase();
+    match state.repo.get_admin(&owner_username).await? {
+        Some(owner) if owner.active => {}
+        _ => {
+            return Err(MailoxError::Validation(format!(
+                "owner admin '{owner_username}' does not exist or is inactive"
+            ))
+            .into())
+        }
+    }
+    let expires_at = match payload.expires_in_days {
+        Some(days) if days > 0 => Some(Utc::now() + chrono::Duration::days(days)),
+        Some(_) => {
+            return Err(MailoxError::Validation("expires_in_days must be positive".into()).into())
+        }
+        None => None,
+    };
     let mut raw = [0u8; 24];
     rand::rngs::OsRng.fill_bytes(&mut raw);
     let plaintext_key = format!(
@@ -154,11 +177,12 @@ pub async fn create_api_key(
         id: Uuid::new_v4(),
         label: payload.label,
         key_hash: hash_token(&plaintext_key),
-        owner_username: payload.owner_username,
+        owner_username,
         read_only: payload.read_only,
         active: true,
         created_at: Utc::now(),
-        expires_at: None,
+        expires_at,
+        last_used_at: None,
     };
     let saved = state.repo.save_api_key(key).await?;
     Ok((

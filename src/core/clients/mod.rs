@@ -5,6 +5,7 @@
 //! - `davbay` (CalDAV/CardDAV WebDAV HTTP `/dav/` & `/health`)
 
 pub mod davbay;
+pub mod managesieve;
 pub mod dovecrate;
 pub mod mxshield;
 pub mod mxwire;

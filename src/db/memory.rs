@@ -1,13 +1,16 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::RwLock;
 
 use crate::core::{
     models::{
         validate_domain_name, validate_local_part, AdminUser, Alias, ApiKey, AppPassword,
-        AuditLogEntry, BccMap, CreateAlias, CreateDomain, CreateMailbox, DkimKey, Domain,
-        ForwardingHost, Mailbox, MtaStsPolicy, OAuth2AuthCode, OAuth2Client, OAuth2Token,
-        QuarantineItem, RateLimitRule, RecipientMap, RelayHost, Session, SpamPolicy, TlsPolicy,
-        TotpEnrollment, TransportMap, WebAuthnCredential,
+        AuditLogEntry, BccMap, CreateAlias, CreateDomain, CreateDomainAlias, CreateMailbox,
+        CreateSieveFilter, DkimKey, Domain, DomainAlias, ForwardingHost, Mailbox,
+        MailboxForwarding, MtaStsPolicy, OAuth2AuthCode, OAuth2Client, OAuth2Token,
+        QuarantineItem, RateLimitRule, RecipientMap, RelayHost, Session, SieveFilter,
+        SpamPolicy, TlsPolicy, TotpEnrollment, TransportMap, UpdateAlias, UpdateDomain,
+        UpdateDomainAlias, UpdateMailbox, UpdateSieveFilter, UpsertForwarding, UpsertVacation,
+        VacationSettings, WebAuthnCredential,
     },
     MailoxError, Result,
 };
@@ -43,6 +46,11 @@ struct StoreState {
     spam_policies: HashMap<Uuid, SpamPolicy>,
     ratelimits: HashMap<String, RateLimitRule>,
     mta_sts: HashMap<String, MtaStsPolicy>,
+    domain_aliases: HashMap<String, DomainAlias>,
+    sieve_filters: HashMap<Uuid, SieveFilter>,
+    vacation: HashMap<String, VacationSettings>,
+    forwarding: HashMap<String, MailboxForwarding>,
+    settings: BTreeMap<String, String>,
 }
 
 /// Thread-safe in-memory repository for unit/integration tests and `--in-memory` local runs.
@@ -121,8 +129,108 @@ impl MailoxRepository for InMemoryRepository {
             guard.mailboxes.retain(|_, m| m.domain != key);
             guard.aliases.retain(|_, a| a.domain != key);
             guard.dkim_keys.retain(|_, k| k.domain != key);
+            guard.domain_aliases.retain(|_, a| a.target_domain != key);
+            guard.sieve_filters.retain(|_, f| !f.mailbox_username.ends_with(&format!("@{key}")));
+            guard.vacation.retain(|m, _| !m.ends_with(&format!("@{key}")));
+            guard.forwarding.retain(|m, _| !m.ends_with(&format!("@{key}")));
         }
         Ok(existed)
+    }
+
+    async fn update_domain(&self, domain: &str, input: UpdateDomain) -> Result<Option<Domain>> {
+        let key = domain.trim().to_ascii_lowercase();
+        let mut guard = self.write_state()?;
+        let Some(d) = guard.domains.get_mut(&key) else {
+            return Ok(None);
+        };
+        if let Some(v) = input.description { d.description = v; }
+        if let Some(v) = input.max_aliases { d.max_aliases = v.max(0); }
+        if let Some(v) = input.max_mailboxes { d.max_mailboxes = v.max(0); }
+        if let Some(v) = input.default_mailbox_quota_bytes { d.default_mailbox_quota_bytes = v.max(0); }
+        if let Some(v) = input.max_domain_quota_bytes { d.max_domain_quota_bytes = v.max(0); }
+        if let Some(v) = input.backup_mx { d.backup_mx = v; }
+        if let Some(v) = input.relay_all_recipients { d.relay_all_recipients = v; }
+        if let Some(v) = input.active { d.active = v; }
+        d.updated_at = Utc::now();
+        Ok(Some(d.clone()))
+    }
+
+    async fn list_domain_aliases(&self) -> Result<Vec<DomainAlias>> {
+        let mut items: Vec<DomainAlias> =
+            self.read_state()?.domain_aliases.values().cloned().collect();
+        items.sort_by(|a, b| a.alias_domain.cmp(&b.alias_domain));
+        Ok(items)
+    }
+
+    async fn create_domain_alias(&self, input: CreateDomainAlias) -> Result<DomainAlias> {
+        let alias_domain = validate_domain_name(&input.alias_domain)?;
+        let target_domain = validate_domain_name(&input.target_domain)?;
+        if alias_domain == target_domain {
+            return Err(MailoxError::Validation(
+                "alias domain must differ from target domain".into(),
+            ));
+        }
+        let mut guard = self.write_state()?;
+        if !guard.domains.contains_key(&target_domain) {
+            return Err(MailoxError::NotFound(format!(
+                "target domain '{target_domain}' does not exist"
+            )));
+        }
+        if guard.domains.contains_key(&alias_domain)
+            || guard.domain_aliases.contains_key(&alias_domain)
+        {
+            return Err(MailoxError::Conflict(format!(
+                "domain '{alias_domain}' already exists as a domain or domain alias"
+            )));
+        }
+        let now = Utc::now();
+        let item = DomainAlias {
+            alias_domain: alias_domain.clone(),
+            target_domain,
+            active: input.active,
+            created_at: now,
+            updated_at: Some(now),
+        };
+        guard.domain_aliases.insert(alias_domain, item.clone());
+        Ok(item)
+    }
+
+    async fn update_domain_alias(
+        &self,
+        alias_domain: &str,
+        input: UpdateDomainAlias,
+    ) -> Result<Option<DomainAlias>> {
+        let key = validate_domain_name(alias_domain)?;
+        let mut guard = self.write_state()?;
+        if let Some(target) = &input.target_domain {
+            let target = validate_domain_name(target)?;
+            if target == key {
+                return Err(MailoxError::Validation(
+                    "alias domain must differ from target domain".into(),
+                ));
+            }
+            if !guard.domains.contains_key(&target) {
+                return Err(MailoxError::NotFound(format!(
+                    "target domain '{target}' does not exist"
+                )));
+            }
+        }
+        let Some(item) = guard.domain_aliases.get_mut(&key) else {
+            return Ok(None);
+        };
+        if let Some(target) = input.target_domain {
+            item.target_domain = validate_domain_name(&target)?;
+        }
+        if let Some(active) = input.active {
+            item.active = active;
+        }
+        item.updated_at = Some(Utc::now());
+        Ok(Some(item.clone()))
+    }
+
+    async fn delete_domain_alias(&self, alias_domain: &str) -> Result<bool> {
+        let key = alias_domain.trim().to_ascii_lowercase();
+        Ok(self.write_state()?.domain_aliases.remove(&key).is_some())
     }
 
     async fn list_mailboxes(&self, domain: Option<&str>) -> Result<Vec<Mailbox>> {
@@ -195,7 +303,33 @@ impl MailoxRepository for InMemoryRepository {
 
     async fn delete_mailbox(&self, email: &str) -> Result<bool> {
         let key = email.trim().to_ascii_lowercase();
-        Ok(self.write_state()?.mailboxes.remove(&key).is_some())
+        let mut guard = self.write_state()?;
+        let existed = guard.mailboxes.remove(&key).is_some();
+        if existed {
+            guard.sieve_filters.retain(|_, f| f.mailbox_username != key);
+            guard.vacation.remove(&key);
+            guard.forwarding.remove(&key);
+        }
+        Ok(existed)
+    }
+
+    async fn update_mailbox(&self, email: &str, input: UpdateMailbox) -> Result<Option<Mailbox>> {
+        let key = email.trim().to_ascii_lowercase();
+        let mut guard = self.write_state()?;
+        let Some(m) = guard.mailboxes.get_mut(&key) else {
+            return Ok(None);
+        };
+        if let Some(v) = input.display_name { m.display_name = v; }
+        if let Some(v) = input.quota_bytes { m.quota_bytes = v.max(0); }
+        if let Some(v) = input.active { m.active = v; }
+        if let Some(v) = input.force_pw_update { m.force_pw_update = v; }
+        if let Some(v) = input.imap_access { m.imap_access = v; }
+        if let Some(v) = input.pop3_access { m.pop3_access = v; }
+        if let Some(v) = input.smtp_access { m.smtp_access = v; }
+        if let Some(v) = input.sieve_access { m.sieve_access = v; }
+        if let Some(v) = input.dav_access { m.dav_access = v; }
+        m.updated_at = Utc::now();
+        Ok(Some(m.clone()))
     }
 
     async fn update_mailbox_password(&self, email: &str, password_hash: &str) -> Result<bool> {
@@ -260,6 +394,7 @@ impl MailoxRepository for InMemoryRepository {
             domain,
             active: input.active,
             is_catch_all,
+            expires_at: input.expires_at,
             created_at: now,
             updated_at: now,
         };
@@ -267,8 +402,205 @@ impl MailoxRepository for InMemoryRepository {
         Ok(alias)
     }
 
+    async fn update_alias(&self, id: Uuid, input: UpdateAlias) -> Result<Option<Alias>> {
+        let mut guard = self.write_state()?;
+        let Some(a) = guard.aliases.get_mut(&id) else {
+            return Ok(None);
+        };
+        if let Some(goto) = input.goto {
+            if goto.is_empty() {
+                return Err(MailoxError::Validation(
+                    "alias 'goto' must have at least one target".into(),
+                ));
+            }
+            a.goto = goto;
+        }
+        if let Some(active) = input.active {
+            a.active = active;
+        }
+        if let Some(expires_at) = input.expires_at {
+            a.expires_at = expires_at;
+        }
+        a.updated_at = Utc::now();
+        Ok(Some(a.clone()))
+    }
+
     async fn delete_alias(&self, id: Uuid) -> Result<bool> {
         Ok(self.write_state()?.aliases.remove(&id).is_some())
+    }
+
+    async fn purge_expired_aliases(&self, now: DateTime<Utc>) -> Result<u64> {
+        let mut guard = self.write_state()?;
+        let before = guard.aliases.len();
+        guard.aliases.retain(|_, a| !a.is_expired(now));
+        Ok((before - guard.aliases.len()) as u64)
+    }
+
+    async fn list_sieve_filters(&self, mailbox: &str) -> Result<Vec<SieveFilter>> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        let mut items: Vec<SieveFilter> = self
+            .read_state()?
+            .sieve_filters
+            .values()
+            .filter(|f| f.mailbox_username == key)
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| {
+            a.priority
+                .cmp(&b.priority)
+                .then_with(|| a.created_at.cmp(&b.created_at))
+        });
+        Ok(items)
+    }
+
+    async fn create_sieve_filter(
+        &self,
+        mailbox: &str,
+        input: CreateSieveFilter,
+    ) -> Result<SieveFilter> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        let mut guard = self.write_state()?;
+        if !guard.mailboxes.contains_key(&key) {
+            return Err(MailoxError::NotFound(format!(
+                "mailbox '{key}' not found"
+            )));
+        }
+        let now = Utc::now();
+        let item = SieveFilter {
+            id: Uuid::new_v4(),
+            mailbox_username: key,
+            name: input.name,
+            priority: input.priority,
+            active: input.active,
+            match_field: input.match_field,
+            match_header: input.match_header,
+            match_type: input.match_type,
+            match_value: input.match_value,
+            action_type: input.action_type,
+            action_value: input.action_value,
+            stop: input.stop,
+            created_at: now,
+            updated_at: now,
+        };
+        guard.sieve_filters.insert(item.id, item.clone());
+        Ok(item)
+    }
+
+    async fn update_sieve_filter(
+        &self,
+        mailbox: &str,
+        id: Uuid,
+        input: UpdateSieveFilter,
+    ) -> Result<Option<SieveFilter>> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        let mut guard = self.write_state()?;
+        let Some(f) = guard
+            .sieve_filters
+            .get_mut(&id)
+            .filter(|f| f.mailbox_username == key)
+        else {
+            return Ok(None);
+        };
+        if let Some(v) = input.name { f.name = v; }
+        if let Some(v) = input.priority { f.priority = v; }
+        if let Some(v) = input.active { f.active = v; }
+        if let Some(v) = input.match_field { f.match_field = v; }
+        if let Some(v) = input.match_header { f.match_header = v; }
+        if let Some(v) = input.match_type { f.match_type = v; }
+        if let Some(v) = input.match_value { f.match_value = v; }
+        if let Some(v) = input.action_type { f.action_type = v; }
+        if let Some(v) = input.action_value { f.action_value = v; }
+        if let Some(v) = input.stop { f.stop = v; }
+        f.updated_at = Utc::now();
+        Ok(Some(f.clone()))
+    }
+
+    async fn delete_sieve_filter(&self, mailbox: &str, id: Uuid) -> Result<bool> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        let mut guard = self.write_state()?;
+        match guard.sieve_filters.get(&id) {
+            Some(f) if f.mailbox_username == key => {
+                guard.sieve_filters.remove(&id);
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    async fn get_vacation(&self, mailbox: &str) -> Result<Option<VacationSettings>> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        Ok(self.read_state()?.vacation.get(&key).cloned())
+    }
+
+    async fn upsert_vacation(
+        &self,
+        mailbox: &str,
+        input: UpsertVacation,
+    ) -> Result<VacationSettings> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        let mut guard = self.write_state()?;
+        if !guard.mailboxes.contains_key(&key) {
+            return Err(MailoxError::NotFound(format!(
+                "mailbox '{key}' not found"
+            )));
+        }
+        let item = VacationSettings {
+            mailbox_username: key.clone(),
+            active: input.active,
+            subject: input.subject,
+            body: input.body,
+            start_at: input.start_at,
+            end_at: input.end_at,
+            interval_days: input.interval_days,
+            updated_at: Utc::now(),
+        };
+        guard.vacation.insert(key, item.clone());
+        Ok(item)
+    }
+
+    async fn delete_vacation(&self, mailbox: &str) -> Result<bool> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        Ok(self.write_state()?.vacation.remove(&key).is_some())
+    }
+
+    async fn get_forwarding(&self, mailbox: &str) -> Result<Option<MailboxForwarding>> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        Ok(self.read_state()?.forwarding.get(&key).cloned())
+    }
+
+    async fn list_forwarding(&self) -> Result<Vec<MailboxForwarding>> {
+        let mut items: Vec<MailboxForwarding> =
+            self.read_state()?.forwarding.values().cloned().collect();
+        items.sort_by(|a, b| a.mailbox_username.cmp(&b.mailbox_username));
+        Ok(items)
+    }
+
+    async fn upsert_forwarding(
+        &self,
+        mailbox: &str,
+        input: UpsertForwarding,
+    ) -> Result<MailboxForwarding> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        let mut guard = self.write_state()?;
+        if !guard.mailboxes.contains_key(&key) {
+            return Err(MailoxError::NotFound(format!(
+                "mailbox '{key}' not found"
+            )));
+        }
+        let item = MailboxForwarding {
+            mailbox_username: key.clone(),
+            destinations: input.destinations,
+            keep_copy: input.keep_copy,
+            active: input.active,
+            updated_at: Utc::now(),
+        };
+        guard.forwarding.insert(key, item.clone());
+        Ok(item)
+    }
+
+    async fn delete_forwarding(&self, mailbox: &str) -> Result<bool> {
+        let key = mailbox.trim().to_ascii_lowercase();
+        Ok(self.write_state()?.forwarding.remove(&key).is_some())
     }
 
     async fn list_dkim_keys(&self, domain: &str) -> Result<Vec<DkimKey>> {
@@ -375,6 +707,51 @@ impl MailoxRepository for InMemoryRepository {
 
     async fn find_api_key_by_hash(&self, key_hash: &str) -> Result<Option<ApiKey>> {
         Ok(self.read_state()?.api_keys.get(key_hash).cloned())
+    }
+
+    async fn list_api_keys(&self) -> Result<Vec<ApiKey>> {
+        let mut items: Vec<ApiKey> = self.read_state()?.api_keys.values().cloned().collect();
+        items.sort_by_key(|k| k.created_at);
+        Ok(items)
+    }
+
+    async fn delete_api_key(&self, id: Uuid) -> Result<bool> {
+        let mut guard = self.write_state()?;
+        let before = guard.api_keys.len();
+        guard.api_keys.retain(|_, k| k.id != id);
+        Ok(guard.api_keys.len() != before)
+    }
+
+    async fn set_api_key_active(&self, id: Uuid, active: bool) -> Result<bool> {
+        let mut guard = self.write_state()?;
+        for key in guard.api_keys.values_mut() {
+            if key.id == id {
+                key.active = active;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn touch_api_key_last_used(&self, id: Uuid) -> Result<()> {
+        let mut guard = self.write_state()?;
+        for key in guard.api_keys.values_mut() {
+            if key.id == id {
+                key.last_used_at = Some(Utc::now());
+            }
+        }
+        Ok(())
+    }
+
+    async fn list_settings(&self) -> Result<BTreeMap<String, String>> {
+        Ok(self.read_state()?.settings.clone())
+    }
+
+    async fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.write_state()?
+            .settings
+            .insert(key.to_string(), value.to_string());
+        Ok(())
     }
 
     async fn save_session(&self, session: Session) -> Result<Session> {

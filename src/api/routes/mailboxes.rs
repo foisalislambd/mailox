@@ -9,7 +9,8 @@
 //! still succeeds (retrying would only 404).
 
 use crate::core::{
-    models::{CreateMailbox, Mailbox},
+    models::{CreateMailbox, Mailbox, UpdateMailbox},
+    provisioning::AccountAccess,
     password::hash_password,
     MailoxError,
 };
@@ -68,40 +69,71 @@ pub async fn create_mailbox(
 ) -> Result<Response, ApiError> {
     admin.require_write()?;
     admin.require_domain_access(&payload.domain)?;
+    // Enforce domain limits (0 = unlimited).
+    if let Some(domain) = state.repo.get_domain(&payload.domain).await? {
+        if !domain.active {
+            return Err(MailoxError::Conflict(format!(
+                "domain '{}' is inactive",
+                payload.domain
+            ))
+            .into());
+        }
+        if domain.max_mailboxes > 0 {
+            let count = state
+                .repo
+                .list_mailboxes(Some(&payload.domain))
+                .await?
+                .len();
+            if count >= domain.max_mailboxes as usize {
+                return Err(MailoxError::Conflict(format!(
+                    "domain '{}' mailbox limit reached ({}/{})",
+                    payload.domain, count, domain.max_mailboxes
+                ))
+                .into());
+            }
+        }
+        if domain.max_domain_quota_bytes > 0
+            && payload.quota_bytes > domain.max_domain_quota_bytes
+        {
+            return Err(MailoxError::Validation(format!(
+                "quota_bytes {} exceeds domain cap {}",
+                payload.quota_bytes, domain.max_domain_quota_bytes
+            ))
+            .into());
+        }
+    }
     let pw_hash = hash_password(&payload.password)?;
-    let plaintext = payload.password.clone();
-    let created = state.repo.create_mailbox(payload, pw_hash).await?;
+    let created = state.repo.create_mailbox(payload, pw_hash.clone()).await?;
 
     // Provision in the engines; any failure rolls the DB row back (502).
-    // 1) dovecrate account (plaintext: engine compares plaintext, see
-    //    provisioning module docs), 2) JMAP folders, 3) DAV principal,
-    // 4) mxwire routing config regeneration.
+    // 1) dovecrate account (Argon2 PHC copy + protocol toggles),
+    // 2) JMAP folders (service auth), 3) DAV principal (davbay admin API,
+    // PHC copy), 4) mxwire routing config regeneration.
     let provision_error = match state
         .provisioner
         .upsert_account(
             &created.username,
-            &plaintext,
+            &pw_hash,
             created.quota_bytes,
             created.active,
+            AccountAccess::from_mailbox(&created),
         )
         .await
     {
         Ok(()) => match state
             .engines
             .store
-            .provision_mailbox(&created.username, created.quota_bytes, Some(&plaintext))
+            .provision_mailbox(&created.username, created.quota_bytes, None)
             .await
         {
             Ok(()) => {
-                // DAV principal provisioning is best-effort: davbay
-                // currently rejects unauthenticated MKCOL (401, no
-                // service auth in the engine), and a calendar/contact
-                // failure must not roll back a working mailbox.
-                // Logged loudly, never faked as success.
+                // DAV principal provisioning is best-effort: a
+                // calendar/contact failure must not roll back a working
+                // mailbox. Logged loudly, never faked as success.
                 if let Err(err) = state
                     .engines
                     .dav
-                    .provision_principal(&created.username, &created.display_name)
+                    .provision_principal(&created.username, &created.display_name, Some(&pw_hash))
                     .await
                 {
                     tracing::error!(
@@ -223,4 +255,130 @@ pub async fn delete_mailbox(
     };
     append_audit_log_logged(&state, &admin.username, "mailbox.delete", &email, details).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Admin mailbox edit: display name, quota, active/suspend, protocol
+/// toggles, force-password-change, and password reset. Quota/active/
+/// password (Argon2 PHC copy) and IMAP/POP3/Sieve/DAV toggles are pushed
+/// to dovecrate `accounts.*_access` (JMAP follows IMAP; SMTP toggle is
+/// enforced by mxwire routing/auth against the mailox DB); routing is
+/// re-synced (suspended mailboxes stop being routable).
+pub async fn update_mailbox(
+    admin: AuthenticatedAdmin,
+    State(state): State<AppState>,
+    Path(email): Path<String>,
+    Json(payload): Json<UpdateMailbox>,
+) -> ApiResult<Json<Mailbox>> {
+    admin.require_write()?;
+    admin.require_address_access(&email)?;
+    let existing = state
+        .repo
+        .get_mailbox(&email)
+        .await?
+        .ok_or_else(|| MailoxError::NotFound(format!("mailbox '{email}' not found")))?;
+    if let Some(quota) = payload.quota_bytes {
+        if quota < 0 {
+            return Err(MailoxError::Validation("quota_bytes must be >= 0".into()).into());
+        }
+        if let Some(domain) = state.repo.get_domain(&existing.domain).await? {
+            if domain.max_domain_quota_bytes > 0 && quota > domain.max_domain_quota_bytes {
+                return Err(MailoxError::Validation(format!(
+                    "quota_bytes {quota} exceeds domain cap {}",
+                    domain.max_domain_quota_bytes
+                ))
+                .into());
+            }
+        }
+    }
+    let new_password = payload.password.clone().filter(|p| !p.is_empty());
+    let mut patch = payload;
+    patch.password = None;
+    let updated = state
+        .repo
+        .update_mailbox(&email, patch)
+        .await?
+        .ok_or_else(|| MailoxError::NotFound(format!("mailbox '{email}' not found")))?;
+
+    // Engine sync; failures are loud (502-style Engine error) because a
+    // panel-only edit that the mail store ignores is a silent lie. The
+    // DB edit is kept so the admin can retry the same PATCH.
+    let mut engine_errors: Vec<String> = Vec::new();
+    if updated.quota_bytes != existing.quota_bytes {
+        if let Err(err) = state.provisioner.set_quota(&email, updated.quota_bytes).await {
+            tracing::error!(mailbox = %email, %err, "dovecrate quota sync failed");
+            engine_errors.push(format!("dovecrate quota sync: {err}"));
+        }
+    }
+    if updated.active != existing.active {
+        if let Err(err) = state.provisioner.set_active(&email, updated.active).await {
+            tracing::error!(mailbox = %email, %err, "dovecrate active sync failed");
+            engine_errors.push(format!("dovecrate active sync: {err}"));
+        }
+    }
+    if AccountAccess::from_mailbox(&updated) != AccountAccess::from_mailbox(&existing) {
+        if let Err(err) = state
+            .provisioner
+            .set_access(&email, AccountAccess::from_mailbox(&updated))
+            .await
+        {
+            tracing::error!(mailbox = %email, %err, "dovecrate access sync failed");
+            engine_errors.push(format!("dovecrate access sync: {err}"));
+        }
+    }
+    if let Some(password) = &new_password {
+        let pw_hash = hash_password(password)?;
+        state.repo.update_mailbox_password(&email, &pw_hash).await?;
+        if let Err(err) = state.provisioner.set_password_hash(&email, &pw_hash).await {
+            tracing::error!(mailbox = %email, %err, "dovecrate password sync failed");
+            engine_errors.push(format!("dovecrate password sync: {err}"));
+        }
+        // Keep the DAV principal credential in sync too (best-effort, loud).
+        if let Err(err) = state
+            .engines
+            .dav
+            .provision_principal(&email, &updated.display_name, Some(&pw_hash))
+            .await
+        {
+            tracing::error!(mailbox = %email, %err, "davbay principal password sync failed");
+            engine_errors.push(format!("davbay principal sync: {err}"));
+        }
+    }
+    if let Err(err) = state.sync_mxwire().await {
+        tracing::error!(mailbox = %email, %err, "mxwire routing sync after mailbox update failed");
+        engine_errors.push(format!("mxwire routing sync: {err}"));
+    }
+    // Re-read: password reset clears force_pw_update in the DB.
+    let updated = state.repo.get_mailbox(&email).await?.unwrap_or(updated);
+    if !engine_errors.is_empty() {
+        append_audit_log_logged(
+            &state,
+            &admin.username,
+            "mailbox.update.engine_sync_failed",
+            &email,
+            format!("DB updated; engine sync failed: {}", engine_errors.join("; ")),
+        )
+        .await;
+        return Err(MailoxError::Engine {
+            engine: "provisioning".into(),
+            message: format!(
+                "mailbox updated in DB but engine sync failed: {}",
+                engine_errors.join("; ")
+            ),
+        }
+        .into());
+    }
+    append_audit_log_logged(
+        &state,
+        &admin.username,
+        "mailbox.update",
+        &email,
+        format!(
+            "quota={}B active={} password_reset={}",
+            updated.quota_bytes,
+            updated.active,
+            new_password.is_some()
+        ),
+    )
+    .await;
+    Ok(Json(updated))
 }

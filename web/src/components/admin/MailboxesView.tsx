@@ -4,6 +4,7 @@ import { mailoxApi } from "../../lib/api";
 import { avatarColorClass, formatBytes, getInitials } from "../../lib/format";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { Mailbox } from "../../types/api";
+import { MailboxFeatures } from "./MailboxFeatures";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -253,21 +254,10 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
                 <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                   <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${Math.min(100, Math.round((inspected.used_bytes / Math.max(1, inspected.quota_bytes)) * 100))}%` }} />
                 </div>
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <button type="button" disabled title="Editing a mailbox is not available yet (no update API endpoint)" className="cursor-not-allowed rounded-lg bg-[var(--bg-subtle)] px-3 py-1.5 font-medium text-[var(--text-muted)]">
-                    Edit quota / protocols — not available
-                  </button>
-                  <button type="button" disabled title="Admin password reset is not available yet (no API endpoint). The user can change their own password after signing in." className="cursor-not-allowed rounded-lg bg-[var(--bg-subtle)] px-3 py-1.5 font-medium text-[var(--text-muted)]">
-                    Reset password — not available
-                  </button>
-                </div>
-                <p className="mt-2 text-[11px] text-[var(--text-muted)]">
-                  There is no mailbox-update API endpoint yet, so quota, protocol toggles, suspend and
-                  admin password reset cannot be changed from the panel. The mailbox user can change
-                  their own password after signing in.
-                </p>
                 <div className="mt-3">{protocolBadges(inspected)}</div>
               </div>
+
+              <MailboxFeatures key={inspected.username} mailbox={inspected} store={store} />
 
               <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4">
                 <div className="mb-2 flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">

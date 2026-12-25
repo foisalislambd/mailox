@@ -136,6 +136,14 @@ pub fn thunderbird_autoconfig_xml(domain: &str, cfg: &AutodiscoverConfig) -> Str
       <authentication>password-cleartext</authentication>
       <username>%EMAILADDRESS%</username>
     </outgoingServer>
+    <calendar type="caldav">
+      <username>%EMAILADDRESS%</username>
+      <url>https://{host}/dav/calendars/%EMAILADDRESS%/</url>
+    </calendar>
+    <addressBook type="carddav">
+      <username>%EMAILADDRESS%</username>
+      <url>https://{host}/dav/addressbooks/%EMAILADDRESS%/</url>
+    </addressBook>
   </emailProvider>
 </clientConfig>"#,
         imap_port = cfg.imap_port,
@@ -196,6 +204,50 @@ pub fn apple_mobileconfig(email: &str, display_name: &str, cfg: &AutodiscoverCon
       <key>PayloadVersion</key>
       <integer>1</integer>
     </dict>
+    <dict>
+      <key>CalDAVAccountDescription</key>
+      <string>{org_esc} Calendar</string>
+      <key>CalDAVHostName</key>
+      <string>{host_esc}</string>
+      <key>CalDAVPort</key>
+      <integer>443</integer>
+      <key>CalDAVPrincipalURL</key>
+      <string>/dav/principals/{email_esc}/</string>
+      <key>CalDAVUseSSL</key>
+      <true/>
+      <key>CalDAVUsername</key>
+      <string>{email_esc}</string>
+      <key>PayloadIdentifier</key>
+      <string>{ident_base}.caldav</string>
+      <key>PayloadType</key>
+      <string>com.apple.caldav.account</string>
+      <key>PayloadUUID</key>
+      <string>00000000-0000-4000-8000-000000000002</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+    </dict>
+    <dict>
+      <key>CardDAVAccountDescription</key>
+      <string>{org_esc} Contacts</string>
+      <key>CardDAVHostName</key>
+      <string>{host_esc}</string>
+      <key>CardDAVPort</key>
+      <integer>443</integer>
+      <key>CardDAVPrincipalURL</key>
+      <string>/dav/principals/{email_esc}/</string>
+      <key>CardDAVUseSSL</key>
+      <true/>
+      <key>CardDAVUsername</key>
+      <string>{email_esc}</string>
+      <key>PayloadIdentifier</key>
+      <string>{ident_base}.carddav</string>
+      <key>PayloadType</key>
+      <string>com.apple.carddav.account</string>
+      <key>PayloadUUID</key>
+      <string>00000000-0000-4000-8000-000000000003</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+    </dict>
   </array>
   <key>PayloadDisplayName</key>
   <string>{org_esc} ({email_esc})</string>
@@ -248,6 +300,35 @@ pub fn mta_sts_policy_txt(mode: &str, mx_hosts: &[String], max_age: u64) -> Stri
     }
     let _ = write!(out, "max_age: {max_age}\r\n");
     out
+}
+
+/// Extract the mail domain from a service subdomain Host header, e.g.
+/// `autoconfig.example.com` / `autodiscover.example.com` / `mta-sts.example.com`.
+pub fn extract_service_domain(host_header: &str, service: &str) -> Option<String> {
+    let host_no_port = host_header
+        .trim()
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let domain = host_no_port.strip_prefix(&format!("{service}."))?;
+    if domain.is_empty() || !domain.contains('.') {
+        return None;
+    }
+    Some(domain.to_string())
+}
+
+/// Outlook "modern" autodiscover JSON (`/autodiscover/autodiscover.json`):
+/// tells Outlook where the XML autodiscover endpoint lives.
+pub fn outlook_autodiscover_json(email: &str, cfg: &AutodiscoverConfig) -> String {
+    let domain = email.rsplit_once('@').map_or("", |(_, d)| d);
+    serde_json::json!({
+        "Protocol": "AutodiscoverV1",
+        "Url": format!("https://autodiscover.{domain}/autodiscover/autodiscover.xml"),
+        "Email": email,
+        "Server": cfg.hostname,
+    })
+    .to_string()
 }
 
 #[cfg(test)]

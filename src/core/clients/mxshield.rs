@@ -19,6 +19,9 @@ use crate::core::{
 #[derive(Debug, Clone)]
 pub struct MxShieldClient {
     pub base_url: String,
+    /// API token (`MXSHIELD_API_TOKEN`) sent as Bearer when set; mxshield
+    /// requires it on scan/learn endpoints when configured there.
+    api_token: Option<String>,
     http: reqwest::Client,
 }
 
@@ -39,7 +42,15 @@ impl MxShieldClient {
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             base_url: cfg.mxshield_http_url.trim_end_matches('/').to_string(),
+            api_token: cfg.mxshield_api_token.clone(),
             http,
+        }
+    }
+
+    fn auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match &self.api_token {
+            Some(token) => req.bearer_auth(token),
+            None => req,
         }
     }
 
@@ -93,7 +104,7 @@ impl SpamEngine for MxShieldClient {
             req = req.header("Rcpt", first_rcpt);
         }
 
-        let resp = req.send().await.map_err(|e| MailoxError::Engine {
+        let resp = self.auth(req).send().await.map_err(|e| MailoxError::Engine {
             engine: "mxshield".into(),
             message: format!("POST /checkv2 failed: {e}"),
         })?;
@@ -120,9 +131,7 @@ impl SpamEngine for MxShieldClient {
     async fn learn_spam(&self, raw_message: &[u8]) -> Result<()> {
         let url = format!("{}/learnspam", self.base_url);
         let resp = self
-            .http
-            .post(&url)
-            .body(raw_message.to_vec())
+            .auth(self.http.post(&url).body(raw_message.to_vec()))
             .send()
             .await
             .map_err(|e| MailoxError::Engine {
@@ -141,9 +150,7 @@ impl SpamEngine for MxShieldClient {
     async fn learn_ham(&self, raw_message: &[u8]) -> Result<()> {
         let url = format!("{}/learnham", self.base_url);
         let resp = self
-            .http
-            .post(&url)
-            .body(raw_message.to_vec())
+            .auth(self.http.post(&url).body(raw_message.to_vec()))
             .send()
             .await
             .map_err(|e| MailoxError::Engine {
@@ -207,6 +214,7 @@ mod tests {
 
         let client = MxShieldClient {
             base_url: format!("http://{addr}"),
+            api_token: None,
             http: reqwest::Client::new(),
         };
 

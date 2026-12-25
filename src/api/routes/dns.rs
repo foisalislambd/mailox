@@ -156,6 +156,8 @@ pub fn expected_records(
         ("_pop3s._tcp", 995, "POP3S service discovery"),
         ("_submission._tcp", 587, "SMTP submission service discovery"),
         ("_sieve._tcp", 4190, "ManageSieve service discovery"),
+        ("_caldavs._tcp", 443, "CalDAV service discovery"),
+        ("_carddavs._tcp", 443, "CardDAV service discovery"),
     ] {
         out.push(rec(
             "SRV",
@@ -222,6 +224,11 @@ pub fn evaluate(record: &DnsRecord, found: &[String]) -> &'static str {
                     f.starts_with("v=spf1") && f.contains("mx")
                 } else if expected.starts_with("v=dmarc1") {
                     f.starts_with("v=dmarc1")
+                } else if expected.starts_with("v=stsv1") {
+                    // Policy id changes with the policy; any v=STSv1 id is ok.
+                    f.starts_with("v=stsv1")
+                } else if expected.starts_with("v=tlsrptv1") {
+                    f.starts_with("v=tlsrptv1") && f.contains("rua=")
                 } else if expected.starts_with("v=dkim1") {
                     let key = expected.split("p=").nth(1).unwrap_or("");
                     !key.is_empty() && f.replace(' ', "").contains(&format!("p={key}"))
@@ -366,8 +373,7 @@ pub fn parse_answers(buf: &[u8], qtype: u16) -> Vec<String> {
                     let prio = u16::from_be_bytes([buf[rdata], buf[rdata + 1]]);
                     let weight = u16::from_be_bytes([buf[rdata + 2], buf[rdata + 3]]);
                     let port = u16::from_be_bytes([buf[rdata + 4], buf[rdata + 5]]);
-                    read_name(buf, rdata + 6)
-                        .map(|(n, _)| format!("{prio} {weight} {port} {n}"))
+                    read_name(buf, rdata + 6).map(|(n, _)| format!("{prio} {weight} {port} {n}"))
                 }
                 _ => None,
             };
@@ -429,12 +435,7 @@ pub async fn domain_dns_records(
         .collect();
     let hostname = state.config.server.hostname.clone();
     let public_ip = state.config.server.public_ip.clone();
-    let mut records = expected_records(
-        &hosted.domain,
-        &hostname,
-        public_ip.as_deref(),
-        &dkim,
-    );
+    let mut records = expected_records(&hosted.domain, &hostname, public_ip.as_deref(), &dkim);
     // Check all records concurrently.
     let checks = records.iter().map(|r| {
         let name = r.name.clone();

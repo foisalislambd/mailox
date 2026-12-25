@@ -190,6 +190,53 @@ fn peer_ip(parts: &Parts) -> Option<std::net::IpAddr> {
         .map(|info| info.0.ip())
 }
 
+/// Real client IP behind Traefik: `X-Forwarded-For` is honored only when
+/// the direct peer is a configured trusted proxy; the client is the
+/// right-most XFF entry that is not itself a trusted proxy (entries a
+/// client spoofed to the left of the real one are ignored). Direct
+/// clients cannot spoof their IP with forwarded headers.
+pub fn client_ip(
+    peer: Option<std::net::IpAddr>,
+    forwarded_for: Option<&str>,
+    trusted_proxy_cidrs: &[String],
+) -> Option<std::net::IpAddr> {
+    let peer = peer?;
+    let trusted: Vec<crate::guard::cidr::CidrNet> = trusted_proxy_cidrs
+        .iter()
+        .filter_map(|c| crate::guard::cidr::CidrNet::parse(c).ok())
+        .collect();
+    let is_trusted = |ip: std::net::IpAddr| trusted.iter().any(|net| net.contains(ip));
+    if !is_trusted(peer) {
+        return Some(peer);
+    }
+    let Some(xff) = forwarded_for else {
+        return Some(peer);
+    };
+    let chain: Vec<std::net::IpAddr> = xff
+        .split(',')
+        .filter_map(|part| part.trim().parse().ok())
+        .collect();
+    for ip in chain.iter().rev() {
+        if !is_trusted(*ip) {
+            return Some(*ip);
+        }
+    }
+    chain.first().copied().or(Some(peer))
+}
+
+/// Client IP for a request, honoring trusted-proxy forwarded headers.
+pub fn request_client_ip(parts: &Parts, state: &AppState) -> Option<std::net::IpAddr> {
+    let xff = parts
+        .headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok());
+    client_ip(
+        peer_ip(parts),
+        xff,
+        &state.config.server.trusted_proxy_cidrs,
+    )
+}
+
 /// Record a credential failure into the brute-force guard (best effort;
 /// guard store errors are logged, never mask the auth result).
 async fn record_auth_failure(state: &AppState, ip: Option<std::net::IpAddr>, reason: &str) {
@@ -225,7 +272,7 @@ async fn resolve_identity(
     parts: &Parts,
     state: &AppState,
 ) -> Result<AuthenticatedIdentity, ApiError> {
-    let ip = peer_ip(parts);
+    let ip = request_client_ip(parts, state);
 
     // Fail2ban gate: a banned IP is rejected before credential checks.
     // Guard store errors fail open (logged) so a cache outage cannot lock
@@ -294,6 +341,7 @@ async fn resolve_identity(
             return Err(unauthorized("invalid or expired credentials"));
         }
         record_auth_success(state, ip).await;
+        let _ = state.repo.touch_api_key_last_used(api_key.id).await;
         let admin = AuthenticatedAdmin {
             username: api_key.owner_username,
             role: owner.role,
@@ -408,4 +456,39 @@ pub(crate) fn extract_token(parts: &Parts) -> Option<String> {
         }
     }
     extract_cookie(&parts.headers, SESSION_COOKIE_NAME)
+}
+
+#[cfg(test)]
+mod client_ip_tests {
+    use super::client_ip;
+    use std::net::IpAddr;
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().expect("ip")
+    }
+
+    #[test]
+    fn forwarded_for_only_from_trusted_proxy() {
+        let trusted = vec!["172.16.0.0/12".to_string(), "127.0.0.1/32".to_string()];
+        // Traefik peer + XFF: real client wins, spoofed left entries ignored.
+        assert_eq!(
+            client_ip(
+                Some(ip("172.19.0.5")),
+                Some("1.2.3.4, 203.0.113.9"),
+                &trusted
+            ),
+            Some(ip("203.0.113.9"))
+        );
+        // Direct internet peer cannot spoof via XFF.
+        assert_eq!(
+            client_ip(Some(ip("198.51.100.7")), Some("203.0.113.9"), &trusted),
+            Some(ip("198.51.100.7"))
+        );
+        // Trusted peer without XFF falls back to peer.
+        assert_eq!(
+            client_ip(Some(ip("127.0.0.1")), None, &trusted),
+            Some(ip("127.0.0.1"))
+        );
+        assert_eq!(client_ip(None, Some("203.0.113.9"), &trusted), None);
+    }
 }

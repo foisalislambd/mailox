@@ -1,12 +1,17 @@
 use crate::core::{
     models::{
-        AdminUser, Alias, ApiKey, AppPassword, AuditLogEntry, BccMap, CreateAlias, CreateDomain,
-        CreateMailbox, DkimKey, Domain, ForwardingHost, Mailbox, MtaStsPolicy, OAuth2AuthCode,
-        OAuth2Client, OAuth2Token, QuarantineItem, RateLimitRule, RecipientMap, RelayHost, Session,
-        SpamPolicy, TlsPolicy, TotpEnrollment, TransportMap, WebAuthnCredential,
+        AdminUser, Alias, ApiKey, AppPassword, AuditLogEntry, BccMap, CreateAlias,
+        CreateDomain, CreateDomainAlias, CreateMailbox, CreateSieveFilter, DkimKey, Domain,
+        DomainAlias, ForwardingHost, Mailbox, MailboxForwarding, MtaStsPolicy, OAuth2AuthCode,
+        OAuth2Client, OAuth2Token, QuarantineItem, RateLimitRule, RecipientMap, RelayHost,
+        Session, SieveFilter, SpamPolicy, TlsPolicy, TotpEnrollment, TransportMap,
+        UpdateAlias, UpdateDomain, UpdateDomainAlias, UpdateMailbox, UpdateSieveFilter,
+        UpsertForwarding, UpsertVacation, VacationSettings, WebAuthnCredential,
     },
     Result,
 };
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
@@ -21,7 +26,18 @@ pub trait MailoxRepository: Send + Sync {
     async fn list_domains(&self) -> Result<Vec<Domain>>;
     async fn get_domain(&self, domain: &str) -> Result<Option<Domain>>;
     async fn create_domain(&self, input: CreateDomain) -> Result<Domain>;
+    async fn update_domain(&self, domain: &str, input: UpdateDomain) -> Result<Option<Domain>>;
     async fn delete_domain(&self, domain: &str) -> Result<bool>;
+
+    // Domain aliases (alias domains)
+    async fn list_domain_aliases(&self) -> Result<Vec<DomainAlias>>;
+    async fn create_domain_alias(&self, input: CreateDomainAlias) -> Result<DomainAlias>;
+    async fn update_domain_alias(
+        &self,
+        alias_domain: &str,
+        input: UpdateDomainAlias,
+    ) -> Result<Option<DomainAlias>>;
+    async fn delete_domain_alias(&self, alias_domain: &str) -> Result<bool>;
 
     // Mailboxes
     async fn list_mailboxes(&self, domain: Option<&str>) -> Result<Vec<Mailbox>>;
@@ -30,11 +46,47 @@ pub trait MailoxRepository: Send + Sync {
     async fn update_mailbox_usage(&self, email: &str, used_bytes: i64) -> Result<bool>;
     async fn delete_mailbox(&self, email: &str) -> Result<bool>;
     async fn update_mailbox_password(&self, email: &str, password_hash: &str) -> Result<bool>;
+    /// Partial admin edit; `input.password` is ignored here (routes hash it
+    /// and call `update_mailbox_password` + engine sync separately).
+    async fn update_mailbox(&self, email: &str, input: UpdateMailbox) -> Result<Option<Mailbox>>;
 
     // Aliases
     async fn list_aliases(&self, domain: Option<&str>) -> Result<Vec<Alias>>;
     async fn create_alias(&self, input: CreateAlias) -> Result<Alias>;
+    async fn update_alias(&self, id: Uuid, input: UpdateAlias) -> Result<Option<Alias>>;
     async fn delete_alias(&self, id: Uuid) -> Result<bool>;
+    /// Delete temporary aliases whose expiry has passed; returns count.
+    async fn purge_expired_aliases(&self, now: DateTime<Utc>) -> Result<u64>;
+
+    // Sieve filters, vacation, forwarding (per mailbox)
+    async fn list_sieve_filters(&self, mailbox: &str) -> Result<Vec<SieveFilter>>;
+    async fn create_sieve_filter(
+        &self,
+        mailbox: &str,
+        input: CreateSieveFilter,
+    ) -> Result<SieveFilter>;
+    async fn update_sieve_filter(
+        &self,
+        mailbox: &str,
+        id: Uuid,
+        input: UpdateSieveFilter,
+    ) -> Result<Option<SieveFilter>>;
+    async fn delete_sieve_filter(&self, mailbox: &str, id: Uuid) -> Result<bool>;
+    async fn get_vacation(&self, mailbox: &str) -> Result<Option<VacationSettings>>;
+    async fn upsert_vacation(
+        &self,
+        mailbox: &str,
+        input: UpsertVacation,
+    ) -> Result<VacationSettings>;
+    async fn delete_vacation(&self, mailbox: &str) -> Result<bool>;
+    async fn get_forwarding(&self, mailbox: &str) -> Result<Option<MailboxForwarding>>;
+    async fn list_forwarding(&self) -> Result<Vec<MailboxForwarding>>;
+    async fn upsert_forwarding(
+        &self,
+        mailbox: &str,
+        input: UpsertForwarding,
+    ) -> Result<MailboxForwarding>;
+    async fn delete_forwarding(&self, mailbox: &str) -> Result<bool>;
 
     // DKIM Keys
     async fn list_dkim_keys(&self, domain: &str) -> Result<Vec<DkimKey>>;
@@ -56,6 +108,14 @@ pub trait MailoxRepository: Send + Sync {
     async fn delete_admin(&self, username: &str) -> Result<bool>;
     async fn save_api_key(&self, key: ApiKey) -> Result<ApiKey>;
     async fn find_api_key_by_hash(&self, key_hash: &str) -> Result<Option<ApiKey>>;
+    async fn list_api_keys(&self) -> Result<Vec<ApiKey>>;
+    async fn delete_api_key(&self, id: Uuid) -> Result<bool>;
+    async fn set_api_key_active(&self, id: Uuid, active: bool) -> Result<bool>;
+    async fn touch_api_key_last_used(&self, id: Uuid) -> Result<()>;
+
+    // Operator settings (key/value, panel-editable)
+    async fn list_settings(&self) -> Result<BTreeMap<String, String>>;
+    async fn set_setting(&self, key: &str, value: &str) -> Result<()>;
     async fn save_session(&self, session: Session) -> Result<Session>;
     async fn find_session_by_hash(&self, token_hash: &str) -> Result<Option<Session>>;
     async fn purge_expired_sessions(&self, now: DateTime<Utc>) -> Result<u64>;

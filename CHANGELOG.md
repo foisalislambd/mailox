@@ -1,0 +1,76 @@
+# Changelog
+
+## 0.2.0 — wave 2 (user features + platform + engine contracts)
+
+Not 1.0.0: audit rows remain open (see "Known limits"). This release
+integrates the wave-2 user-features and platform work and wires the
+wave-2 engine contracts (dovecrate, davbay, mxshield, mxwire).
+
+### User features
+- Sieve filters + vacation (structured CRUD, rendered to one script per
+  mailbox, pushed into dovecrate's `sieve_scripts` table; ManageSieve
+  client retained for external servers).
+- Per-mailbox forwarding (destinations + keep-copy), domain aliases with
+  routing expansion, temporary (expiring) aliases with purge.
+- Mailbox edit + domain edit endpoints and UI; domain limits and quota
+  caps enforced; alias edit with goto validation.
+- Mail queue retry / hold / release / delete API + UI.
+
+### Platform
+- Complete backups (state incl. secrets side-maps, certs, mail, DAV,
+  config trees), optional passphrase encryption, retention, create /
+  list / download / restore API + UI, CLI restore parity.
+- Update mechanism: version endpoint, update check, `deploy/update.sh`.
+- Settings API + UI (allowlisted, validated; restart-required keys
+  declared), API-key lifecycle (list/revoke/delete/expiry/last-used).
+- Autoconfig/autodiscover completed (Thunderbird, Outlook JSON/XML,
+  Apple mobileconfig with CalDAV/CardDAV, service-subdomain routing),
+  MTA-STS + TLS-RPT evaluation and report ingestion.
+- Real client IP behind Traefik (trusted-proxy XFF), fail2ban enforced
+  on panel login, guard/ratelimit endpoints for engines.
+- Real WebAuthn verification (attestation + assertion); old fake-scheme
+  credentials must be re-registered. Packed x5c attestation is rejected.
+- ARC sealing + SRS rewrite implemented and tested in mailox; engine
+  call sites follow `docs/ENGINE-CONTRACT-ARC-SRS-GUARD.md`.
+
+### Engine contracts (wave 2)
+- dovecrate: Argon2id PHC hash copied verbatim (plaintext passwords are
+  never synced; non-PHC values are rejected), `*_access` protocol
+  toggles synced (`jmap_access` follows IMAP — mailox has no separate
+  JMAP toggle), JMAP via service auth (`DOVECRATE_JMAP_SERVICE_SECRET`,
+  Bearer + `X-Dovecrate-Account`) instead of mailbox passwords.
+- davbay: own Postgres database (`DATABASE_URL`/`DAVBAY_DATABASE_URL`),
+  provisioning via service-token-guarded `POST /admin/principals` with
+  the Argon2 PHC copy. Existing installs that shared the mailox database
+  must migrate `dav_*` tables to the new `davbay` database or DAV data
+  starts empty.
+- mxshield: real env names in compose (`MXSHIELD_BIND`,
+  `MXSHIELD_MILTER_BIND`, `MXSHIELD_REDIS_URL`, ClamAV/quarantine/
+  greylist settings); `MXSHIELD_API_TOKEN` sent as Bearer on scan/learn.
+  ClamAV stays off unless `MXSHIELD_CLAMAV_ENABLED=true` and the
+  `clamav` compose profile is running.
+- mxwire: DKIM export + routing regeneration contract unchanged.
+- `deploy/install.sh` generates the three engine service secrets into
+  `.env` (mode 0600, never printed) and backfills them on upgrades.
+
+### Migrations
+- `0003_user_features.sql` (sieve/vacation/forwarding/domain aliases,
+  alias expiry), `0004_platform.sql` (settings, API-key lifecycle).
+  Both are additive.
+
+### Known limits (honest)
+- Engine-side call sites for guard/ratelimit/SRS/ARC still need adoption
+  in the engine repos; mailox endpoints and contracts are done.
+- Vacation window and queue hold are evaluated at render/push time, not
+  continuously; queue hold relies on mxwire honouring `next_attempt_at`.
+- Backup archives are assembled in memory; very large maildirs need
+  RAM ≈ uncompressed size. No Postgres PITR (logical backup only).
+- `backup_mx` / `relay_all_recipients` are stored/editable but not yet
+  consumed by mxwire.
+- Live end-to-end verification against the full engine stack is part of
+  the release verification step, not claimed here.
+
+## 0.1.0 — wave 1
+- Initial control plane: domains/mailboxes/aliases, panel + webmail,
+  provisioning sync to dovecrate/mxwire, DNS page, ACME, DKIM, guard,
+  backups v1, Traefik edge proxy with automatic Let's Encrypt.

@@ -128,6 +128,44 @@ impl MxWireClient {
     }
 }
 
+impl MxWireClient {
+    /// Read-modify-write one queue metadata file atomically enough for a
+    /// shared queue dir (write temp + rename in the same directory).
+    fn update_queue_item<F: FnOnce(&mut QueuedMessage)>(&self, id: &str, f: F) -> Result<bool> {
+        if id.contains('/') || id.contains("..") {
+            return Err(MailoxError::Validation("invalid queue item id".into()));
+        }
+        let path = self.queue_dir.join(format!("{id}.json"));
+        if !path.is_file() {
+            return Ok(false);
+        }
+        let raw = fs::read_to_string(&path).map_err(|e| MailoxError::Engine {
+            engine: "mxwire".into(),
+            message: format!("failed to read queue metadata: {e}"),
+        })?;
+        let mut msg: QueuedMessage =
+            serde_json::from_str(&raw).map_err(|e| MailoxError::Engine {
+                engine: "mxwire".into(),
+                message: format!("queue metadata for '{id}' is not valid JSON: {e}"),
+            })?;
+        f(&mut msg);
+        let updated = serde_json::to_string_pretty(&msg).map_err(|e| MailoxError::Engine {
+            engine: "mxwire".into(),
+            message: format!("failed to encode queue metadata: {e}"),
+        })?;
+        let tmp = self.queue_dir.join(format!(".{id}.json.tmp"));
+        fs::write(&tmp, updated).map_err(|e| MailoxError::Engine {
+            engine: "mxwire".into(),
+            message: format!("failed to write queue metadata: {e}"),
+        })?;
+        fs::rename(&tmp, &path).map_err(|e| MailoxError::Engine {
+            engine: "mxwire".into(),
+            message: format!("failed to replace queue metadata: {e}"),
+        })?;
+        Ok(true)
+    }
+}
+
 #[async_trait]
 impl SmtpEngine for MxWireClient {
     fn name(&self) -> &'static str {
@@ -325,16 +363,38 @@ impl SmtpEngine for MxWireClient {
             if path.extension().and_then(|s| s.to_str()) == Some("json") {
                 if let Ok(raw) = fs::read_to_string(&path) {
                     if let Ok(mut msg) = serde_json::from_str::<QueuedMessage>(&raw) {
+                        if msg.held {
+                            continue;
+                        }
                         msg.next_attempt_at = Some(now);
                         if let Ok(updated) = serde_json::to_string_pretty(&msg) {
-                            let _ = fs::write(&path, updated);
-                            flushed += 1;
+                            if fs::write(&path, updated).is_ok() {
+                                flushed += 1;
+                            }
                         }
                     }
                 }
             }
         }
         Ok(flushed)
+    }
+
+    async fn retry_queue_item(&self, id: &str) -> Result<bool> {
+        self.update_queue_item(id, |msg| {
+            msg.held = false;
+            msg.next_attempt_at = Some(Utc::now());
+        })
+    }
+
+    async fn hold_queue_item(&self, id: &str) -> Result<bool> {
+        self.update_queue_item(id, |msg| {
+            msg.held = true;
+            msg.next_attempt_at = Some(Utc::now() + chrono::Duration::days(3650));
+        })
+    }
+
+    async fn release_queue_item(&self, id: &str) -> Result<bool> {
+        self.retry_queue_item(id).await
     }
 
     async fn delete_queue_item(&self, id: &str) -> Result<bool> {
@@ -445,6 +505,7 @@ mod tests {
             attempts: 1,
             last_error: Some("421 try again".into()),
             next_attempt_at: None,
+            held: false,
             created_at: Utc::now(),
         };
         fs::write(
@@ -476,6 +537,13 @@ mod tests {
         assert_eq!(qid, "Q-998877");
 
         assert_eq!(client.queue_depth().await.expect("depth"), 1);
+        assert!(client.hold_queue_item("msg-001").await.expect("hold"));
+        assert!(client.list_queue().await.expect("list")[0].held);
+        assert_eq!(client.flush_queue().await.expect("flush skips held"), 0);
+        assert!(client.release_queue_item("msg-001").await.expect("release"));
+        assert!(!client.list_queue().await.expect("list")[0].held);
+        assert!(client.retry_queue_item("msg-001").await.expect("retry"));
+        assert!(!client.retry_queue_item("nope").await.expect("missing"));
         assert_eq!(client.flush_queue().await.expect("flush"), 1);
         assert!(client.delete_queue_item("msg-001").await.expect("delete"));
         assert_eq!(client.queue_depth().await.expect("depth after"), 0);

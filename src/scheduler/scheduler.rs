@@ -7,11 +7,14 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use crate::core::{
-    backup::{create_backup_archive, BackupStateSnapshot},
+    backup::{
+        backup_is_fresh, create_backup_archive_with_options, prune_old_backups, BackupOptions,
+    },
     config::{AlertsConfig, MaintenanceConfig, SchedulerConfig},
     engines::{EngineRegistry, MailEnvelope},
 };
 use crate::db::MailoxRepository;
+use crate::platform::build_snapshot;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -205,45 +208,58 @@ impl JobScheduler {
             }
         }
 
-        if self.maintenance.backup_enabled {
-            let domains = self.repo.list_domains().await.unwrap_or_default();
-            let mailboxes = self.repo.list_mailboxes(None).await.unwrap_or_default();
-            let aliases = self.repo.list_aliases(None).await.unwrap_or_default();
-            let mut dkim_keys = Vec::new();
-            for d in &domains {
-                if let Ok(keys) = self.repo.list_dkim_keys(&d.domain).await {
-                    dkim_keys.extend(keys);
-                }
-            }
-            let snapshot = BackupStateSnapshot {
-                version: 1,
-                created_at: now,
-                hostname: self.hostname.clone(),
-                domains,
-                mailboxes,
-                aliases,
-                dkim_keys,
-                transports: self.repo.list_transports().await.unwrap_or_default(),
-                relayhosts: self.repo.list_relayhosts().await.unwrap_or_default(),
-                fwdhosts: self.repo.list_forwarding_hosts().await.unwrap_or_default(),
-                tls_policies: self.repo.list_tls_policies().await.unwrap_or_default(),
-                spam_policies: self.repo.list_spam_policies(None).await.unwrap_or_default(),
-                ratelimits: self.repo.list_ratelimits().await.unwrap_or_default(),
-                mta_sts_policies: self.repo.list_mta_sts_policies().await.unwrap_or_default(),
-                ..Default::default()
-            };
-            let filename = format!("mailox-backup-{}.tar.gz", now.format("%Y%m%d-%H%M%S"));
-            let path = self.maintenance.backup_dir.join(filename);
-            match create_backup_archive(&path, &snapshot, None) {
-                Ok(bk) => {
-                    let p = bk.archive_path.display().to_string();
-                    report.backup_archive = Some(p.clone());
-                    self.metrics
-                        .record_backup_status(true, now.timestamp().max(0) as u64);
-                    self.record_status("scheduled_backup", format!("created {p}"));
+        if self.maintenance.backup_enabled
+            && !backup_is_fresh(
+                &self.maintenance.backup_dir,
+                self.maintenance.backup_interval_hours,
+            )
+        {
+            // Full v2 snapshot (incl. password hashes, admins, settings) —
+            // the old scheduler snapshot silently omitted secret side-maps,
+            // certs, mail and DAV data, and ran on every maintenance tick.
+            match build_snapshot(self.repo.as_ref(), &self.hostname).await {
+                Ok(snapshot) => {
+                    let filename = format!("mailox-backup-{}.tar.gz", now.format("%Y%m%d-%H%M%S"));
+                    let path = self.maintenance.backup_dir.join(filename);
+                    let mut extra_dirs = Vec::new();
+                    if let Some(dir) = &self.maintenance.backup_mail_dir {
+                        extra_dirs.push(("mail".to_string(), dir.clone()));
+                    }
+                    if let Some(dir) = &self.maintenance.backup_dav_dir {
+                        extra_dirs.push(("dav".to_string(), dir.clone()));
+                    }
+                    if let Some(dir) = &self.maintenance.backup_config_dir {
+                        extra_dirs.push(("config".to_string(), dir.clone()));
+                    }
+                    let options = BackupOptions {
+                        extra_dirs,
+                        passphrase: self.maintenance.backup_passphrase.clone(),
+                    };
+                    match create_backup_archive_with_options(&path, &snapshot, &options) {
+                        Ok(bk) => {
+                            let p = bk.archive_path.display().to_string();
+                            let pruned = prune_old_backups(
+                                &self.maintenance.backup_dir,
+                                self.maintenance.backup_retention_count,
+                            )
+                            .unwrap_or(0);
+                            report.backup_archive = Some(p.clone());
+                            self.metrics
+                                .record_backup_status(true, now.timestamp().max(0) as u64);
+                            self.record_status(
+                                "scheduled_backup",
+                                format!("created {p} (pruned {pruned} old)"),
+                            );
+                        }
+                        Err(e) => {
+                            warn!(error = %e, "scheduled backup failed");
+                            self.metrics.record_backup_status(false, 0);
+                            self.record_status("scheduled_backup", format!("error: {e}"));
+                        }
+                    }
                 }
                 Err(e) => {
-                    warn!(error = %e, "scheduled backup failed");
+                    warn!(error = %e, "scheduled backup snapshot failed");
                     self.metrics.record_backup_status(false, 0);
                     self.record_status("scheduled_backup", format!("error: {e}"));
                 }
@@ -449,6 +465,7 @@ mod tests {
             quarantine_digest_enabled: true,
             backup_dir: tmp.path().join("backups"),
             backup_enabled: true,
+            ..MaintenanceConfig::default()
         };
         let scheduler = JobScheduler::with_full_config(
             SchedulerConfig::default(),

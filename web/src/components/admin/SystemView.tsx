@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Database, Download, RefreshCw, Server, XCircle } from "lucide-react";
 import { mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
-import type { PrometheusSummary } from "../../types/api";
+import type { BackupListItem, OperatorSettings, PrometheusSummary, UpdateStatus } from "../../types/api";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -13,6 +13,97 @@ export function SystemView({ store }: { store: MailoxStore }) {
   const [metrics, setMetrics] = useState<PrometheusSummary | null>(null);
   const [metricsError, setMetricsError] = useState<string | null>(null);
   const host = window.location.hostname;
+  const [settings, setSettings] = useState<OperatorSettings | null>(null);
+  const [settingsDraft, setSettingsDraft] = useState<Record<string, string>>({});
+  const [backups, setBackups] = useState<BackupListItem[]>([]);
+  const [version, setVersion] = useState<string | null>(null);
+  const [update, setUpdate] = useState<UpdateStatus | null>(null);
+
+  const loadPlatform = async () => {
+    try {
+      const [s, b, v] = await Promise.all([
+        mailoxApi.getSettings(),
+        mailoxApi.listBackups(),
+        mailoxApi.getVersion(),
+      ]);
+      setSettings(s);
+      setSettingsDraft({
+        display_name: s.display_name,
+        admin_email: s.admin_email,
+        mta_sts_mode: s.mta_sts_mode,
+        mta_sts_max_age: String(s.mta_sts_max_age),
+        tls_rpt_local_part: s.tls_rpt_local_part,
+        backup_enabled: String(s.backup_enabled),
+        backup_retention_count: String(s.backup_retention_count),
+        backup_interval_hours: String(s.backup_interval_hours),
+        guard_max_failures: String(s.guard_max_failures),
+        guard_ban_duration_secs: String(s.guard_ban_duration_secs),
+      });
+      setBackups(b);
+      setVersion(v.version);
+    } catch {
+      // Non-super-admin or API unreachable: platform sections stay hidden.
+    }
+  };
+
+  useEffect(() => {
+    void loadPlatform();
+  }, []);
+
+  const handleCreateBackup = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await mailoxApi.createBackup();
+      store.notify(`Backup created: ${res.name} (${res.file_count} files)`, "success");
+      await loadPlatform();
+    } catch (err) {
+      store.notify(`Backup failed: ${errMsg(err)}`, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveSettings = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const saved = await mailoxApi.updateSettings(settingsDraft);
+      setSettings(saved);
+      store.notify("Settings saved (guard/backup schedule apply after restart)", "success");
+    } catch (err) {
+      store.notify(`Settings failed: ${errMsg(err)}`, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      setUpdate(await mailoxApi.checkUpdate());
+    } catch (err) {
+      store.notify(`Update check failed: ${errMsg(err)}`, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRestore = async (name: string) => {
+    if (busy) return;
+    if (!window.confirm(`Restore backup ${name}? Existing domains/mailboxes are kept.`)) return;
+    setBusy(true);
+    try {
+      await mailoxApi.restoreBackup(name);
+      store.notify(`Backup restored: ${name}`, "success");
+      await store.refreshLive();
+    } catch (err) {
+      store.notify(`Restore failed: ${errMsg(err)}`, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleRefresh = async () => {
     if (busy) return;
@@ -56,9 +147,9 @@ export function SystemView({ store }: { store: MailoxStore }) {
               <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
               Re-check health
             </button>
-            <button type="button" disabled title="Backup is not available yet (no API endpoint)" className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-muted)]">
+            <button type="button" onClick={() => void handleCreateBackup()} disabled={busy} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50">
               <Download className="h-3.5 w-3.5" />
-              Backup not available
+              Create backup
             </button>
           </div>
         </div>
@@ -93,8 +184,7 @@ export function SystemView({ store }: { store: MailoxStore }) {
           </div>
         )}
         <p className="border-t border-[var(--border-hairline)] px-5 py-2.5 text-[11px] text-[var(--text-muted)]">
-          Backup/restore from the panel is not available yet (no API endpoint) — back up the
-          database and mail storage on the server.
+          Backups include state, certificates, mail, DAV data and config (see Backups below).
         </p>
       </section>
 
@@ -152,6 +242,78 @@ export function SystemView({ store }: { store: MailoxStore }) {
             </div>
           ))}
         </div>
+      </section>
+
+      {settings && (
+        <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+          <h3 className="mb-3 text-sm font-semibold text-[var(--text-primary)]">Settings</h3>
+          <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+            {[
+              ["display_name", "Display name"],
+              ["admin_email", "Admin email"],
+              ["mta_sts_mode", "MTA-STS default mode (enforce/testing/none)"],
+              ["mta_sts_max_age", "MTA-STS max age (seconds)"],
+              ["tls_rpt_local_part", "TLS-RPT mailbox"],
+              ["backup_enabled", "Scheduled backups (true/false)"],
+              ["backup_retention_count", "Backups to keep"],
+              ["backup_interval_hours", "Backup interval (hours)"],
+              ["guard_max_failures", "Guard max failures (restart)"],
+              ["guard_ban_duration_secs", "Guard ban seconds (restart)"],
+            ].map(([key, label]) => (
+              <label key={key} className="block">
+                <span className="mb-1 block text-[var(--text-secondary)]">{label}</span>
+                <input
+                  value={settingsDraft[key] ?? ""}
+                  onChange={(e) => setSettingsDraft({ ...settingsDraft, [key]: e.target.value })}
+                  className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[var(--text-primary)]"
+                />
+              </label>
+            ))}
+          </div>
+          <div className="mt-3 flex items-center gap-3">
+            <button type="button" onClick={() => void handleSaveSettings()} disabled={busy} className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50">
+              Save settings
+            </button>
+            <span className="text-[11px] text-[var(--text-muted)]">
+              Hostname {settings.hostname} · backups {settings.backup_encrypted ? "encrypted" : "not encrypted (set MAILOX_BACKUP_PASSPHRASE)"}
+            </span>
+          </div>
+        </section>
+      )}
+
+      <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+            Backups{version ? ` · Mailox v${version}` : ""}
+          </h3>
+          <button type="button" onClick={() => void handleCheckUpdate()} disabled={busy} className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50">
+            Check for updates
+          </button>
+        </div>
+        {update && (
+          <p className="mb-3 text-xs text-[var(--text-secondary)]">
+            {update.update_available
+              ? `Update available: v${update.latest_version} — run deploy/update.sh on the server.`
+              : `Up to date (latest v${update.latest_version ?? update.current_version}).`}
+          </p>
+        )}
+        {backups.length === 0 ? (
+          <p className="text-xs text-[var(--text-muted)]">No backups yet. Use “Create backup” above.</p>
+        ) : (
+          <div className="divide-y divide-[var(--border-hairline)] text-xs">
+            {backups.map((b) => (
+              <div key={b.name} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span className="font-mono text-[var(--text-primary)]">
+                  {b.name} <span className="text-[var(--text-muted)]">({Math.round(b.size_bytes / 1024)} KiB{b.encrypted ? ", encrypted" : ""})</span>
+                </span>
+                <span className="flex gap-2">
+                  <button type="button" disabled={busy} onClick={() => void mailoxApi.downloadBackup(b.name)} className="rounded-lg border border-[var(--border-strong)] px-2.5 py-1 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50">Download</button>
+                  <button type="button" disabled={busy} onClick={() => void handleRestore(b.name)} className="rounded-lg border border-[var(--border-strong)] px-2.5 py-1 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50">Restore</button>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

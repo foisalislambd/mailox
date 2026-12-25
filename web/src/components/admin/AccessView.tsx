@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { KeyRound, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { ensureCsrfToken, getStoredApiKey, mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
-import type { AdminRole } from "../../types/api";
+import type { AdminRole, ApiKeyInfo } from "../../types/api";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -77,6 +77,20 @@ export function AccessView({ store }: { store: MailoxStore }) {
   const [apiKeyOwner, setApiKeyOwner] = useState("");
   const [apiKeyReadOnly, setApiKeyReadOnly] = useState(false);
   const [newApiKey, setNewApiKey] = useState<string | null>(null);
+  const [apiKeys, setApiKeys] = useState<ApiKeyInfo[]>([]);
+  const [apiKeyExpiryDays, setApiKeyExpiryDays] = useState("");
+
+  const loadApiKeys = async () => {
+    try {
+      setApiKeys(await mailoxApi.listApiKeys());
+    } catch {
+      // Non-super-admin: list stays empty.
+    }
+  };
+
+  useEffect(() => {
+    void loadApiKeys();
+  }, []);
 
   // TOTP
   const [totpUsername, setTotpUsername] = useState("");
@@ -181,12 +195,14 @@ export function AccessView({ store }: { store: MailoxStore }) {
     e.preventDefault();
     if (!apiKeyLabel.trim() || !apiKeyOwner.trim()) return;
     void run("Failed to create API key", async () => {
-      const res = await directRequest<{ plaintext_key: string }>("/api/v1/api-keys", "POST", {
+      const res = await mailoxApi.createApiKey({
         label: apiKeyLabel.trim(),
         owner_username: apiKeyOwner.trim(),
         read_only: apiKeyReadOnly,
+        expires_in_days: apiKeyExpiryDays ? Number(apiKeyExpiryDays) : undefined,
       });
       setNewApiKey(res.plaintext_key);
+      await loadApiKeys();
       setApiKeyLabel("");
       store.notify("API key created — copy it now, it will not be shown again", "success");
     });
@@ -503,8 +519,8 @@ export function AccessView({ store }: { store: MailoxStore }) {
         <div className={sectionHeadCls}>
           <h3 className="text-sm font-semibold text-[var(--text-primary)]">API Keys</h3>
           <p className="text-xs text-[var(--text-secondary)]">
-            Create a key for API access. Listing and revoking existing keys is not available yet (no
-            API endpoint), so copy each key when it is created and treat it like a password.
+            Create, list, revoke and delete API keys. Each key is shown once at creation — copy it
+            then and treat it like a password.
           </p>
         </div>
         <form onSubmit={handleCreateApiKey} className="flex flex-wrap items-center gap-2 p-4 text-xs">
@@ -513,11 +529,37 @@ export function AccessView({ store }: { store: MailoxStore }) {
           <label className="flex items-center gap-1.5 text-[var(--text-secondary)]">
             <input type="checkbox" checked={apiKeyReadOnly} onChange={(e) => setApiKeyReadOnly(e.target.checked)} className="accent-[var(--accent)]" /> Read-only
           </label>
+          <input value={apiKeyExpiryDays} onChange={(e) => setApiKeyExpiryDays(e.target.value)} placeholder="Expires in days (optional)" inputMode="numeric" className={`${inputCls} w-[170px]`} />
           <button type="submit" disabled={busy} className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 font-medium text-white disabled:opacity-50"><Plus className="h-3.5 w-3.5" /> Create API Key</button>
         </form>
         {newApiKey && (
           <div className="mx-4 mb-4 rounded-lg border border-emerald-500/25 bg-emerald-500/10 p-2.5 font-mono text-[11px] break-all text-emerald-800 dark:text-emerald-200">
             API key (copy now, shown once): <span className="font-semibold">{newApiKey}</span>
+          </div>
+        )}
+        {apiKeys.length > 0 && (
+          <div className="divide-y divide-[var(--border-hairline)] border-t border-[var(--border-hairline)] text-xs">
+            {apiKeys.map((k) => (
+              <div key={k.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+                <span className="text-[var(--text-primary)]">
+                  <span className="font-medium">{k.label}</span>{" "}
+                  <span className="text-[var(--text-muted)]">
+                    owner {k.owner_username} · {k.read_only ? "read-only" : "read/write"} ·{" "}
+                    {k.active ? "active" : "revoked"}
+                    {k.expires_at ? ` · expires ${k.expires_at.slice(0, 10)}` : ""}
+                    {k.last_used_at ? ` · last used ${k.last_used_at.slice(0, 10)}` : " · never used"}
+                  </span>
+                </span>
+                <span className="flex gap-2">
+                  <button type="button" disabled={busy} onClick={() => void run("Failed to update API key", async () => { await mailoxApi.setApiKeyActive(k.id, !k.active); await loadApiKeys(); })} className="rounded-lg border border-[var(--border-strong)] px-2.5 py-1 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50">
+                    {k.active ? "Revoke" : "Reactivate"}
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => void run("Failed to delete API key", async () => { await mailoxApi.deleteApiKey(k.id); await loadApiKeys(); })} className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] px-2.5 py-1 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50">
+                    <Trash2 className="h-3.5 w-3.5" /> Delete
+                  </button>
+                </span>
+              </div>
+            ))}
           </div>
         )}
       </section>

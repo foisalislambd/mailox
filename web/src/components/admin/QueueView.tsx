@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { RefreshCw, Trash2 } from "lucide-react";
+import { Pause, Play, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { mailoxApi } from "../../lib/api";
 import { formatBytes, formatShortTime } from "../../lib/format";
 import type { MailoxStore } from "../../lib/useMailoxData";
@@ -47,6 +47,33 @@ export function QueueView({ store }: { store: MailoxStore }) {
     }
   };
 
+  const handleAction = async (id: string, action: "retry" | "hold" | "release") => {
+    try {
+      const res =
+        action === "retry"
+          ? await mailoxApi.retryMailQueueItem(id)
+          : action === "hold"
+            ? await mailoxApi.holdMailQueueItem(id)
+            : await mailoxApi.releaseMailQueueItem(id);
+      store.setMailq((prev) =>
+        prev.map((q) =>
+          q.id === id
+            ? {
+                ...q,
+                held: res.queue_state === "hold",
+                queue_state: res.queue_state as "active" | "deferred" | "hold",
+                next_attempt_at:
+                  res.queue_state === "hold" ? q.next_attempt_at : new Date().toISOString(),
+              }
+            : q
+        )
+      );
+      store.notify(`Queue item ${id}: ${action} done (now ${res.queue_state})`, "success");
+    } catch (err) {
+      store.notify(`Failed to ${action} queued message: ${errMsg(err)}`, "error");
+    }
+  };
+
   const handleDelete = async (id: string) => {
     if (!window.confirm(`Delete queued message ${id}? It will not be delivered.`)) return;
     try {
@@ -81,8 +108,8 @@ export function QueueView({ store }: { store: MailoxStore }) {
       </div>
 
       <p className="text-xs text-[var(--text-muted)]">
-        Per-message retry and hold/release are not available yet (no API endpoint). Use Flush Queue
-        to retry delivery of all queued messages, or delete a message to drop it.
+        Retry makes one message due now, Hold stops delivery attempts until Release, and Flush
+        Queue retries every non-held message.
       </p>
 
       <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
@@ -119,6 +146,20 @@ export function QueueView({ store }: { store: MailoxStore }) {
                     </td>
                     <td className="max-w-[340px] px-3 py-3 font-mono text-[11px] text-[var(--text-secondary)]">{q.last_error ?? "—"}</td>
                     <td className="whitespace-nowrap px-5 py-3 text-right">
+                      {st === "hold" ? (
+                        <button type="button" onClick={() => void handleAction(q.id, "release")} className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-emerald-500/10 hover:text-emerald-600" title="Release held message">
+                          <Play className="h-3.5 w-3.5" />
+                        </button>
+                      ) : (
+                        <>
+                          <button type="button" onClick={() => void handleAction(q.id, "retry")} className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-text)]" title="Retry now">
+                            <RotateCcw className="h-3.5 w-3.5" />
+                          </button>
+                          <button type="button" onClick={() => void handleAction(q.id, "hold")} className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-amber-500/10 hover:text-amber-600" title="Hold message">
+                            <Pause className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      )}
                       <button type="button" onClick={() => void handleDelete(q.id)} className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-rose-500/10 hover:text-rose-600" title="Delete from queue">
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

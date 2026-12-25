@@ -5,7 +5,7 @@
 //! they are error-logged and recorded in the audit log details.
 
 use crate::core::{
-    models::{AdminRole, CreateDomain, Domain},
+    models::{AdminRole, CreateDomain, Domain, UpdateDomain},
     MailoxError,
 };
 use axum::{
@@ -101,4 +101,29 @@ pub async fn delete_domain(
     };
     append_audit_log_logged(&state, &admin.username, "domain.delete", &domain, details).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn update_domain(
+    admin: AuthenticatedAdmin,
+    State(state): State<AppState>,
+    Path(domain): Path<String>,
+    Json(payload): Json<UpdateDomain>,
+) -> ApiResult<Json<Domain>> {
+    // Limits/flags are global policy: SuperAdmin only (like create/delete).
+    admin.require_super_admin()?;
+    let updated = state
+        .repo
+        .update_domain(&domain, payload)
+        .await?
+        .ok_or_else(|| MailoxError::NotFound(format!("domain '{domain}' not found")))?;
+    // Active/backup/relay changes affect routing; surface sync failures
+    // in the audit log (the DB edit itself is valid).
+    let warning = reload_engine_domains(&state, "domain.update").await;
+    let details = match &warning {
+        Some(warning) => format!("updated domain; WARNING: {warning}"),
+        None => "updated domain".to_string(),
+    };
+    append_audit_log_logged(&state, &admin.username, "domain.update", &updated.domain, details)
+        .await;
+    Ok(Json(updated))
 }

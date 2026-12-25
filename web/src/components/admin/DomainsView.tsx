@@ -16,6 +16,7 @@ import { mailoxApi } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { DkimAlgorithm, DkimKey } from "../../types/api";
+import { DomainFeatures } from "./DomainFeatures";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -298,9 +299,9 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                 <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-secondary)]">backup_mx: {selectedDomain.backup_mx ? "on" : "off"}</span>
                 <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[var(--text-secondary)]">relay_all_recipients: {selectedDomain.relay_all_recipients ? "on" : "off"}</span>
               </div>
+              <DomainFeatures key={selectedDomain.domain} domain={selectedDomain} store={store} />
               <p className="mt-3 text-[11px] text-[var(--text-muted)]">
-                Editing domain limits is not available yet (no update API endpoint). DNS records and
-                their live verification status are on the DNS Records page.
+                DNS records and their live verification status are on the DNS Records page.
               </p>
             </div>
 

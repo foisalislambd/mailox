@@ -612,18 +612,20 @@ pub async fn webmail_jmap_proxy(
             .dovecrate_jmap_url
             .trim_end_matches('/')
     );
-    // dovecrate JMAP requires mailbox Basic auth; the credential is the
-    // plaintext dovecrate stores (engine flaw) read via provisioning sync.
-    let password = state
-        .provisioner
-        .account_password(&mailbox.username)
-        .await
-        .ok()
-        .flatten();
-    let mut request = engine_client(&state).post(&url);
-    if let Some(password) = &password {
-        request = request.basic_auth(&mailbox.username, Some(password));
-    }
+    // dovecrate JMAP service auth: Bearer secret + X-Dovecrate-Account.
+    // Mailox never holds mailbox plaintext after creation, so without the
+    // secret this fails loudly instead of faking a session.
+    let Some(secret) = &state.config.engines.dovecrate_jmap_service_secret else {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "jmap_service_secret_missing",
+            "DOVECRATE_JMAP_SERVICE_SECRET is not configured; webmail JMAP cannot authenticate to dovecrate".into(),
+        );
+    };
+    let request = engine_client(&state)
+        .post(&url)
+        .bearer_auth(secret)
+        .header("X-Dovecrate-Account", &mailbox.username);
     match request.json(&payload).send().await {
         Ok(resp) => {
             let status = resp.status();

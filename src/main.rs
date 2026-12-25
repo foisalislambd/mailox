@@ -12,7 +12,9 @@ use clap::{Parser, Subcommand};
 use mailox::api::{build_router, AppState};
 use mailox::autodiscover::AutodiscoverConfig;
 use mailox::core::{
-    backup::{create_backup_archive, restore_backup_archive, BackupStateSnapshot},
+    backup::{
+        create_backup_archive_with_options, prune_old_backups, restore_backup_archive_with_targets,
+    },
     dkim::generate_dkim_key,
     engines::EngineRegistry,
     models::{CreateDomain, CreateMailbox, DkimAlgorithm},
@@ -84,6 +86,8 @@ enum Commands {
         #[arg(long)]
         in_memory: bool,
     },
+    /// Check whether a newer mailox release is available.
+    UpdateCheck,
     /// Run configuration, database, cache, and TLS diagnostics.
     Doctor,
     /// Generate an Argon2id password hash.
@@ -146,6 +150,24 @@ async fn main() -> Result<()> {
 
     match cli.command {
         Commands::Serve { in_memory } => run_server(cfg, in_memory).await,
+        Commands::UpdateCheck => {
+            let status =
+                mailox::core::update::check_for_update(&cfg.maintenance.update_check_url).await?;
+            println!("Current version : {}", status.current_version);
+            println!(
+                "Latest version  : {}",
+                status.latest_version.as_deref().unwrap_or("unknown")
+            );
+            if status.update_available {
+                println!(
+                    "Update available: {} (run deploy/update.sh to upgrade)",
+                    status.release_url.as_deref().unwrap_or("")
+                );
+            } else {
+                println!("Mailox is up to date.");
+            }
+            Ok(())
+        }
         Commands::Doctor => run_doctor(&cfg).await,
         Commands::HashPassword { password } => {
             let hash = hash_password(&password)?;
@@ -287,42 +309,13 @@ async fn run_backup(
     repo: &dyn MailoxRepository,
     output: &Path,
 ) -> Result<mailox::core::backup::BackupReport> {
-    let domains = repo.list_domains().await?;
-    let mailboxes = repo.list_mailboxes(None).await?;
-    let aliases = repo.list_aliases(None).await?;
-    let mut dkim_keys = Vec::new();
-    for d in &domains {
-        dkim_keys.extend(repo.list_dkim_keys(&d.domain).await?);
+    let snapshot = mailox::platform::build_snapshot(repo, &cfg.server.hostname).await?;
+    let options = mailox::platform::backup_options_from_config(cfg);
+    let report = create_backup_archive_with_options(output, &snapshot, &options)?;
+    if let Some(parent) = output.parent() {
+        let _ = prune_old_backups(parent, cfg.maintenance.backup_retention_count);
     }
-    let mailbox_password_hashes = mailboxes
-        .iter()
-        .map(|m| (m.username.clone(), m.password_hash.clone()))
-        .collect();
-    let dkim_private_keys = dkim_keys
-        .iter()
-        .map(|k| (k.id, k.private_key_pem.clone()))
-        .collect();
-    let snapshot = BackupStateSnapshot {
-        version: 1,
-        created_at: Utc::now(),
-        hostname: cfg.server.hostname.clone(),
-        domains,
-        mailboxes,
-        aliases,
-        dkim_keys,
-        transports: repo.list_transports().await?,
-        relayhosts: repo.list_relayhosts().await?,
-        fwdhosts: repo.list_forwarding_hosts().await?,
-        tls_policies: repo.list_tls_policies().await?,
-        spam_policies: repo.list_spam_policies(None).await?,
-        ratelimits: repo.list_ratelimits().await?,
-        mta_sts_policies: repo.list_mta_sts_policies().await?,
-        mailbox_password_hashes,
-        dkim_private_keys,
-    };
-    let cert_dir = Path::new(&cfg.tls.cert_dir);
-    let cert_opt = cert_dir.is_dir().then_some(cert_dir);
-    Ok(create_backup_archive(output, &snapshot, cert_opt)?)
+    Ok(report)
 }
 
 async fn run_restore(
@@ -330,75 +323,15 @@ async fn run_restore(
     repo: &dyn MailoxRepository,
     input: &Path,
 ) -> Result<RestoreSummary> {
-    let cert_dir = Path::new(&cfg.tls.cert_dir);
-    let (snapshot, certs_restored) = restore_backup_archive(input, Some(cert_dir))?;
-    let mut summary = RestoreSummary {
-        certs_restored,
-        ..Default::default()
-    };
-
-    for dom in snapshot.domains {
-        if repo.get_domain(&dom.domain).await?.is_none() {
-            let _ = repo
-                .create_domain(CreateDomain {
-                    domain: dom.domain,
-                    description: dom.description,
-                    max_aliases: dom.max_aliases,
-                    max_mailboxes: dom.max_mailboxes,
-                    default_mailbox_quota_bytes: dom.default_mailbox_quota_bytes,
-                    max_domain_quota_bytes: dom.max_domain_quota_bytes,
-                    backup_mx: dom.backup_mx,
-                    relay_all_recipients: dom.relay_all_recipients,
-                    active: dom.active,
-                })
-                .await;
-            summary.domains_restored += 1;
-        }
-    }
-
-    for mb in snapshot.mailboxes {
-        if repo.get_mailbox(&mb.username).await?.is_none() {
-            let _ = repo
-                .create_mailbox(
-                    CreateMailbox {
-                        local_part: mb.local_part,
-                        domain: mb.domain,
-                        display_name: mb.display_name,
-                        password: String::new(),
-                        quota_bytes: mb.quota_bytes,
-                        active: mb.active,
-                    },
-                    snapshot
-                        .mailbox_password_hashes
-                        .get(&mb.username)
-                        .cloned()
-                        .unwrap_or(mb.password_hash),
-                )
-                .await;
-            summary.mailboxes_restored += 1;
-        }
-    }
-
-    for alias in snapshot.aliases {
-        let _ = repo
-            .create_alias(mailox::core::models::CreateAlias {
-                address: alias.address,
-                goto: alias.goto,
-                domain: alias.domain,
-                active: alias.active,
-            })
-            .await;
-        summary.aliases_restored += 1;
-    }
-
-    for mut key in snapshot.dkim_keys {
-        if let Some(pem) = snapshot.dkim_private_keys.get(&key.id) {
-            key.private_key_pem = pem.clone();
-        }
-        let _ = repo.save_dkim_key(key).await;
-    }
-
-    Ok(summary)
+    let targets = mailox::platform::restore_targets_from_config(cfg, None);
+    let (snapshot, files) = restore_backup_archive_with_targets(input, &targets)?;
+    let applied = mailox::platform::apply_snapshot(repo, snapshot).await;
+    Ok(RestoreSummary {
+        domains_restored: applied.domains,
+        mailboxes_restored: applied.mailboxes,
+        aliases_restored: applied.aliases,
+        certs_restored: files.certs,
+    })
 }
 
 fn load_config(path: Option<&Path>) -> Result<MailoxConfig> {
@@ -650,7 +583,9 @@ async fn seed_bootstrap_admin(cfg: &MailoxConfig, repo: &Arc<dyn MailoxRepositor
                         created_at: Utc::now(),
                     };
                     match repo.upsert_admin(admin).await {
-                        Ok(_) => info!(admin = %username, "seeded bootstrap super-admin from environment"),
+                        Ok(_) => {
+                            info!(admin = %username, "seeded bootstrap super-admin from environment")
+                        }
                         Err(e) => warn!(error = %e, "failed to seed bootstrap admin"),
                     }
                 }

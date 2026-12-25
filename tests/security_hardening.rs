@@ -395,6 +395,7 @@ async fn seed_api_key(state: &AppState, raw_key: &str, owner: &str) {
             active: true,
             created_at: Utc::now(),
             expires_at: None,
+            last_used_at: None,
         })
         .await
         .unwrap();
@@ -1046,7 +1047,12 @@ impl MailStoreEngine for FailingMailStore {
             checked_at: Utc::now(),
         }
     }
-    async fn provision_mailbox(&self, _email: &str, _quota_bytes: i64, _password: Option<&str>) -> mailox::core::Result<()> {
+    async fn provision_mailbox(
+        &self,
+        _email: &str,
+        _quota_bytes: i64,
+        _password: Option<&str>,
+    ) -> mailox::core::Result<()> {
         Err(MailoxError::Engine {
             engine: "dovecrate".into(),
             message: "connection refused".into(),

@@ -64,6 +64,34 @@ pub struct DomainAlias {
     pub target_domain: String,
     pub active: bool,
     pub created_at: DateTime<Utc>,
+    #[serde(default)]
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateDomain {
+    pub description: Option<String>,
+    pub max_aliases: Option<i32>,
+    pub max_mailboxes: Option<i32>,
+    pub default_mailbox_quota_bytes: Option<i64>,
+    pub max_domain_quota_bytes: Option<i64>,
+    pub backup_mx: Option<bool>,
+    pub relay_all_recipients: Option<bool>,
+    pub active: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateDomainAlias {
+    pub alias_domain: String,
+    pub target_domain: String,
+    #[serde(default = "default_true")]
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateDomainAlias {
+    pub target_domain: Option<String>,
+    pub active: Option<bool>,
 }
 
 /// A user mailbox (Mailcow `mailbox` parity).
@@ -102,6 +130,23 @@ pub struct CreateMailbox {
     pub active: bool,
 }
 
+/// Partial mailbox update (admin edit). `password` is plaintext on the
+/// wire only; it is hashed before storage and never serialized back.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateMailbox {
+    pub display_name: Option<String>,
+    pub quota_bytes: Option<i64>,
+    pub active: Option<bool>,
+    pub force_pw_update: Option<bool>,
+    pub imap_access: Option<bool>,
+    pub pop3_access: Option<bool>,
+    pub smtp_access: Option<bool>,
+    pub sieve_access: Option<bool>,
+    pub dav_access: Option<bool>,
+    #[serde(default, skip_serializing)]
+    pub password: Option<String>,
+}
+
 /// An email alias / forwarder.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Alias {
@@ -111,8 +156,20 @@ pub struct Alias {
     pub domain: String,
     pub active: bool,
     pub is_catch_all: bool,
+    /// Temporary (expiring) alias deadline; `None` = permanent.
+    #[serde(default)]
+    pub expires_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+impl Alias {
+    pub fn is_expired(&self, now: DateTime<Utc>) -> bool {
+        self.expires_at.is_some_and(|exp| exp <= now)
+    }
+    pub fn is_temporary(&self) -> bool {
+        self.expires_at.is_some()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,6 +177,153 @@ pub struct CreateAlias {
     pub address: String,
     pub goto: Vec<String>,
     pub domain: String,
+    #[serde(default = "default_true")]
+    pub active: bool,
+    #[serde(default)]
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateAlias {
+    pub goto: Option<Vec<String>>,
+    pub active: Option<bool>,
+    /// `Some(None)` clears expiry (permanent), `Some(Some(t))` sets it.
+    #[serde(default, deserialize_with = "double_option")]
+    pub expires_at: Option<Option<DateTime<Utc>>>,
+}
+
+fn double_option<'de, D>(de: D) -> std::result::Result<Option<Option<DateTime<Utc>>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::deserialize(de)?))
+}
+
+/// One structured Sieve filter rule for a mailbox. Rendered into the
+/// mailbox's combined Sieve script (see `core::sieve`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SieveFilter {
+    pub id: Uuid,
+    pub mailbox_username: String,
+    pub name: String,
+    pub priority: i32,
+    pub active: bool,
+    /// from | to | cc | subject | header | body
+    pub match_field: String,
+    /// Header name when `match_field == "header"`.
+    #[serde(default)]
+    pub match_header: Option<String>,
+    /// contains | is | matches | not_contains
+    pub match_type: String,
+    pub match_value: String,
+    /// fileinto | redirect | discard | reject | keep
+    pub action_type: String,
+    #[serde(default)]
+    pub action_value: Option<String>,
+    pub stop: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateSieveFilter {
+    pub name: String,
+    #[serde(default = "default_filter_priority")]
+    pub priority: i32,
+    #[serde(default = "default_true")]
+    pub active: bool,
+    pub match_field: String,
+    #[serde(default)]
+    pub match_header: Option<String>,
+    #[serde(default = "default_match_type")]
+    pub match_type: String,
+    pub match_value: String,
+    pub action_type: String,
+    #[serde(default)]
+    pub action_value: Option<String>,
+    #[serde(default = "default_true")]
+    pub stop: bool,
+}
+
+fn default_filter_priority() -> i32 {
+    100
+}
+fn default_match_type() -> String {
+    "contains".to_string()
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateSieveFilter {
+    pub name: Option<String>,
+    pub priority: Option<i32>,
+    pub active: Option<bool>,
+    pub match_field: Option<String>,
+    #[serde(default, deserialize_with = "double_option_string")]
+    pub match_header: Option<Option<String>>,
+    pub match_type: Option<String>,
+    pub match_value: Option<String>,
+    pub action_type: Option<String>,
+    #[serde(default, deserialize_with = "double_option_string")]
+    pub action_value: Option<Option<String>>,
+    pub stop: Option<bool>,
+}
+
+fn double_option_string<'de, D>(de: D) -> std::result::Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::deserialize(de)?))
+}
+
+/// Vacation / auto-reply settings (rendered as Sieve `vacation`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VacationSettings {
+    pub mailbox_username: String,
+    pub active: bool,
+    pub subject: String,
+    pub body: String,
+    #[serde(default)]
+    pub start_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub end_at: Option<DateTime<Utc>>,
+    pub interval_days: i32,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpsertVacation {
+    #[serde(default = "default_true")]
+    pub active: bool,
+    #[serde(default)]
+    pub subject: String,
+    pub body: String,
+    #[serde(default)]
+    pub start_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub end_at: Option<DateTime<Utc>>,
+    #[serde(default = "default_vacation_interval")]
+    pub interval_days: i32,
+}
+
+fn default_vacation_interval() -> i32 {
+    1
+}
+
+/// Mailbox forwarding (redirect with optional keep-copy).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MailboxForwarding {
+    pub mailbox_username: String,
+    pub destinations: Vec<String>,
+    pub keep_copy: bool,
+    pub active: bool,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpsertForwarding {
+    pub destinations: Vec<String>,
+    #[serde(default = "default_true")]
+    pub keep_copy: bool,
     #[serde(default = "default_true")]
     pub active: bool,
 }
@@ -326,7 +530,23 @@ pub struct QueuedMessage {
     pub attempts: u32,
     pub last_error: Option<String>,
     pub next_attempt_at: Option<DateTime<Utc>>,
+    /// Held messages are not retried until released.
+    #[serde(default)]
+    pub held: bool,
     pub created_at: DateTime<Utc>,
+}
+
+impl QueuedMessage {
+    /// active (due) | deferred (waiting) | hold
+    pub fn queue_state(&self, now: DateTime<Utc>) -> &'static str {
+        if self.held {
+            "hold"
+        } else if self.next_attempt_at.is_some_and(|t| t > now) {
+            "deferred"
+        } else {
+            "active"
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -445,6 +665,8 @@ pub struct ApiKey {
     pub active: bool,
     pub created_at: DateTime<Utc>,
     pub expires_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub last_used_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -531,4 +753,36 @@ pub fn validate_local_part(local_part: &str) -> crate::core::Result<String> {
         )));
     }
     Ok(normalized)
+}
+
+/// Validate + normalize a full email address (`local@domain`).
+pub fn validate_email_address(address: &str) -> crate::core::Result<String> {
+    let normalized = address.trim().to_ascii_lowercase();
+    let (local, domain) = normalized.split_once('@').ok_or_else(|| {
+        crate::core::MailoxError::Validation(format!("invalid email address: '{address}'"))
+    })?;
+    if normalized.matches('@').count() != 1 {
+        return Err(crate::core::MailoxError::Validation(format!(
+            "invalid email address: '{address}'"
+        )));
+    }
+    // External destinations may use characters validate_local_part rejects
+    // (e.g. `!#$`), so only enforce structural sanity here.
+    if local.is_empty()
+        || local.len() > 64
+        || local.starts_with('.')
+        || local.ends_with('.')
+        || local.contains("..")
+        || local.chars().any(|c| {
+            c.is_whitespace()
+                || c.is_control()
+                || matches!(c, '<' | '>' | '(' | ')' | '[' | ']' | ':' | ';' | ',' | '"')
+        })
+    {
+        return Err(crate::core::MailoxError::Validation(format!(
+            "invalid email local part in '{address}'"
+        )));
+    }
+    let domain = validate_domain_name(domain)?;
+    Ok(format!("{local}@{domain}"))
 }

@@ -33,6 +33,9 @@ else
   VALKEY_PASS="$(openssl rand -hex 24)"
   ADMIN_PASS="$(openssl rand -base64 18 | tr -d '/+=')"
   API_KEY="mx_$(openssl rand -hex 32)"
+  JMAP_SECRET="$(openssl rand -hex 32)"
+  DAVBAY_TOKEN="$(openssl rand -hex 32)"
+  MXSHIELD_TOKEN="$(openssl rand -hex 32)"
 
   umask 077
   cat > "${ENV_FILE}" <<EOF
@@ -53,6 +56,13 @@ POSTGRES_PASSWORD=${PG_PASS}
 
 VALKEY_PASSWORD=${VALKEY_PASS}
 MAILOX_BOOTSTRAP_API_KEY=${API_KEY}
+
+# Engine service secrets (shared mailox <-> engine; never printed).
+DOVECRATE_JMAP_SERVICE_SECRET=${JMAP_SECRET}
+DAVBAY_SERVICE_TOKEN=${DAVBAY_TOKEN}
+MXSHIELD_API_TOKEN=${MXSHIELD_TOKEN}
+# Set true only when running the clamav compose profile.
+MXSHIELD_CLAMAV_ENABLED=false
 
 MAILOX_TLS_ENABLED=true
 MAILOX_ACME_ENABLED=true
@@ -87,6 +97,18 @@ if ! grep -q '^MAILOX_PUBLIC_IP=' "${ENV_FILE}"; then
     echo "MAILOX_PUBLIC_IP="
   } >> "${ENV_FILE}"
 fi
+# Backfill engine service secrets for pre-existing .env files (upgrades).
+for var in DOVECRATE_JMAP_SERVICE_SECRET DAVBAY_SERVICE_TOKEN MXSHIELD_API_TOKEN; do
+  if ! grep -q "^${var}=.\+" "${ENV_FILE}"; then
+    log "Generating missing ${var} in ${ENV_FILE} (value not printed)."
+    umask 077
+    printf '%s=%s\n' "${var}" "$(openssl rand -hex 32)" >> "${ENV_FILE}"
+  fi
+done
+if ! grep -q '^MXSHIELD_CLAMAV_ENABLED=' "${ENV_FILE}"; then
+  echo "MXSHIELD_CLAMAV_ENABLED=false" >> "${ENV_FILE}"
+fi
+chmod 600 "${ENV_FILE}"
 # shellcheck disable=SC1090
 set -a; . "${ENV_FILE}"; set +a
 mkdir -p "${INSTALL_DIR}/config/tls" "${INSTALL_DIR}/config/proxy" "${INSTALL_DIR}/config/dkim"
@@ -118,8 +140,18 @@ cat > "${INSTALL_DIR}/config/proxy/traefik.yml" <<EOF2
 entryPoints:
   web:
     address: ":80"
+    forwardedHeaders:
+      trustedIPs:
+        - "127.0.0.1/32"
+        - "172.16.0.0/12"
   websecure:
     address: ":443"
+    forwardedHeaders:
+      trustedIPs:
+        - "127.0.0.1/32"
+        - "172.16.0.0/12"
+ping:
+  entryPoint: web
 providers:
   file:
     filename: /etc/traefik/dynamic.yml
@@ -153,6 +185,19 @@ http:
       entryPoints: ["web"]
       service: mailox
       priority: 1
+    # MTA-STS / autoconfig / autodiscover service hosts for any hosted
+    # domain (DNS CNAMEs point here; LE issues per-host certs via HTTP-01).
+    mailox-services-https:
+      rule: "HostRegexp(\`^(mta-sts|autoconfig|autodiscover)\\..+\`)"
+      entryPoints: ["websecure"]
+      service: mailox
+      tls:
+        certResolver: letsencrypt
+    mailox-services-redirect:
+      rule: "HostRegexp(\`^(mta-sts|autoconfig|autodiscover)\\..+\`)"
+      entryPoints: ["web"]
+      service: mailox
+      middlewares: ["https-redirect"]
   middlewares:
     https-redirect:
       redirectScheme:

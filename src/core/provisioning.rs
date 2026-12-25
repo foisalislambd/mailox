@@ -5,18 +5,18 @@
 //! (verified live 2026-12-25):
 //!
 //! 1. **dovecrate accounts** — direct upsert into dovecrate's own Postgres
-//!    database (`accounts` table: `id`, `email`, `password_hash`, `active`,
-//!    `quota_bytes`, timestamps). Dovecrate reads the table live, so an
-//!    inserted row can IMAP-login immediately, no restart.
-//!    **Engine flaw:** dovecrate compares `password_hash` as *plaintext*
-//!    (inserting mailox's Argon2id PHC hash fails IMAP auth; inserting the
-//!    plaintext password works). Mailox only has the plaintext at
-//!    mailbox-create / password-change time, so [`Provisioner::upsert_account`]
-//!    takes the plaintext and stores it in dovecrate's `password_hash`
-//!    column. This is a known, flagged engine-side bug — dovecrate must
-//!    learn to verify Argon2id PHC (like mxwire SMTP AUTH already does
-//!    against the mailox DB), after which this module should sync the hash
-//!    instead. Never log the plaintext.
+//!    database (`accounts` table). Dovecrate reads the table live, so an
+//!    inserted row can IMAP-login immediately, no restart. Wave-2 dovecrate
+//!    verifies Argon2id PHC, so mailox copies its own Argon2id PHC hash
+//!    verbatim — plaintext passwords are never synced or stored in the
+//!    engine. Per-protocol toggles (`imap_access`, `pop3_access`,
+//!    `sieve_access`, `dav_access`, `jmap_access`) are synced in the same
+//!    upsert; mailox has no separate JMAP toggle, so `jmap_access` follows
+//!    `imap_access` (webmail/JMAP is the IMAP-equivalent surface).
+//!    Sieve scripts are upserted into `sieve_scripts` directly (ManageSieve
+//!    has no service auth and mailox no longer knows plaintext passwords
+//!    after creation); JMAP calls use dovecrate service auth
+//!    (`DOVECRATE_JMAP_SERVICE_SECRET`, Bearer + `X-Dovecrate-Account`).
 //! 2. **mxwire routing + DKIM** — mxwire validates recipients from static
 //!    `[routing]` in `mxwire.toml` only (a DB mailbox alone yields
 //!    "User unknown in virtual mailbox table"), so mailox regenerates the
@@ -88,6 +88,36 @@ pub struct MxwireSyncOutcome {
     pub changed: bool,
     /// The restart-request file was touched for the host watcher.
     pub restart_requested: bool,
+}
+
+/// Per-protocol access toggles synced to dovecrate `accounts.*_access`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccountAccess {
+    pub imap: bool,
+    pub pop3: bool,
+    pub sieve: bool,
+    pub dav: bool,
+    pub jmap: bool,
+}
+
+impl Default for AccountAccess {
+    fn default() -> Self {
+        Self { imap: true, pop3: true, sieve: true, dav: true, jmap: true }
+    }
+}
+
+impl AccountAccess {
+    /// From a mailox mailbox row. Mailox has no JMAP toggle; JMAP follows
+    /// IMAP (same mailbox surface, webmail rides on it).
+    pub fn from_mailbox(mb: &crate::core::models::Mailbox) -> Self {
+        Self {
+            imap: mb.imap_access,
+            pop3: mb.pop3_access,
+            sieve: mb.sieve_access,
+            dav: mb.dav_access,
+            jmap: mb.imap_access,
+        }
+    }
 }
 
 /// Pushes mailox state into dovecrate (DB) and mxwire (config file).
@@ -162,96 +192,153 @@ impl Provisioner {
         })
     }
 
-    /// Create or update a dovecrate account. `plaintext_password` is the
-    /// password as typed by the admin/user — dovecrate currently compares
-    /// `accounts.password_hash` as plaintext (engine flaw, see module
-    /// docs), so the Argon2id hash from the mailox DB must **not** be
-    /// passed here. Call on mailbox create and password change.
+    /// Create or update a dovecrate account. `password_hash` is mailox's
+    /// Argon2id PHC string, copied verbatim (wave-2 dovecrate verifies
+    /// Argon2 PHC). Plaintext is rejected so it can never be synced by
+    /// mistake. Call on mailbox create and password change.
     pub async fn upsert_account(
         &self,
         email: &str,
-        plaintext_password: &str,
+        password_hash: &str,
         quota_bytes: i64,
         active: bool,
+        access: AccountAccess,
     ) -> Result<()> {
         let email = normalize_email(email)?;
-        if plaintext_password.is_empty() {
-            return Err(MailoxError::Validation(
-                "plaintext password must not be empty for dovecrate account sync".into(),
-            ));
-        }
+        validate_phc(password_hash)?;
         let Some(pool) = self.pool()? else {
             tracing::warn!(email = %email, "provisioning disabled: skipping dovecrate account upsert");
             return Ok(());
         };
-        tracing::warn!(
-            email = %email,
-            "syncing dovecrate account with plaintext password (dovecrate compares \
-             accounts.password_hash as plaintext; engine flaw, see provisioning docs)"
-        );
         sqlx::query(
-            "INSERT INTO accounts (id, email, password_hash, active, quota_bytes) \
-             VALUES ($1, $2, $3, $4, $5) \
+            "INSERT INTO accounts (id, email, password_hash, active, quota_bytes, \
+                                  imap_access, pop3_access, sieve_access, dav_access, jmap_access) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
              ON CONFLICT (email) DO UPDATE SET \
                  password_hash = EXCLUDED.password_hash, \
                  active = EXCLUDED.active, \
-                 quota_bytes = EXCLUDED.quota_bytes",
+                 quota_bytes = EXCLUDED.quota_bytes, \
+                 imap_access = EXCLUDED.imap_access, \
+                 pop3_access = EXCLUDED.pop3_access, \
+                 sieve_access = EXCLUDED.sieve_access, \
+                 dav_access = EXCLUDED.dav_access, \
+                 jmap_access = EXCLUDED.jmap_access, \
+                 updated_at = NOW()",
         )
         .bind(Uuid::new_v4())
         .bind(&email)
-        .bind(plaintext_password)
+        .bind(password_hash)
         .bind(active)
         .bind(quota_bytes.max(0))
+        .bind(access.imap)
+        .bind(access.pop3)
+        .bind(access.sieve)
+        .bind(access.dav)
+        .bind(access.jmap)
         .execute(pool)
         .await
         .map_err(|e| db_err("upsert dovecrate account", &email, &e))?;
         Ok(())
     }
 
-    /// Read back the dovecrate account credential. Because dovecrate
-    /// compares `password_hash` as plaintext, this is the mailbox
-    /// password; mailox uses it only to authenticate JMAP/DAV proxy
-    /// calls to dovecrate on behalf of the signed-in mailbox user
-    /// (dovecrate has no token/service auth yet — engine gap).
-    pub async fn account_password(&self, email: &str) -> Result<Option<String>> {
-        let email = normalize_email(email)?;
-        let Some(pool) = self.pool()? else {
-            return Ok(None);
-        };
-        let row: Option<(String,)> =
-            sqlx::query_as("SELECT password_hash FROM accounts WHERE email = $1 AND active")
-                .bind(&email)
-                .fetch_optional(pool)
-                .await
-                .map_err(|e| db_err("read dovecrate account password", &email, &e))?;
-        Ok(row.map(|r| r.0))
-    }
-
-    /// Update only the password of an existing dovecrate account
-    /// (plaintext, see [`Provisioner::upsert_account`]).
+    /// Update only the Argon2id PHC hash of an existing dovecrate account.
     /// Errors with `NotFound` if the account does not exist.
-    pub async fn set_password(&self, email: &str, plaintext_password: &str) -> Result<()> {
+    pub async fn set_password_hash(&self, email: &str, password_hash: &str) -> Result<()> {
         let email = normalize_email(email)?;
-        if plaintext_password.is_empty() {
-            return Err(MailoxError::Validation(
-                "plaintext password must not be empty for dovecrate account sync".into(),
-            ));
-        }
+        validate_phc(password_hash)?;
         let Some(pool) = self.pool()? else {
             tracing::warn!(email = %email, "provisioning disabled: skipping dovecrate password update");
             return Ok(());
         };
-        let done = sqlx::query("UPDATE accounts SET password_hash = $2 WHERE email = $1")
-            .bind(&email)
-            .bind(plaintext_password)
-            .execute(pool)
-            .await
-            .map_err(|e| db_err("update dovecrate account password", &email, &e))?;
+        let done = sqlx::query(
+            "UPDATE accounts SET password_hash = $2, updated_at = NOW() WHERE email = $1",
+        )
+        .bind(&email)
+        .bind(password_hash)
+        .execute(pool)
+        .await
+        .map_err(|e| db_err("update dovecrate account password", &email, &e))?;
         if done.rows_affected() == 0 {
             return Err(MailoxError::NotFound(format!(
                 "dovecrate account {email} does not exist; upsert it first"
             )));
         }
+        Ok(())
+    }
+
+    /// Sync per-protocol access toggles to an existing dovecrate account.
+    pub async fn set_access(&self, email: &str, access: AccountAccess) -> Result<()> {
+        let email = normalize_email(email)?;
+        let Some(pool) = self.pool()? else {
+            tracing::warn!(email = %email, "provisioning disabled: skipping dovecrate access sync");
+            return Ok(());
+        };
+        let done = sqlx::query(
+            "UPDATE accounts SET imap_access = $2, pop3_access = $3, sieve_access = $4, \
+                    dav_access = $5, jmap_access = $6, updated_at = NOW() \
+             WHERE email = $1",
+        )
+        .bind(&email)
+        .bind(access.imap)
+        .bind(access.pop3)
+        .bind(access.sieve)
+        .bind(access.dav)
+        .bind(access.jmap)
+        .execute(pool)
+        .await
+        .map_err(|e| db_err("sync dovecrate account access", &email, &e))?;
+        if done.rows_affected() == 0 {
+            return Err(MailoxError::NotFound(format!(
+                "dovecrate account {email} does not exist; upsert it first"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Upsert + activate a Sieve script in dovecrate's `sieve_scripts`
+    /// table. ManageSieve itself needs the mailbox password, which mailox
+    /// deliberately no longer stores; the DB is the same trust boundary as
+    /// account sync. Other active scripts for the account are deactivated
+    /// (dovecrate enforces one active script per account).
+    pub async fn push_sieve_script(&self, email: &str, name: &str, source: &str) -> Result<()> {
+        let email = normalize_email(email)?;
+        let Some(pool) = self.pool()? else {
+            tracing::warn!(email = %email, "provisioning disabled: skipping sieve script push");
+            return Ok(());
+        };
+        let account: Option<(Uuid,)> =
+            sqlx::query_as("SELECT id FROM accounts WHERE email = $1")
+                .bind(&email)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| db_err("look up dovecrate account for sieve", &email, &e))?;
+        let Some((account_id,)) = account else {
+            return Err(MailoxError::NotFound(format!(
+                "dovecrate account {email} does not exist; cannot push sieve script"
+            )));
+        };
+        sqlx::query(
+            "UPDATE sieve_scripts SET is_active = FALSE, updated_at = NOW() \
+             WHERE account_id = $1 AND name <> $2 AND is_active",
+        )
+        .bind(account_id)
+        .bind(name)
+        .execute(pool)
+        .await
+        .map_err(|e| db_err("deactivate other sieve scripts", &email, &e))?;
+        sqlx::query(
+            "INSERT INTO sieve_scripts (id, account_id, name, source, is_active) \
+             VALUES ($1, $2, $3, $4, TRUE) \
+             ON CONFLICT (account_id, name) DO UPDATE SET \
+                 source = EXCLUDED.source, is_active = TRUE, updated_at = NOW()",
+        )
+        .bind(Uuid::new_v4())
+        .bind(account_id)
+        .bind(name)
+        .bind(source)
+        .execute(pool)
+        .await
+        .map_err(|e| db_err("upsert sieve script", &email, &e))?;
         Ok(())
     }
 
@@ -269,6 +356,28 @@ impl Provisioner {
             .execute(pool)
             .await
             .map_err(|e| db_err("update dovecrate account active flag", &email, &e))?;
+        if done.rows_affected() == 0 {
+            return Err(MailoxError::NotFound(format!(
+                "dovecrate account {email} does not exist; upsert it first"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Update only the quota of an existing dovecrate account.
+    /// Errors with `NotFound` if the account does not exist.
+    pub async fn set_quota(&self, email: &str, quota_bytes: i64) -> Result<()> {
+        let email = normalize_email(email)?;
+        let Some(pool) = self.pool()? else {
+            tracing::warn!(email = %email, "provisioning disabled: skipping dovecrate set_quota");
+            return Ok(());
+        };
+        let done = sqlx::query("UPDATE accounts SET quota_bytes = $2 WHERE email = $1")
+            .bind(&email)
+            .bind(quota_bytes.max(0))
+            .execute(pool)
+            .await
+            .map_err(|e| db_err("update dovecrate account quota", &email, &e))?;
         if done.rows_affected() == 0 {
             return Err(MailoxError::NotFound(format!(
                 "dovecrate account {email} does not exist; upsert it first"
@@ -406,6 +515,20 @@ impl Provisioner {
                 path.display()
             ),
         })
+    }
+}
+
+/// Reject anything that is not an Argon2 PHC string, so plaintext can
+/// never be synced into dovecrate by a caller mistake.
+fn validate_phc(password_hash: &str) -> Result<()> {
+    if password_hash.starts_with("$argon2") {
+        Ok(())
+    } else {
+        Err(MailoxError::Validation(
+            "dovecrate account sync requires an Argon2 PHC password hash ($argon2...); \
+             plaintext passwords are never synced"
+                .into(),
+        ))
     }
 }
 
@@ -1103,19 +1226,30 @@ bind = "0.0.0.0:8081"
         .is_err());
     }
 
+    async fn disabled_plaintext_check() -> String {
+        Provisioner::disabled()
+            .upsert_account("alice@example.com", "hunter2-hunter2", 1024, true, AccountAccess::default())
+            .await
+            .expect_err("plaintext rejected")
+            .to_string()
+    }
+
     #[tokio::test]
     async fn unconfigured_provisioner_errors_clearly_and_disabled_is_noop() {
         let unconfigured = Provisioner::from_config(&EnginesConfig::default());
         assert!(!unconfigured.is_configured());
         assert!(!unconfigured.is_disabled());
         let err = unconfigured
-            .upsert_account("alice@example.com", "hunter2-hunter2", 1024, true)
+            .upsert_account("alice@example.com", "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA", 1024, true, AccountAccess::default())
             .await
             .expect_err("must not silently succeed");
         assert!(
             err.to_string().contains("MAILOX_DOVECRATE_DATABASE_URL"),
             "{err}"
         );
+        // Plaintext must never be synced, even when unconfigured/disabled.
+        let err = disabled_plaintext_check().await;
+        assert!(err.contains("Argon2 PHC"), "{err}");
         assert!(unconfigured
             .delete_account("alice@example.com")
             .await
@@ -1129,7 +1263,7 @@ bind = "0.0.0.0:8081"
         assert!(disabled.is_disabled());
         assert!(!disabled.is_configured());
         disabled
-            .upsert_account("alice@example.com", "hunter2-hunter2", 1024, true)
+            .upsert_account("alice@example.com", "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA", 1024, true, AccountAccess::default())
             .await
             .expect("disabled noop");
         disabled

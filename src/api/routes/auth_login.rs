@@ -2,8 +2,10 @@
 //! server-side sessions in the `sessions` table, logout, identity, and
 //! password change. API keys remain available for automation.
 
+use std::net::SocketAddr;
+
 use axum::{
-    extract::State,
+    extract::{ConnectInfo, Extension, State},
     http::{header, HeaderMap, StatusCode},
     Json,
 };
@@ -12,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::api::{
-    auth::{extract_token, AuthenticatedAdmin},
+    auth::{client_ip, extract_token, AuthenticatedAdmin},
     error::ApiResult,
     middleware::SESSION_COOKIE_NAME,
     state::AppState,
@@ -51,7 +53,11 @@ fn unauthorized(msg: &str) -> crate::api::error::ApiError {
     MailoxError::Unauthorized(msg.into()).into()
 }
 
-async fn check_totp(state: &AppState, username: &str, code: Option<&str>) -> Result<(), crate::api::error::ApiError> {
+async fn check_totp(
+    state: &AppState,
+    username: &str,
+    code: Option<&str>,
+) -> Result<(), crate::api::error::ApiError> {
     if let Some(enrollment) = state.repo.get_totp(username).await? {
         if enrollment.verified {
             let now = Utc::now().timestamp().max(0) as u64;
@@ -68,6 +74,8 @@ async fn check_totp(state: &AppState, username: &str, code: Option<&str>) -> Res
 
 pub async fn login(
     State(state): State<AppState>,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
     Json(payload): Json<LoginRequest>,
 ) -> ApiResult<(StatusCode, HeaderMap, Json<LoginResponse>)> {
     let username = payload.username.trim().to_ascii_lowercase();
@@ -75,25 +83,59 @@ pub async fn login(
         return Err(unauthorized("username and password required"));
     }
 
+    // Fail2ban enforcement on the panel login path (previously bans only
+    // gated API-key/session auth, so password guessing was unlimited).
+    // Real client IP honors X-Forwarded-For only from trusted proxies.
+    let ip = client_ip(
+        connect_info.map(|info| info.0 .0.ip()),
+        headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()),
+        &state.config.server.trusted_proxy_cidrs,
+    );
+    if let Some(ip) = ip {
+        if let Ok(crate::guard::GuardDecision::Banned { entry }) = state.guard.check_ip(ip).await {
+            state.metrics.inc_auth_failures();
+            return Err(MailoxError::RateLimited(format!(
+                "IP {ip} is temporarily banned until {}",
+                entry.expires_at.to_rfc3339()
+            ))
+            .into());
+        }
+    }
+    let record_failure = |state: AppState, ip: Option<std::net::IpAddr>| async move {
+        state.metrics.inc_auth_failures();
+        if let Some(ip) = ip {
+            let _ = state
+                .guard
+                .record_failure(ip, "panel-login", "invalid username or password")
+                .await;
+        }
+    };
+
     // Admin account first, then mailbox user.
     let (is_admin, role) = if let Some(admin) = state.repo.get_admin(&username).await? {
         if !admin.active || !verify_password(&payload.password, &admin.password_hash)? {
-            state.metrics.inc_auth_failures();
+            record_failure(state.clone(), ip).await;
             return Err(unauthorized("invalid username or password"));
         }
         (true, Some(admin.role))
     } else if let Some(mailbox) = state.repo.get_mailbox(&username).await? {
         if !mailbox.active || !verify_password(&payload.password, &mailbox.password_hash)? {
-            state.metrics.inc_auth_failures();
+            record_failure(state.clone(), ip).await;
             return Err(unauthorized("invalid username or password"));
         }
         (false, None)
     } else {
-        state.metrics.inc_auth_failures();
+        record_failure(state.clone(), ip).await;
         return Err(unauthorized("invalid username or password"));
     };
 
-    check_totp(&state, &username, payload.totp_code.as_deref()).await?;
+    if let Err(err) = check_totp(&state, &username, payload.totp_code.as_deref()).await {
+        record_failure(state.clone(), ip).await;
+        return Err(err);
+    }
+    if let Some(ip) = ip {
+        let _ = state.guard.record_success(ip).await;
+    }
 
     let token = generate_token("mlx_sess_");
     let expires_at = Utc::now() + Duration::days(7);
@@ -115,7 +157,12 @@ pub async fn login(
             actor: username.clone(),
             action: "auth.login".into(),
             target: username.clone(),
-            details: if is_admin { "admin login" } else { "mailbox login" }.into(),
+            details: if is_admin {
+                "admin login"
+            } else {
+                "mailbox login"
+            }
+            .into(),
             created_at: Utc::now(),
         })
         .await;
@@ -170,8 +217,14 @@ fn extract_token_from_headers(headers: &mut HeaderMap) -> Option<String> {
             return Some(v.trim().to_string());
         }
     }
-    if let Some(v) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
-        if let Some(b) = v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")) {
+    if let Some(v) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some(b) = v
+            .strip_prefix("Bearer ")
+            .or_else(|| v.strip_prefix("bearer "))
+        {
             if !b.trim().is_empty() {
                 return Some(b.trim().to_string());
             }
@@ -212,14 +265,13 @@ pub async fn change_password(
     Json(payload): Json<ChangePasswordRequest>,
 ) -> ApiResult<StatusCode> {
     if payload.new_password.len() < 10 {
-        return Err(MailoxError::Validation(
-            "new password must be at least 10 characters".into(),
-        )
-        .into());
+        return Err(
+            MailoxError::Validation("new password must be at least 10 characters".into()).into(),
+        );
     }
     let mut headers = headers;
-    let token = extract_token_from_headers(&mut headers)
-        .ok_or_else(|| unauthorized("login required"))?;
+    let token =
+        extract_token_from_headers(&mut headers).ok_or_else(|| unauthorized("login required"))?;
     let session = state
         .repo
         .find_session_by_hash(&hash_token(&token))
@@ -251,10 +303,10 @@ pub async fn change_password(
             .repo
             .update_mailbox_password(&session.username, &new_hash)
             .await?;
-        // dovecrate compares plaintext; keep its account in sync.
+        // Copy the new Argon2 PHC to dovecrate (never plaintext).
         if let Err(err) = state
             .provisioner
-            .set_password(&session.username, &payload.new_password)
+            .set_password_hash(&session.username, &new_hash)
             .await
         {
             tracing::error!(user = %session.username, %err, "dovecrate password sync failed");
