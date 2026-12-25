@@ -22,7 +22,6 @@ use mailox::db::InMemoryRepository;
 use mailox::guard::{BruteForceGuard, InMemoryGuardStore};
 use mailox::scheduler::{HealthWatchdog, MetricsRegistry};
 use mailox::tls::{AcmeChallengeStore, DynamicSniResolver};
-use rand::rngs::OsRng;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
@@ -549,38 +548,6 @@ async fn two_factor_totp_and_webauthn_lifecycle_works() {
 
     // WebAuthn register + auth: real ceremony (none attestation, Ed25519
     // COSE key, signed authenticatorData||SHA256(clientDataJSON)).
-    fn cbor_head(major: u8, arg: u64) -> Vec<u8> {
-        if arg < 24 {
-            vec![(major << 5) | arg as u8]
-        } else {
-            vec![(major << 5) | 24, arg as u8]
-        }
-    }
-    fn cbor_int(v: i64) -> Vec<u8> {
-        if v >= 0 {
-            cbor_head(0, v as u64)
-        } else {
-            cbor_head(1, (-1 - v) as u64)
-        }
-    }
-    fn cbor_bytes(b: &[u8]) -> Vec<u8> {
-        let mut v = cbor_head(2, b.len() as u64);
-        v.extend_from_slice(b);
-        v
-    }
-    fn cbor_text(t: &str) -> Vec<u8> {
-        let mut v = cbor_head(3, t.len() as u64);
-        v.extend_from_slice(t.as_bytes());
-        v
-    }
-    fn cbor_map(entries: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
-        let mut v = cbor_head(5, entries.len() as u64);
-        for (k, val) in entries {
-            v.extend_from_slice(k);
-            v.extend_from_slice(val);
-        }
-        v
-    }
     let reg_start = app
         .clone()
         .oneshot(api_req(
@@ -597,8 +564,8 @@ async fn two_factor_totp_and_webauthn_lifecycle_works() {
         .unwrap()
         .to_string();
 
-    let sk = SigningKey::generate(&mut OsRng);
-    let cose = cbor_map(&[
+    let sk = SigningKey::from_bytes(&[7u8; 32]);
+    let cose_key = cbor_map(&[
         (cbor_int(1), cbor_int(1)),
         (cbor_int(3), cbor_int(-8)),
         (cbor_int(-1), cbor_int(6)),
@@ -611,7 +578,7 @@ async fn two_factor_totp_and_webauthn_lifecycle_works() {
     auth_data.extend_from_slice(&[0u8; 16]);
     auth_data.extend_from_slice(&(cred_id.len() as u16).to_be_bytes());
     auth_data.extend_from_slice(&cred_id);
-    auth_data.extend_from_slice(&cose);
+    auth_data.extend_from_slice(&cose_key);
     let att_obj = cbor_map(&[
         (cbor_text("fmt"), cbor_text("none")),
         (cbor_text("attStmt"), cbor_map(&[])),
@@ -1170,4 +1137,37 @@ async fn admin_console_and_webmail_jmap_dav_ui_work() {
         .as_str()
         .unwrap()
         .contains("/dav/calendars/"));
+}
+
+fn cbor_head(major: u8, arg: u64) -> Vec<u8> {
+    if arg < 24 {
+        vec![(major << 5) | arg as u8]
+    } else {
+        vec![(major << 5) | 0x18, arg as u8]
+    }
+}
+fn cbor_int(v: i64) -> Vec<u8> {
+    if v >= 0 {
+        cbor_head(0, v as u64)
+    } else {
+        cbor_head(1, (-1 - v) as u64)
+    }
+}
+fn cbor_bytes(b: &[u8]) -> Vec<u8> {
+    let mut v = cbor_head(2, b.len() as u64);
+    v.extend_from_slice(b);
+    v
+}
+fn cbor_text(t: &str) -> Vec<u8> {
+    let mut v = cbor_head(3, t.len() as u64);
+    v.extend_from_slice(t.as_bytes());
+    v
+}
+fn cbor_map(entries: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
+    let mut v = cbor_head(5, entries.len() as u64);
+    for (k, val) in entries {
+        v.extend_from_slice(k);
+        v.extend_from_slice(val);
+    }
+    v
 }

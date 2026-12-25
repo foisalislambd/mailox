@@ -216,23 +216,25 @@ async fn full_multi_engine_orchestration_e2e() {
         .route("/health", get(|| async { (StatusCode::OK, "ok") }))
         .route(
             "/admin/principals",
-            post(move |headers: axum::http::HeaderMap, Json(payload): Json<Value>| {
-                let dp_ref = dp_ref.clone();
-                async move {
-                    // Wave-2 davbay contract: service token + Argon2 PHC copy.
-                    assert_eq!(
-                        headers.get("x-service-token").and_then(|v| v.to_str().ok()),
-                        Some("e2e-davbay-token")
-                    );
-                    assert!(payload["password_hash"]
-                        .as_str()
-                        .is_some_and(|h| h.starts_with("$argon2")));
-                    if let Some(user) = payload["username"].as_str() {
-                        dp_ref.lock().unwrap().push(user.to_string());
+            post(
+                move |headers: axum::http::HeaderMap, Json(payload): Json<Value>| {
+                    let dp_ref = dp_ref.clone();
+                    async move {
+                        // Wave-2 davbay contract: service token + Argon2 PHC copy.
+                        assert_eq!(
+                            headers.get("x-service-token").and_then(|v| v.to_str().ok()),
+                            Some("e2e-davbay-token")
+                        );
+                        assert!(payload["password_hash"]
+                            .as_str()
+                            .is_some_and(|h| h.starts_with("$argon2")));
+                        if let Some(user) = payload["username"].as_str() {
+                            dp_ref.lock().unwrap().push(user.to_string());
+                        }
+                        StatusCode::CREATED
                     }
-                    StatusCode::CREATED
-                }
-            }),
+                },
+            ),
         )
         .route(
             "/dav/principals/{user}/",

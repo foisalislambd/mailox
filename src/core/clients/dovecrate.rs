@@ -151,15 +151,14 @@ impl DovecrateClient {
                 }
             }
         }
-        let resp =
-            request
-                .json(body)
-                .send()
-                .await
-                .map_err(|e| MailoxError::Engine {
-                    engine: "dovecrate".into(),
-                    message: format!("JMAP request failed: {e}"),
-                })?;
+        let resp = request
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| MailoxError::Engine {
+                engine: "dovecrate".into(),
+                message: format!("JMAP request failed: {e}"),
+            })?;
         if !resp.status().is_success() {
             return Err(MailoxError::Engine {
                 engine: "dovecrate".into(),
@@ -247,7 +246,12 @@ impl MailStoreEngine for DovecrateClient {
     /// settable over JMAP and is applied via the account row instead.
     /// JMAP-level errors inside an HTTP 200 response are returned as
     /// errors, not swallowed.
-    async fn provision_mailbox(&self, email: &str, _quota_bytes: i64, password: Option<&str>) -> Result<()> {
+    async fn provision_mailbox(
+        &self,
+        email: &str,
+        _quota_bytes: i64,
+        password: Option<&str>,
+    ) -> Result<()> {
         let payload = serde_json::json!({
             "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
             "methodCalls": [

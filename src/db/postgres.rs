@@ -5,14 +5,13 @@ use crate::core::{
     config::DatabaseConfig,
     models::{
         validate_domain_name, validate_local_part, AdminRole, AdminUser, Alias, ApiKey,
-        AppPassword, AuditLogEntry, BccMap, BccType, CreateAlias, CreateDomain,
-        CreateDomainAlias, CreateMailbox, CreateSieveFilter, DkimAlgorithm, DkimKey, Domain,
-        DomainAlias, ForwardingHost, Mailbox, MailboxForwarding, MtaStsMode, MtaStsPolicy,
-        OAuth2AuthCode, OAuth2Client, OAuth2Token, QuarantineItem, RateLimitRule, RecipientMap,
-        RelayHost, Session, SieveFilter, SpamPolicy, SpamPolicyKind, TlsPolicy, TlsPolicyMode,
-        TotpEnrollment, TransportMap, UpdateAlias, UpdateDomain, UpdateDomainAlias,
-        UpdateMailbox, UpdateSieveFilter, UpsertForwarding, UpsertVacation, VacationSettings,
-        WebAuthnCredential,
+        AppPassword, AuditLogEntry, BccMap, BccType, CreateAlias, CreateDomain, CreateDomainAlias,
+        CreateMailbox, CreateSieveFilter, DkimAlgorithm, DkimKey, Domain, DomainAlias,
+        ForwardingHost, Mailbox, MailboxForwarding, MtaStsMode, MtaStsPolicy, OAuth2AuthCode,
+        OAuth2Client, OAuth2Token, QuarantineItem, RateLimitRule, RecipientMap, RelayHost, Session,
+        SieveFilter, SpamPolicy, SpamPolicyKind, TlsPolicy, TlsPolicyMode, TotpEnrollment,
+        TransportMap, UpdateAlias, UpdateDomain, UpdateDomainAlias, UpdateMailbox,
+        UpdateSieveFilter, UpsertForwarding, UpsertVacation, VacationSettings, WebAuthnCredential,
     },
     MailoxError, Result,
 };
@@ -645,13 +644,12 @@ impl MailoxRepository for PgRepository {
     }
 
     async fn purge_expired_aliases(&self, now: DateTime<Utc>) -> Result<u64> {
-        let res = sqlx::query(
-            "DELETE FROM aliases WHERE expires_at IS NOT NULL AND expires_at <= $1",
-        )
-        .bind(now)
-        .execute(&self.pool)
-        .await
-        .map_err(map_db_err)?;
+        let res =
+            sqlx::query("DELETE FROM aliases WHERE expires_at IS NOT NULL AND expires_at <= $1")
+                .bind(now)
+                .execute(&self.pool)
+                .await
+                .map_err(map_db_err)?;
         Ok(res.rows_affected())
     }
 
@@ -713,16 +711,36 @@ impl MailoxRepository for PgRepository {
         let Some(mut f) = existing else {
             return Ok(None);
         };
-        if let Some(v) = input.name { f.name = v; }
-        if let Some(v) = input.priority { f.priority = v; }
-        if let Some(v) = input.active { f.active = v; }
-        if let Some(v) = input.match_field { f.match_field = v; }
-        if let Some(v) = input.match_header { f.match_header = v; }
-        if let Some(v) = input.match_type { f.match_type = v; }
-        if let Some(v) = input.match_value { f.match_value = v; }
-        if let Some(v) = input.action_type { f.action_type = v; }
-        if let Some(v) = input.action_value { f.action_value = v; }
-        if let Some(v) = input.stop { f.stop = v; }
+        if let Some(v) = input.name {
+            f.name = v;
+        }
+        if let Some(v) = input.priority {
+            f.priority = v;
+        }
+        if let Some(v) = input.active {
+            f.active = v;
+        }
+        if let Some(v) = input.match_field {
+            f.match_field = v;
+        }
+        if let Some(v) = input.match_header {
+            f.match_header = v;
+        }
+        if let Some(v) = input.match_type {
+            f.match_type = v;
+        }
+        if let Some(v) = input.match_value {
+            f.match_value = v;
+        }
+        if let Some(v) = input.action_type {
+            f.action_type = v;
+        }
+        if let Some(v) = input.action_value {
+            f.action_value = v;
+        }
+        if let Some(v) = input.stop {
+            f.stop = v;
+        }
         let row = sqlx::query(
             "UPDATE sieve_filters SET name=$3, priority=$4, active=$5,
                 match_field=$6, match_header=$7, match_type=$8, match_value=$9,
@@ -749,13 +767,12 @@ impl MailoxRepository for PgRepository {
 
     async fn delete_sieve_filter(&self, mailbox: &str, id: Uuid) -> Result<bool> {
         let key = mailbox.trim().to_ascii_lowercase();
-        let res =
-            sqlx::query("DELETE FROM sieve_filters WHERE id = $1 AND mailbox_username = $2")
-                .bind(id)
-                .bind(&key)
-                .execute(&self.pool)
-                .await
-                .map_err(map_db_err)?;
+        let res = sqlx::query("DELETE FROM sieve_filters WHERE id = $1 AND mailbox_username = $2")
+            .bind(id)
+            .bind(&key)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db_err)?;
         Ok(res.rows_affected() > 0)
     }
 
@@ -819,11 +836,10 @@ impl MailoxRepository for PgRepository {
     }
 
     async fn list_forwarding(&self) -> Result<Vec<MailboxForwarding>> {
-        let rows =
-            sqlx::query("SELECT * FROM mailbox_forwarding ORDER BY mailbox_username")
-                .fetch_all(&self.pool)
-                .await
-                .map_err(map_db_err)?;
+        let rows = sqlx::query("SELECT * FROM mailbox_forwarding ORDER BY mailbox_username")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_db_err)?;
         Ok(rows.iter().map(row_to_forwarding).collect())
     }
 

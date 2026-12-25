@@ -3,7 +3,6 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
 use chrono::Utc;
 use ed25519_dalek::{Signer, SigningKey};
-use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -19,7 +18,7 @@ pub struct OidcKeyMaterial {
 impl OidcKeyMaterial {
     /// Generate a fresh Ed25519 OIDC signing keypair.
     pub fn generate() -> Self {
-        let signing_key = SigningKey::generate(&mut OsRng);
+        let signing_key = SigningKey::generate(&mut rsa::rand_core::UnwrapErr(getrandom::SysRng));
         let digest = Sha256::digest(signing_key.verifying_key().as_bytes());
         let kid = hex::encode(&digest[..8]);
         Self { kid, signing_key }

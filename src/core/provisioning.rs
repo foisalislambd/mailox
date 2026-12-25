@@ -102,7 +102,13 @@ pub struct AccountAccess {
 
 impl Default for AccountAccess {
     fn default() -> Self {
-        Self { imap: true, pop3: true, sieve: true, dav: true, jmap: true }
+        Self {
+            imap: true,
+            pop3: true,
+            sieve: true,
+            dav: true,
+            jmap: true,
+        }
     }
 }
 
@@ -306,12 +312,11 @@ impl Provisioner {
             tracing::warn!(email = %email, "provisioning disabled: skipping sieve script push");
             return Ok(());
         };
-        let account: Option<(Uuid,)> =
-            sqlx::query_as("SELECT id FROM accounts WHERE email = $1")
-                .bind(&email)
-                .fetch_optional(pool)
-                .await
-                .map_err(|e| db_err("look up dovecrate account for sieve", &email, &e))?;
+        let account: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM accounts WHERE email = $1")
+            .bind(&email)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| db_err("look up dovecrate account for sieve", &email, &e))?;
         let Some((account_id,)) = account else {
             return Err(MailoxError::NotFound(format!(
                 "dovecrate account {email} does not exist; cannot push sieve script"
@@ -505,7 +510,7 @@ impl Provisioner {
         let path = &self.cfg.engine_restart_file;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
-                .map_err(|e| engine_err("create restart file dir", e))?;
+                .map_err(|e| engine_err("create restart file dir", &e))?;
         }
         let stamp = format!("{}\n", chrono::Utc::now().to_rfc3339());
         std::fs::write(path, stamp).map_err(|e| MailoxError::Engine {
@@ -568,7 +573,7 @@ fn db_err(action: &str, email: &str, e: &sqlx::Error) -> MailoxError {
     }
 }
 
-fn engine_err(action: &str, e: std::io::Error) -> MailoxError {
+fn engine_err(action: &str, e: &std::io::Error) -> MailoxError {
     MailoxError::Engine {
         engine: "provisioning".into(),
         message: format!("failed to {action}: {e}"),
@@ -617,7 +622,9 @@ pub fn convert_dkim_private_key(
                     .collect::<Vec<_>>()
                     .join("");
                 let der = B64.decode(&b64).map_err(|e| {
-                    MailoxError::Validation(format!("stored Ed25519 DKIM key is not valid base64: {e}"))
+                    MailoxError::Validation(format!(
+                        "stored Ed25519 DKIM key is not valid base64: {e}"
+                    ))
                 })?;
                 if der.len() < 32 {
                     return Err(MailoxError::Validation(
@@ -661,26 +668,6 @@ pub fn convert_dkim_private_key(
     }
 }
 
-/// PKCS#8 DER for Ed25519 is a fixed 16-byte prefix plus the 32-byte seed
-/// (RFC 8410): `302e020100300506032b657004220420 || seed`.
-fn ed25519_seed_to_pkcs8_pem(seed: &[u8]) -> String {
-    const PREFIX: [u8; 16] = [
-        0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
-        0x20,
-    ];
-    let mut der = Vec::with_capacity(PREFIX.len() + seed.len());
-    der.extend_from_slice(&PREFIX);
-    der.extend_from_slice(seed);
-    let b64 = B64.encode(&der);
-    let mut pem = String::from("-----BEGIN PRIVATE KEY-----\n");
-    for chunk in b64.as_bytes().chunks(64) {
-        pem.push_str(std::str::from_utf8(chunk).expect("base64 is ascii"));
-        pem.push('\n');
-    }
-    pem.push_str("-----END PRIVATE KEY-----\n");
-    pem
-}
-
 /// Free-function form of [`Provisioner::export_dkim_key`] for callers that
 /// manage their own directory. Writes atomically, mode 0600 on Unix.
 pub fn export_dkim_key_to(
@@ -703,7 +690,7 @@ pub fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     let parent = path.parent().ok_or_else(|| {
         MailoxError::Validation(format!("path {} has no parent directory", path.display()))
     })?;
-    std::fs::create_dir_all(parent).map_err(|e| engine_err("create parent directory", e))?;
+    std::fs::create_dir_all(parent).map_err(|e| engine_err("create parent directory", &e))?;
     let filename = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -723,13 +710,13 @@ pub fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     };
     if let Err(e) = write_tmp() {
         let _ = std::fs::remove_file(&tmp);
-        return Err(engine_err(&format!("write {}", tmp.display()), e));
+        return Err(engine_err(&format!("write {}", tmp.display()), &e));
     }
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         engine_err(
             &format!("rename {} to {}", tmp.display(), path.display()),
-            e,
+            &e,
         )
     })?;
     #[cfg(unix)]
@@ -1175,7 +1162,10 @@ bind = "0.0.0.0:8081"
             B64.encode(seed)
         );
         let out = convert_dkim_private_key(&legacy, DkimAlgorithm::Ed25519).expect("convert");
-        assert_eq!(String::from_utf8(out).expect("utf8"), format!("{}\n", B64.encode(seed)));
+        assert_eq!(
+            String::from_utf8(out).expect("utf8"),
+            format!("{}\n", B64.encode(seed))
+        );
     }
 
     #[test]
@@ -1228,7 +1218,13 @@ bind = "0.0.0.0:8081"
 
     async fn disabled_plaintext_check() -> String {
         Provisioner::disabled()
-            .upsert_account("alice@example.com", "hunter2-hunter2", 1024, true, AccountAccess::default())
+            .upsert_account(
+                "alice@example.com",
+                "hunter2-hunter2",
+                1024,
+                true,
+                AccountAccess::default(),
+            )
             .await
             .expect_err("plaintext rejected")
             .to_string()
@@ -1240,7 +1236,13 @@ bind = "0.0.0.0:8081"
         assert!(!unconfigured.is_configured());
         assert!(!unconfigured.is_disabled());
         let err = unconfigured
-            .upsert_account("alice@example.com", "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA", 1024, true, AccountAccess::default())
+            .upsert_account(
+                "alice@example.com",
+                "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA",
+                1024,
+                true,
+                AccountAccess::default(),
+            )
             .await
             .expect_err("must not silently succeed");
         assert!(
@@ -1263,7 +1265,13 @@ bind = "0.0.0.0:8081"
         assert!(disabled.is_disabled());
         assert!(!disabled.is_configured());
         disabled
-            .upsert_account("alice@example.com", "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA", 1024, true, AccountAccess::default())
+            .upsert_account(
+                "alice@example.com",
+                "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA",
+                1024,
+                true,
+                AccountAccess::default(),
+            )
             .await
             .expect("disabled noop");
         disabled
@@ -1284,11 +1292,13 @@ bind = "0.0.0.0:8081"
         let restart_path = tmp.path().join(".restart-engines");
         std::fs::write(&template_path, TEMPLATE).expect("template");
 
-        let mut cfg = EnginesConfig::default();
-        cfg.mxwire_template_path = template_path;
-        cfg.mxwire_config_path = config_path.clone();
-        cfg.engine_restart_file = restart_path.clone();
-        cfg.dkim_dir = tmp.path().join("dkim");
+        let cfg = EnginesConfig {
+            mxwire_template_path: template_path,
+            mxwire_config_path: config_path.clone(),
+            engine_restart_file: restart_path.clone(),
+            dkim_dir: tmp.path().join("dkim"),
+            ..EnginesConfig::default()
+        };
         let provisioner = Provisioner::from_config(&cfg);
 
         let outcome = provisioner.sync_mxwire(&sample_state()).expect("sync");

@@ -64,8 +64,7 @@ pub fn effective_settings(
             .unwrap_or(cfg.mta_sts.default_max_age),
         tls_rpt_local_part: get("tls_rpt_local_part").unwrap_or_else(|| "tlsrpt".into()),
         backup_enabled: get("backup_enabled")
-            .map(|v| v == "true")
-            .unwrap_or(cfg.maintenance.backup_enabled),
+            .map_or(cfg.maintenance.backup_enabled, |v| v == "true"),
         backup_retention_count: get("backup_retention_count")
             .and_then(|v| v.parse().ok())
             .unwrap_or(cfg.maintenance.backup_retention_count),

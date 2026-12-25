@@ -71,7 +71,12 @@ pub trait SmtpEngine: Send + Sync {
 pub trait MailStoreEngine: Send + Sync {
     fn name(&self) -> &'static str;
     async fn health(&self) -> ServiceHealth;
-    async fn provision_mailbox(&self, email: &str, quota_bytes: i64, password: Option<&str>) -> Result<()>;
+    async fn provision_mailbox(
+        &self,
+        email: &str,
+        quota_bytes: i64,
+        password: Option<&str>,
+    ) -> Result<()>;
     async fn delete_mailbox(&self, email: &str) -> Result<()>;
     async fn mailbox_usage_bytes(&self, email: &str) -> Result<i64>;
     async fn deliver_lmtp(&self, recipient: &str, raw_message: &[u8]) -> Result<()>;
@@ -278,7 +283,12 @@ impl MailStoreEngine for LocalMailStoreEngine {
         }
     }
 
-    async fn provision_mailbox(&self, _email: &str, _quota_bytes: i64, _password: Option<&str>) -> Result<()> {
+    async fn provision_mailbox(
+        &self,
+        _email: &str,
+        _quota_bytes: i64,
+        _password: Option<&str>,
+    ) -> Result<()> {
         Ok(())
     }
 

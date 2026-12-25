@@ -492,6 +492,42 @@ async fn run_doctor(cfg: &MailoxConfig) -> Result<()> {
     Ok(())
 }
 
+/// First-boot: create the super-admin account from MAILOX_ADMIN_EMAIL /
+/// MAILOX_ADMIN_PASSWORD when no admin exists yet, so panel login works
+/// out of the box (Mailcow-style) instead of API-key-only access.
+async fn seed_bootstrap_admin(cfg: &MailoxConfig, repo: &Arc<dyn MailoxRepository>) {
+    let Some(password) = cfg.server.admin_password.clone() else {
+        return;
+    };
+    match repo.list_admins().await {
+        Ok(admins) if admins.is_empty() => {
+            let username = cfg.server.admin_email.trim().to_ascii_lowercase();
+            match hash_password(&password) {
+                Ok(password_hash) => {
+                    let admin = mailox::core::models::AdminUser {
+                        username: username.clone(),
+                        password_hash,
+                        role: mailox::core::models::AdminRole::SuperAdmin,
+                        allowed_domains: Vec::new(),
+                        acl_permissions: Vec::new(),
+                        active: true,
+                        created_at: Utc::now(),
+                    };
+                    match repo.upsert_admin(admin).await {
+                        Ok(_) => {
+                            info!(admin = %username, "seeded bootstrap super-admin from environment");
+                        }
+                        Err(e) => warn!(error = %e, "failed to seed bootstrap admin"),
+                    }
+                }
+                Err(e) => warn!(error = %e, "failed to hash bootstrap admin password"),
+            }
+        }
+        Ok(_) => {}
+        Err(e) => warn!(error = %e, "could not list admins for bootstrap seeding"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,41 +594,5 @@ mod tests {
             .await
             .expect("get")
             .is_some());
-    }
-}
-
-/// First-boot: create the super-admin account from MAILOX_ADMIN_EMAIL /
-/// MAILOX_ADMIN_PASSWORD when no admin exists yet, so panel login works
-/// out of the box (Mailcow-style) instead of API-key-only access.
-async fn seed_bootstrap_admin(cfg: &MailoxConfig, repo: &Arc<dyn MailoxRepository>) {
-    let Some(password) = cfg.server.admin_password.clone() else {
-        return;
-    };
-    match repo.list_admins().await {
-        Ok(admins) if admins.is_empty() => {
-            let username = cfg.server.admin_email.trim().to_ascii_lowercase();
-            match hash_password(&password) {
-                Ok(password_hash) => {
-                    let admin = mailox::core::models::AdminUser {
-                        username: username.clone(),
-                        password_hash,
-                        role: mailox::core::models::AdminRole::SuperAdmin,
-                        allowed_domains: Vec::new(),
-                        acl_permissions: Vec::new(),
-                        active: true,
-                        created_at: Utc::now(),
-                    };
-                    match repo.upsert_admin(admin).await {
-                        Ok(_) => {
-                            info!(admin = %username, "seeded bootstrap super-admin from environment")
-                        }
-                        Err(e) => warn!(error = %e, "failed to seed bootstrap admin"),
-                    }
-                }
-                Err(e) => warn!(error = %e, "failed to hash bootstrap admin password"),
-            }
-        }
-        Ok(_) => {}
-        Err(e) => warn!(error = %e, "could not list admins for bootstrap seeding"),
     }
 }

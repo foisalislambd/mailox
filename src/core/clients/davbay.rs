@@ -123,13 +123,10 @@ impl DavEngine for DavBayClient {
         if let Some(token) = &self.service_token {
             req = req.header("X-Service-Token", token);
         }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| MailoxError::Engine {
-                engine: "davbay".into(),
-                message: format!("DELETE principal failed: {e}"),
-            })?;
+        let resp = req.send().await.map_err(|e| MailoxError::Engine {
+            engine: "davbay".into(),
+            message: format!("DELETE principal failed: {e}"),
+        })?;
         if !resp.status().is_success() && resp.status().as_u16() != 404 {
             return Err(MailoxError::Engine {
                 engine: "davbay".into(),

@@ -128,7 +128,7 @@ pub async fn put_active_script(
         .await?;
         // Some servers answer with a continuation challenge first.
         let mut resp = read_response(&mut reader).await?;
-        if resp.last().is_some_and(|l| l.is_empty()) {
+        if resp.last().is_some_and(std::string::String::is_empty) {
             send(&mut writer, b"\r\n").await?;
             resp = read_response(&mut reader).await?;
         }

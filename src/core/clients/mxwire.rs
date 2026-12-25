@@ -133,12 +133,20 @@ impl MxWireClient {
     /// `queue/body/{id}.eml`; older flat `queue/{id}.json` is still read.
     fn meta_dir(&self) -> PathBuf {
         let d = self.queue_dir.join("meta");
-        if d.is_dir() { d } else { self.queue_dir.clone() }
+        if d.is_dir() {
+            d
+        } else {
+            self.queue_dir.clone()
+        }
     }
 
     fn body_dir(&self) -> PathBuf {
         let d = self.queue_dir.join("body");
-        if d.is_dir() { d } else { self.queue_dir.clone() }
+        if d.is_dir() {
+            d
+        } else {
+            self.queue_dir.clone()
+        }
     }
 
     /// Parse one mxwire meta file. `held` is derived from mxwire's
@@ -410,11 +418,19 @@ impl SmtpEngine for MxWireClient {
             if path.extension().and_then(|s| s.to_str()) != Some("json") {
                 continue;
             }
-            let Some(id) = path.file_stem().and_then(|x| x.to_str()).map(str::to_string) else {
+            let Some(id) = path
+                .file_stem()
+                .and_then(|x| x.to_str())
+                .map(str::to_string)
+            else {
                 continue;
             };
-            let Ok(raw) = fs::read_to_string(&path) else { continue };
-            let Some(msg) = Self::parse_queue_meta(&raw) else { continue };
+            let Ok(raw) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let Some(msg) = Self::parse_queue_meta(&raw) else {
+                continue;
+            };
             if msg.held {
                 continue;
             }

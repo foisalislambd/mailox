@@ -4,8 +4,7 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use chrono::Utc;
 use ed25519_dalek::SigningKey;
 use pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding};
-use rand::rngs::OsRng;
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use uuid::Uuid;
 
 use crate::core::{
@@ -45,7 +44,7 @@ pub fn generate_ed25519_dkim_key(domain: &str, selector: &str) -> Result<DkimKey
     let normalized_domain = validate_domain_name(domain)?;
     let normalized_selector = normalize_selector(selector)?;
 
-    let signing_key = SigningKey::generate(&mut OsRng);
+    let signing_key = SigningKey::generate(&mut rsa::rand_core::UnwrapErr(getrandom::SysRng));
     let verifying_key = signing_key.verifying_key();
 
     let priv_b64 = B64.encode(signing_key.to_bytes());
@@ -82,7 +81,7 @@ pub fn generate_rsa_dkim_key(domain: &str, selector: &str, bits: usize) -> Resul
     let normalized_domain = validate_domain_name(domain)?;
     let normalized_selector = normalize_selector(selector)?;
 
-    let private_key = RsaPrivateKey::new(&mut OsRng, bits)
+    let private_key = PrivateKey::new(&mut getrandom::SysRng, bits)
         .map_err(|e| MailoxError::Internal(format!("RSA-{bits} keygen failed: {e}")))?;
     let public_key = private_key.to_public_key();
 

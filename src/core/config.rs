@@ -576,7 +576,10 @@ impl MailoxConfig {
         // compose .env value feeds both mailox and the engine container.
         for (names, slot) in [
             (
-                ["MAILOX_DOVECRATE_JMAP_SERVICE_SECRET", "DOVECRATE_JMAP_SERVICE_SECRET"],
+                [
+                    "MAILOX_DOVECRATE_JMAP_SERVICE_SECRET",
+                    "DOVECRATE_JMAP_SERVICE_SECRET",
+                ],
                 &mut self.engines.dovecrate_jmap_service_secret,
             ),
             (

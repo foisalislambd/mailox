@@ -104,10 +104,14 @@ impl SpamEngine for MxShieldClient {
             req = req.header("Rcpt", first_rcpt);
         }
 
-        let resp = self.auth(req).send().await.map_err(|e| MailoxError::Engine {
-            engine: "mxshield".into(),
-            message: format!("POST /checkv2 failed: {e}"),
-        })?;
+        let resp = self
+            .auth(req)
+            .send()
+            .await
+            .map_err(|e| MailoxError::Engine {
+                engine: "mxshield".into(),
+                message: format!("POST /checkv2 failed: {e}"),
+            })?;
         if !resp.status().is_success() {
             return Err(MailoxError::Engine {
                 engine: "mxshield".into(),

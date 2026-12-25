@@ -123,7 +123,13 @@ pub async fn update_domain(
         Some(warning) => format!("updated domain; WARNING: {warning}"),
         None => "updated domain".to_string(),
     };
-    append_audit_log_logged(&state, &admin.username, "domain.update", &updated.domain, details)
-        .await;
+    append_audit_log_logged(
+        &state,
+        &admin.username,
+        "domain.update",
+        &updated.domain,
+        details,
+    )
+    .await;
     Ok(Json(updated))
 }
