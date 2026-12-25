@@ -1,0 +1,27 @@
+# Anti-spam
+
+mxshield scores inbound mail in the SMTP path; mxwire enforces the verdict (accept, reject, quarantine, junk-folder filing).
+
+## What is checked
+
+- SPF, DKIM, DMARC (including `p=reject` enforcement) and ARC verification
+- DNS blocklists (fail-open: a DNS error never blocks mail by itself)
+- Greylisting for unknown senders
+- Bayes classifier with persistent training data
+- MIME/macro and attachment checks; GTUBE test pattern detection
+- Optional ClamAV antivirus (`--profile clamav` in Compose)
+
+## Quarantine
+
+Mail over the quarantine threshold is held instead of delivered. In the panel you can inspect score/reason, release it to the inbox, delete it, or train the classifier (learn spam / learn ham). Users marking mail as junk in webmail/IMAP also trains Bayes.
+
+## Tuning
+
+- Start with the shipped thresholds; watch the quarantine for a week before tightening.
+- Allowlist/blocklist per domain or globally in the panel spam policy.
+- If legitimate mail is quarantined, check its authentication first (SPF/DKIM alignment) — that is the most common cause, on both sides.
+- Keep your own outbound clean: correct SPF/DKIM/DMARC/PTR, no open relay (submission always requires auth), rate limits on.
+
+## Test it
+
+Send the GTUBE string in a mail body from outside — it must be rejected/quarantined. Send from a Gmail/Outlook account and confirm normal delivery with passing authentication.
