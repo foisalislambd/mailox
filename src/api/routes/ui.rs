@@ -888,7 +888,7 @@ fn encode_path_segment(s: &str) -> String {
     for &b in s.as_bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b':' | b'@' => {
-                out.push(b as char)
+                out.push(b as char);
             }
             _ => out.push_str(&format!("%{b:02X}")),
         }
@@ -1004,9 +1004,8 @@ pub async fn webmail_upload(State(state): State<AppState>, req: Request) -> Resp
             return attachment_too_large();
         }
     }
-    let bytes = match axum::body::to_bytes(body, WEBMAIL_UPLOAD_MAX_BYTES).await {
-        Ok(bytes) => bytes,
-        Err(_) => return attachment_too_large(),
+    let Ok(bytes) = axum::body::to_bytes(body, WEBMAIL_UPLOAD_MAX_BYTES).await else {
+        return attachment_too_large();
     };
     let content_type = parts
         .headers
@@ -1143,7 +1142,7 @@ pub async fn webmail_download(
         .unwrap_or("application/octet-stream")
         .to_string();
     let content_length = resp.content_length();
-    let want_inline = matches!(query.inline.as_deref(), Some("1") | Some("true"));
+    let want_inline = matches!(query.inline.as_deref(), Some("1" | "true"));
     let disposition_kind = if want_inline && content_type.to_ascii_lowercase().starts_with("image/")
     {
         "inline"
