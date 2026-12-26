@@ -1,7 +1,7 @@
 /**
  * Shared easy-use admin building blocks: copy buttons, empty states,
  * generated-password field, share summary and client-setup panel.
- * Existing ZenPanel tokens only (var(--…), mx-btn / mx-input / mx-label).
+ * Existing tokens only (var(--…), mx-btn / mx-input / mx-label).
  */
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, Copy, Eye, EyeOff, RefreshCw } from "lucide-react";

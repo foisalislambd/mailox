@@ -10,7 +10,7 @@ import {
 /**
  * Persistent "viewing as" strip shown across the whole shell (webmail,
  * calendar, contacts, admin) while an admin impersonates a mailbox.
- * Amber on purpose: it must never blend into the normal ZenPanel chrome,
+ * Amber on purpose: it must never blend into the normal chrome,
  * so nobody mistakes the mailbox view for their own account.
  */
 export function ImpersonationBanner({

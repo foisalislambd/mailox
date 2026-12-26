@@ -192,7 +192,7 @@ export function CommandPalette({
           { id: "create-domain", group: "Create", label: "Create domain", keywords: "new add domain setup wizard", icon: Plus, action: () => openCreate("domain") },
           { id: "setup-wizard", group: "Create", label: "Setup wizard — set up mail", keywords: "setup wizard onboarding get started dns records mx spf dkim dmarc", icon: Wand2, action: () => openCreate("setup") },
           { id: "dns-setup", group: "Create", label: "Check DNS setup", keywords: "dns setup wizard records mx spf dkim dmarc ptr verify", icon: Network, action: () => onNavigate("/admin/dns") },
-          { id: "admin-overview", group: "Admin", label: "Overview", keywords: "dashboard home stats", icon: Activity, action: () => onNavigate("/admin/overview") },
+          { id: "admin-overview", group: "Admin", label: "Dashboard", keywords: "dashboard home stats", icon: Activity, action: () => onNavigate("/admin/overview") },
           { id: "admin-queue", group: "Admin", label: "Queue", hint: `${store.mailq.length} queued`, keywords: "mailq deferred pending delivery", icon: Inbox, action: () => onNavigate("/admin/queue") },
           { id: "admin-quarantine", group: "Admin", label: "Quarantine", hint: `${store.quarantine.length} held`, keywords: "spam virus held release", icon: ShieldAlert, action: () => onNavigate("/admin/quarantine") },
           { id: "admin-logs", group: "Admin", label: "Logs", keywords: "audit history events", icon: FileText, action: () => onNavigate("/admin/logs") },
@@ -201,7 +201,7 @@ export function CommandPalette({
           { id: "admin-mailboxes", group: "Admin", label: "Mailboxes", hint: `${store.mailboxes.length} accounts`, keywords: "users accounts password quota", icon: Users, action: () => onNavigate("/admin/mailboxes") },
           { id: "admin-aliases", group: "Admin", label: "Aliases", hint: `${store.aliases.length} rules`, keywords: "forward redirect catch-all", icon: Route, action: () => onNavigate("/admin/aliases") },
           { id: "admin-routing", group: "Admin", label: "Routing", keywords: "relay transport forwarding rules", icon: Sliders, action: () => onNavigate("/admin/routing") },
-          { id: "admin-antispam", group: "Admin", label: "Anti-Spam", keywords: "rspamd spam filter greylist", icon: ShieldCheck, action: () => onNavigate("/admin/antispam") },
+          { id: "admin-antispam", group: "Admin", label: "Spam filter", keywords: "rspamd spam filter greylist", icon: ShieldCheck, action: () => onNavigate("/admin/antispam") },
           { id: "admin-tls", group: "Admin", label: "TLS", keywords: "certificate ssl https letsencrypt cert", icon: Lock, action: () => onNavigate("/admin/tls") },
           { id: "admin-access", group: "Admin", label: "Access", keywords: "api key password login security 2fa", icon: KeyRound, action: () => onNavigate("/admin/access") },
           { id: "admin-system", group: "Admin", label: "System", keywords: "server health storage backup version", icon: Server, action: () => onNavigate("/admin/system") },
@@ -295,7 +295,7 @@ export function CommandPalette({
   }, [selectedIdx]);
 
   // Focus the input on open and restore focus to the trigger on close
-  // (ZenPanel dialog behavior). Open-only effect: keyed on `open` alone so
+  // (dialog behavior). Open-only effect: keyed on `open` alone so
   // arrow-key re-renders don't re-capture the trigger.
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;

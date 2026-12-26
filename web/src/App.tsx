@@ -159,6 +159,24 @@ export default function App() {
   const [dismissedToasts, setDismissedToasts] = useState<ReadonlySet<string>>(new Set());
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // Unified shell (AppRail sidebar): desktop collapse + mobile drawer are
+  // owned here so the AdminLayout header toggles the same sidebar.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("mailox_sidebar") === "collapsed";
+    } catch {
+      return false;
+    }
+  });
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("mailox_sidebar", sidebarCollapsed ? "collapsed" : "expanded");
+    } catch {
+      // ignore
+    }
+  }, [sidebarCollapsed]);
   const [composeDraftTo, setComposeDraftTo] = useState<string | null>(null);
   const [composeTrigger, setComposeTrigger] = useState(0);
 
@@ -167,7 +185,7 @@ export default function App() {
     document.documentElement.style.colorScheme = dark ? "dark" : "light";
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", dark ? "#0c111d" : "#f9fafb");
+      ?.setAttribute("content", dark ? "#0c1320" : "#f7f9fc");
     try {
       localStorage.setItem("mailox_theme", dark ? "dark" : "light");
     } catch {
@@ -249,7 +267,7 @@ export default function App() {
   }, [paletteOpen, shortcutsOpen, store.currentUser, navigate]);
 
 
-  // Keep the tab title in sync with the route (ZenPanel useDocumentTitle).
+  // Keep the tab title in sync with the route .
   useEffect(() => {
     const titles: Record<string, string> = {
       "/webmail": "Webmail",
@@ -260,17 +278,22 @@ export default function App() {
     const section = path.startsWith("/admin/")
       ? path.replace("/admin/", "").split("/")[0]
       : null;
-    const label =
-      titles[path] ??
-      (section
-        ? section === "dns"
-          ? "DNS Records"
-          : section === "antispam"
-            ? "Anti-Spam"
-            : section === "tls"
-              ? "TLS"
-              : section.charAt(0).toUpperCase() + section.slice(1)
-        : null);
+    const sectionTitles: Record<string, string> = {
+      overview: "Dashboard",
+      queue: "Mail queue",
+      quarantine: "Quarantine",
+      logs: "Logs",
+      domains: "Domains",
+      dns: "DNS records",
+      mailboxes: "Mailboxes",
+      aliases: "Aliases",
+      routing: "Routing",
+      antispam: "Spam filter",
+      tls: "TLS",
+      access: "Settings",
+      system: "Backups & system",
+    };
+    const label = titles[path] ?? (section ? sectionTitles[section] ?? section : null);
     const viewingAs =
       store.currentUser && isImpersonating(store.currentUser)
         ? `Viewing as ${store.currentUser.username} · `
@@ -446,6 +469,24 @@ export default function App() {
 
   const unreadCount = store.messages.filter((m) => m.folder === "inbox" && m.unread).length;
   const quarantineCount = store.quarantine.filter((q) => !q.released).length;
+  // Sidebar setup card mirrors the Overview checklist (domain, DNS, mailbox);
+  // hidden while loading, for mailbox/impersonated users, and once complete.
+  const dnsLoaded = Object.keys(store.dnsChecks).length > 0;
+  const missingDnsCount = Object.values(store.dnsChecks).reduce(
+    (sum, checks) => sum + checks.filter((c) => c.status !== "verified").length,
+    0
+  );
+  const setupProgress =
+    !store.loading && isAdminUser(store.currentUser) && !isImpersonating(store.currentUser)
+      ? {
+          done: [
+            store.domains.length > 0,
+            dnsLoaded && store.domains.length > 0 && missingDnsCount === 0,
+            store.mailboxes.length > 0,
+          ].filter(Boolean).length,
+          total: 3,
+        }
+      : null;
 
   const renderWorkspace = () => {
     if (path.startsWith("/webmail")) {
@@ -490,6 +531,11 @@ export default function App() {
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onSignOut={() => void handleSignOut()}
         store={store}
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
+        onOpenMobileNav={() => setMobileNavOpen(true)}
+        dark={dark}
+        onToggleDark={() => setDark((d) => !d)}
       >
         <Suspense fallback={<RouteFallback />}>
         {section === "overview" && <OverviewView store={store} onNavigate={navigate} />}
@@ -523,6 +569,12 @@ export default function App() {
         onNavigate={navigate}
         unreadCount={unreadCount}
         quarantineCount={quarantineCount}
+        queueCount={store.mailq.length}
+        setupProgress={setupProgress}
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={() => setSidebarCollapsed((v) => !v)}
+        mobileNavOpen={mobileNavOpen}
+        onMobileNavOpenChange={setMobileNavOpen}
         dark={dark}
         onToggleDark={() => setDark((d) => !d)}
         onOpenPalette={() => setPaletteOpen(true)}

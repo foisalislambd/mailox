@@ -1,52 +1,39 @@
-import { useId } from "react";
-
 /**
- * Mailox mark. Gradient uses the ZenPanel brand scale (brand-500 -> brand-700)
- * instead of the old indigo. Pass `decorative` when adjacent text or the
- * parent control already names it, so screen readers don't announce it twice.
+ * Mailox mark: the aligned envelope-M (an envelope whose flap folds into
+ * an M), solid blue with no gradient box. Fill is `currentColor`; the
+ * default tone is the aligned brand blue (#2867f6, lightened to #80acff
+ * in dark mode). Pass `className` to override the tone entirely, e.g.
+ * "text-white" on the blue login panel. Pass `decorative` when adjacent
+ * text or the parent control already names it, so screen readers don't
+ * announce it twice.
  */
 export function MailoxLogo({
   size = 28,
   decorative = false,
+  className,
 }: {
   size?: number;
   decorative?: boolean;
+  className?: string;
 }) {
-  // Unique gradient id per instance: duplicate ids are invalid and, when the
-  // first logo unmounts, other instances can lose their fill.
-  const gradientId = `mailox-grad-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   return (
     <svg
       width={size}
-      height={size}
-      viewBox="0 0 32 32"
+      height={Math.round((size * 32) / 36)}
+      viewBox="0 0 36 32"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       role={decorative ? undefined : "img"}
       aria-label={decorative ? undefined : "Mailox"}
       aria-hidden={decorative || undefined}
       focusable="false"
-      className="shrink-0"
+      className={`shrink-0 ${className ?? "text-[#2867f6] dark:text-[#80acff]"}`}
     >
-      <rect width="32" height="32" rx="8" fill={`url(#${gradientId})`} />
       <path
-        d="M7.5 11.2C7.5 10.2611 8.26112 9.5 9.2 9.5H22.8C23.7389 9.5 24.5 10.2611 24.5 11.2V20.8C24.5 21.7389 23.7389 22.5 22.8 22.5H9.2C8.26112 22.5 7.5 21.7389 7.5 20.8V11.2Z"
-        stroke="white"
-        strokeWidth="1.8"
+        fill="currentColor"
+        d="M1 5Q1 1 5 3L18 13 31 3Q35 1 35 5V26Q35 29 32 29H27V15L18 22 9 15V29H4Q1 29 1 26Z"
       />
-      <path
-        d="M8.5 11L15.16 16.08C15.656 16.458 16.344 16.458 16.84 16.08L23.5 11"
-        stroke="white"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <defs>
-        <linearGradient id={gradientId} x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#465fff" />
-          <stop offset="1" stopColor="#2a31d8" />
-        </linearGradient>
-      </defs>
+      <path fill="currentColor" opacity=".5" d="M10 3L18 9 26 3Z" />
     </svg>
   );
 }

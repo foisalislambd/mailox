@@ -302,7 +302,7 @@ Legend: ✅ Works · 🟡 Partial · ❌ Missing · ➕ mailox ahead here.
 | MTA-STS / TLS-RPT | ✅ policy serving + outbound fetch, TLS-RPT report ingestion | 🟡 policy + DNS record |
 | TLS certificates | ✅ Traefik Let's Encrypt shared with mail ports via cert-sync; single cert, no SNI multi-cert | ✅ ACME for all services, SNI multi-cert |
 | DNS records page | ✅ live checks incl. PTR, IPv6, HELO SPF, dual DKIM | ✅ incl. PTR/IPv6 |
-| Admin + user panel | ✅ ZenPanel UI, command palette, mobile nav; settings depth smaller | ✅ very complete |
+| Admin + user panel | ✅ aligned UI, command palette, mobile nav; settings depth smaller | ✅ very complete |
 | REST API + metrics | ✅ admin API + keys, Prometheus metrics, health/alerts | ✅ key-based API |
 | Multi-domain + domain admins | ✅ with per-domain limits | ✅ |
 | Mail queue manager | 🟡 API/UI exists, delivered mail not cleared from the list (fix planned) | ✅ |
@@ -333,7 +333,7 @@ and being fixed.
 
 ## Status and honest limits
 
-Current release: **0.2.17**. The core flow — panel, login, DNS guidance, provisioning, DKIM signing, anti-spam, webmail, calendar/contacts, backup/restore — is implemented and live-tested. This is not 1.0.0 yet: some Mailcow-parity rows remain partial (for example ARC/SRS call-sites, greylist daemon wiring, per-user spam settings), tracked in the audit reports under `audit/` and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
+Current release: **0.2.18**. The core flow — panel, login, DNS guidance, provisioning, DKIM signing, anti-spam, webmail, calendar/contacts, backup/restore — is implemented and live-tested. This is not 1.0.0 yet: some Mailcow-parity rows remain partial (for example ARC/SRS call-sites, greylist daemon wiring, per-user spam settings), tracked in the audit reports under `audit/` and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
 
 ## License
 
