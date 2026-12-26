@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.18 — aligned panel design
+
+- New panel design (supplied design, implemented on the real app):
+  one sidebar for admin + workspace (Dashboard, Mail server, System,
+  Workspace), Inter type, aligned blue palette in light and dark,
+  split-screen login, envelope-M logo, dashboard stat cards with
+  real-data sparklines, activity chart and mailbox storage donut.
+- Role separation unchanged: mailbox users see only Webmail, Calendar
+  and Contacts; admins see the full sidebar. All features kept:
+  login-as-user with banner/audit, setup wizard, DNS records,
+  mailbox bulk actions and generated passwords, webmail attachments,
+  autocomplete, draft autosave, undo-send, command palette.
+- Dashboard numbers are real counts (domains, mailboxes, queue,
+  quarantine, DNS status, audit activity, mailbox quota usage);
+  no invented traffic or trend figures.
+
 ## 0.2.17 — compose attachments fix (live-found)
 
 - Fixed webmail compose dropping attachments on send: `composeCreate()`

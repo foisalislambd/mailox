@@ -1,6 +1,6 @@
 /**
  * Shared loading skeletons so every shell surface loads the same way
- * (ZenPanel .mx-skeleton shimmer). Prefer these over bare "Loading…" text:
+ * (.mx-skeleton shimmer). Prefer these over bare "Loading…" text:
  * the layout stays put instead of jumping when content arrives.
  */
 

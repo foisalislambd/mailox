@@ -2,82 +2,87 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* ZenPanel design tokens (templates/react/src/index.css + admin.css).
-   Brand/gray/success/error scales are copied verbatim; keep in sync. */
+/* Aligned design tokens (mailox-aligned style.css). Variable and class
+   names are unchanged app-wide; only the values moved to the aligned
+   palette: Inter, blue #1755d1 text / #2867ed primary, 1px borders,
+   near-zero shadow, 8px controls, 13px cards, 15px dialogs, 6px badges. */
 @theme inline {
   --default-border-width: 1px;
-  --font-sans: "Outfit", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --color-brand-50: #ecf3ff;
-  --color-brand-100: #dde9ff;
-  --color-brand-200: #c2d6ff;
-  --color-brand-300: #9cb9ff;
-  --color-brand-400: #7592ff;
-  --color-brand-500: #465fff;
-  --color-brand-600: #3641f5;
-  --color-brand-700: #2a31d8;
-  --color-brand-800: #252dae;
-  --color-brand-950: #161950;
-  --color-gray-50: #f9fafb;
-  --color-gray-100: #f2f4f7;
-  --color-gray-200: #e4e7ec;
-  --color-gray-300: #d0d5dd;
-  --color-gray-400: #98a2b3;
-  --color-gray-500: #667085;
-  --color-gray-600: #475467;
-  --color-gray-700: #344054;
-  --color-gray-800: #1d2939;
-  --color-gray-900: #101828;
-  --color-success-50: #ecfdf3;
-  --color-success-500: #12b76a;
-  --color-success-600: #039855;
-  --color-error-50: #fef3f2;
-  --color-error-500: #f04438;
+  --color-brand-50: #ebf2ff;
+  --color-brand-100: #dce9ff;
+  --color-brand-200: #bdd9ff;
+  --color-brand-300: #87baff;
+  --color-brand-400: #387aff;
+  --color-brand-500: #2867ed;
+  --color-brand-600: #195de7;
+  --color-brand-700: #1755d1;
+  --color-brand-800: #12439f;
+  --color-brand-950: #0c2a66;
+  --color-gray-50: #f7f9fc;
+  --color-gray-100: #edf1f7;
+  --color-gray-200: #e2e6ed;
+  --color-gray-300: #c0c6d1;
+  --color-gray-400: #8a97ab;
+  --color-gray-500: #5f6c81;
+  --color-gray-600: #4a5568;
+  --color-gray-700: #34415a;
+  --color-gray-800: #1c2739;
+  --color-gray-900: #141d30;
+  --color-success-50: #e9f8f1;
+  --color-success-500: #15b97b;
+  --color-success-600: #056a4a;
+  --color-error-50: #fff0f0;
+  --color-error-500: #bd3742;
 }
 
 :root {
   color-scheme: light;
-  --bg-canvas: #f9fafb; /* gray-50, ZenPanel shell */
-  --bg-surface: #ffffff;
-  --bg-subtle: #f2f4f7; /* gray-100 */
-  --bg-hover: #f2f4f7;
-  --bg-rail: #ffffff;
-  --border-hairline: #e4e7ec; /* gray-200 */
-  --border-strong: #d0d5dd; /* gray-300 */
-  --text-primary: #101828; /* gray-900, 16.98:1 on canvas */
-  --text-secondary: #344054; /* gray-700, 10.46:1 on white */
-  --text-muted: #667085; /* gray-500, 4.97:1 on white / 4.51:1 on subtle */
-  --accent: #465fff; /* brand-500, white text on it is 4.84:1 */
-  --accent-hover: #3641f5; /* brand-600, white text 6.50:1 (ZenPanel primary hover) */
-  --accent-soft: #ecf3ff; /* brand-50 */
-  --accent-text: #3641f5; /* brand-600, 5.83:1 on accent-soft */
-  --ring: rgba(70, 95, 255, 0.18);
-  --shadow-pop: 0 12px 32px -8px rgba(16, 24, 40, 0.18), 0 4px 12px -4px rgba(16, 24, 40, 0.10);
-  --shadow-dialog: 0 24px 48px -12px rgba(16, 24, 40, 0.25);
+  --bg-canvas: #f7f9fc; /* aligned --bg */
+  --bg-surface: #ffffff; /* aligned --paper */
+  --bg-subtle: #edf1f7; /* aligned --track */
+  --bg-hover: #edf1f7; /* aligned --track (nav/list hover) */
+  --bg-rail: #ffffff; /* sidebar is paper in the aligned design */
+  --border-hairline: #e2e6ed; /* aligned --line */
+  /* color-mix(in srgb, --line, --sub 26%): aligned input border */
+  --border-strong: #c0c6d1;
+  --text-primary: #141d30; /* aligned --fg */
+  --text-secondary: #5f6c81; /* aligned --sub */
+  --text-muted: #56657c; /* aligned --muted */
+  /* --accent is mostly a background with white text (primary buttons,
+     badges, toggles), so it takes the aligned primary-button blue;
+     blue *text* goes through --accent-text. */
+  --accent: #2867ed;
+  --accent-hover: #1655d5; /* aligned primary hover */
+  --accent-soft: #ebf2ff; /* aligned --soft */
+  --accent-text: #1755d1; /* aligned --blue */
+  --ring: rgba(23, 85, 209, 0.18);
+  --shadow-pop: 0 1px 2px rgba(21, 31, 55, 0.04), 0 8px 24px -12px rgba(21, 31, 55, 0.14);
+  --shadow-dialog: 0 1px 2px rgba(21, 31, 55, 0.04), 0 16px 40px -16px rgba(21, 31, 55, 0.18);
 }
 
 .dark {
   color-scheme: dark;
-  --bg-canvas: #0c111d; /* ZenPanel dark shell */
-  --bg-surface: #101828; /* gray-900 */
-  --bg-subtle: #1d2939; /* gray-800 */
-  /* One step above subtle so hover is visible on subtle backgrounds too. */
-  --bg-hover: #283447;
-  --bg-rail: #0c111d;
-  --border-hairline: #1d2939;
-  --border-strong: #344054; /* gray-700 */
-  --text-primary: #ffffff; /* 17.75:1 on surface */
-  --text-secondary: #dce1e8; /* 13.50:1 on surface */
-  --text-muted: #98a2b3; /* gray-400, 6.89:1 on surface / 5.71:1 on subtle */
-  --accent: #465fff;
-  /* Was #7592ff (brand-400): white button text on it is only 2.87:1.
-     ZenPanel keeps brand-600 hover in dark mode too (6.50:1). */
-  --accent-hover: #3641f5;
-  --accent-soft: rgba(70, 95, 255, 0.16);
-  --accent-text: #9cb9ff; /* brand-300, 9.12:1 on surface */
-  --ring: rgba(117, 146, 255, 0.28);
-  --shadow-pop: 0 12px 32px -8px rgba(0, 0, 0, 0.55), 0 4px 12px -4px rgba(0, 0, 0, 0.4);
-  --shadow-dialog: 0 24px 48px -12px rgba(0, 0, 0, 0.65);
+  --bg-canvas: #0c1320; /* aligned dark --bg */
+  --bg-surface: #151e2e; /* aligned dark --paper */
+  --bg-subtle: #2d3b52; /* aligned dark --track */
+  --bg-hover: #2d3b52;
+  --bg-rail: #151e2e;
+  --border-hairline: #2b3647; /* aligned dark --line */
+  /* color-mix(in srgb, --line, --sub 26%) in dark */
+  --border-strong: #525d6e;
+  --text-primary: #f1f5ff; /* aligned dark --fg */
+  --text-secondary: #bfcbdd; /* aligned dark --sub */
+  --text-muted: #a5b3c9; /* aligned dark --muted */
+  /* Primary buttons stay #2867ed in the aligned dark theme too. */
+  --accent: #2867ed;
+  --accent-hover: #1655d5;
+  --accent-soft: #20365a; /* aligned dark --soft */
+  --accent-text: #80acff; /* aligned dark --blue */
+  --ring: rgba(128, 172, 255, 0.28);
+  --shadow-pop: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px -12px rgba(0, 0, 0, 0.5);
+  --shadow-dialog: 0 1px 2px rgba(0, 0, 0, 0.3), 0 16px 40px -16px rgba(0, 0, 0, 0.55);
 }
 
 @layer base {
@@ -91,7 +96,8 @@
     color: var(--text-primary);
     font-size: 14px;
     line-height: 1.45;
-    font-family: "Outfit", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    font-family: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    letter-spacing: -0.012em;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
@@ -111,10 +117,31 @@
     color: var(--accent-text);
   }
   .dark ::selection {
-    /* accent-soft is translucent in dark; a solid tint keeps selected
-       text readable over any surface. */
-    background: #252dae; /* brand-800 */
-    color: #dde9ff; /* brand-100, ~9:1 */
+    background: #20365a; /* aligned dark --soft */
+    color: #f1f5ff;
+  }
+
+  /* Aligned heading scale; utility classes still win where set. */
+  h1 {
+    font-size: 1.75rem;
+    font-weight: 660;
+    letter-spacing: -0.045em;
+    line-height: 1.3;
+  }
+  h2 {
+    font-size: 1.06rem;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+  }
+  h3,
+  strong {
+    font-weight: 600;
+  }
+  input[type="checkbox"] {
+    width: 17px;
+    height: 17px;
+    accent-color: var(--accent-text);
+    cursor: pointer;
   }
 
   button:not(:disabled) {
@@ -143,15 +170,16 @@
       opacity 0.15s ease;
   }
 
-  /* Keyboard focus ring (ZenPanel admin.css). Text fields get the softer
+  /* Keyboard focus ring in aligned --blue (--accent-text, so it stays
+     visible on the dark canvas). Text fields get the softer
      border+halo treatment below instead of a double outline+ring. */
   :where(button, a, summary, [role="button"], [role="tab"], [tabindex]):focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--accent-text);
     outline-offset: 2px;
   }
   :where(input, select, textarea):focus-visible {
     outline: none;
-    border-color: var(--accent);
+    border-color: var(--accent-text);
     box-shadow: 0 0 0 3px var(--ring);
   }
 
@@ -192,15 +220,15 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Skip link (ZenPanel .admin-skip-link) */
+/* Skip link */
 .mx-skip-link {
   position: fixed;
   top: 0.5rem;
   left: 0.5rem;
   z-index: 100;
   transform: translateY(-200%);
-  border-radius: 0.5rem;
-  background: var(--accent);
+  border-radius: 8px;
+  background: #2867ed;
   padding: 0.5rem 0.875rem;
   font-size: 0.875rem;
   font-weight: 600;
@@ -216,21 +244,23 @@
 
   .mx-card {
     border: 1px solid var(--border-hairline);
-    border-radius: 0.75rem;
+    border-radius: 13px;
     background: var(--bg-surface);
-    box-shadow: none; /* ZenPanel cards are flat, 1px border only */
+    box-shadow: 0 1px 2px rgba(21, 31, 55, 0.02); /* aligned card shadow */
   }
 
   .mx-btn {
     display: inline-flex;
-    min-height: 2.5rem; /* ZenPanel .admin-btn height */
+    min-height: 38px; /* aligned control height */
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
-    border-radius: 0.5rem;
-    padding: 0.5rem 1rem;
-    font-size: 0.8125rem; /* compact: ZenPanel uses 0.875rem */
-    font-weight: 600;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 8px 13px;
+    font-size: 0.875rem;
+    font-weight: 520;
+    line-height: 1.35;
     white-space: nowrap;
     user-select: none;
   }
@@ -239,20 +269,23 @@
     pointer-events: none;
   }
   .mx-btn-primary {
-    background: var(--accent);
+    background: #2867ed;
+    border-color: #2260df;
     color: #fff;
     box-shadow: none;
   }
   .mx-btn-primary:hover:not(:disabled) {
-    background: var(--accent-hover);
+    background: #1655d5;
   }
   .mx-btn-outline {
-    border: 1px solid var(--border-strong);
+    /* color-mix(in srgb, --line, --sub 10%): aligned button border */
+    border: 1px solid color-mix(in srgb, var(--border-hairline), var(--text-secondary) 10%);
     background: var(--bg-surface);
     color: var(--text-primary);
   }
   .mx-btn-outline:hover:not(:disabled) {
-    background: var(--bg-hover);
+    background: var(--bg-canvas);
+    border-color: var(--text-muted);
   }
   .mx-btn-ghost {
     color: var(--text-secondary);
@@ -264,12 +297,12 @@
 
   .mx-icon-btn {
     display: inline-flex;
-    height: 2.5rem;
-    width: 2.5rem;
+    height: 34px; /* aligned icon button; coarse pointers get 44px below */
+    width: 34px;
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    border-radius: 0.5rem;
+    border-radius: 8px;
     color: var(--text-secondary);
   }
   .mx-icon-btn:hover:not(:disabled) {
@@ -282,28 +315,29 @@
 
   .mx-input {
     width: 100%;
-    min-height: 2.75rem;
+    min-height: 38px; /* aligned control height */
     border: 1px solid var(--border-strong);
-    border-radius: 0.5rem;
-    background: var(--bg-canvas);
-    padding: 0.5rem 0.75rem;
+    border-radius: 8px;
+    background: var(--bg-surface);
+    padding: 8px 13px;
     font-size: 0.875rem;
+    font-weight: 420;
     color: var(--text-primary);
     outline: none;
   }
   .mx-input:focus {
-    border-color: var(--accent);
+    border-color: var(--accent-text);
     box-shadow: 0 0 0 3px var(--ring);
   }
   .mx-input[aria-invalid="true"] {
-    border-color: #d92d20;
+    border-color: #bd3742; /* aligned --bad */
   }
   .mx-input[aria-invalid="true"]:focus {
-    border-color: #d92d20;
-    box-shadow: 0 0 0 3px rgba(217, 45, 32, 0.18);
+    border-color: #bd3742;
+    box-shadow: 0 0 0 3px rgba(189, 55, 66, 0.18);
   }
   .dark .mx-input[aria-invalid="true"] {
-    border-color: #f97066;
+    border-color: #ffa3a8; /* aligned dark --bad */
   }
   .mx-input:disabled {
     opacity: 0.6;
@@ -311,10 +345,10 @@
 
   .mx-label {
     display: block;
-    margin-bottom: 0.25rem;
-    font-size: 0.75rem;
-    font-weight: 500;
-    color: var(--text-secondary);
+    margin-bottom: 7px; /* aligned label gap */
+    font-size: 0.875rem;
+    font-weight: 550;
+    color: var(--text-primary);
   }
 
   /* Info-icon tooltip: help text lives here instead of paragraphs.
@@ -334,7 +368,7 @@
     max-height: min(12rem, 50dvh);
     overflow-y: auto;
     border: 1px solid var(--border-hairline);
-    border-radius: 0.5rem;
+    border-radius: 8px;
     background: var(--bg-surface);
     padding: 0.5rem 0.625rem;
     font-size: 0.75rem;
@@ -361,31 +395,30 @@
     transition: opacity 0.15s ease, transform 0.15s ease;
   }
 
-  /* Overlays: one scrim/dialog treatment everywhere (ZenPanel dialog shell:
-     gray-950/50 + 2px blur, rounded-2xl, shadow-2xl). */
+  /* Overlays: aligned dialog shell (flat scrim, 15px radius, 1px border,
+     near-zero shadow). */
   .mx-overlay {
-    background: rgba(12, 17, 29, 0.5);
-    backdrop-filter: blur(2px);
-    -webkit-backdrop-filter: blur(2px);
+    background: rgba(7, 20, 38, 0.39); /* aligned dialog::backdrop */
   }
   .mx-dialog {
     border: 1px solid var(--border-hairline);
-    border-radius: 1rem;
+    border-radius: 15px;
     background: var(--bg-surface);
     box-shadow: var(--shadow-dialog);
   }
   .mx-popover {
     border: 1px solid var(--border-hairline);
-    border-radius: 0.75rem;
+    border-radius: 13px;
     background: var(--bg-surface);
     box-shadow: var(--shadow-pop);
   }
 }
 
-/* Coarse pointers get full 44px targets on shared controls (ZenPanel). */
+/* Coarse pointers get full 44px targets on shared controls. */
 @media (pointer: coarse) {
   .mx-btn,
-  .mx-icon-btn {
+  .mx-icon-btn,
+  .mx-input {
     min-height: 2.75rem;
   }
   .mx-icon-btn {
@@ -442,21 +475,20 @@
 .mx-drawer { animation: mx-drawer-in 0.22s ease-out both; }
 .mx-fade { animation: mx-fade-in 0.15s ease-out both; }
 
-/* ZenPanel skeleton stops. The previous gradient used --bg-subtle ->
-   --bg-hover, which were the same color in both themes, so the shimmer
-   was invisible. */
+/* Skeleton stops: aligned --track -> --line (light), track -> raised
+   track (dark), so the shimmer stays visible in both themes. */
 .mx-skeleton {
-  border-radius: 0.5rem;
-  background: linear-gradient(90deg, #f2f4f7 25%, #e4e7ec 37%, #f2f4f7 63%);
+  border-radius: 8px;
+  background: linear-gradient(90deg, #edf1f7 25%, #e2e6ed 37%, #edf1f7 63%);
   background-size: 400% 100%;
   animation: mx-shimmer 1.4s ease infinite;
 }
 .dark .mx-skeleton {
-  background: linear-gradient(90deg, #1d2939 25%, #283447 37%, #1d2939 63%);
+  background: linear-gradient(90deg, #2d3b52 25%, #3a4a63 37%, #2d3b52 63%);
   background-size: 400% 100%;
 }
 
-/* ZenPanel reduced-motion: kill every animation/transition, including
+/* Reduced motion: kill every animation/transition, including
    Tailwind animate-spin/pulse and width transitions in views. */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -472,13 +504,10 @@
   }
 }
 
-/* Crisp custom scrollbars (ZenPanel .admin-scrollbar colors) */
+/* Crisp custom scrollbars in aligned neutrals */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #d0d5dd transparent;
-}
-.dark * {
-  scrollbar-color: #344054 transparent;
+  scrollbar-color: var(--border-strong) transparent;
 }
 ::-webkit-scrollbar {
   width: 6px;
@@ -488,17 +517,11 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #d0d5dd; /* gray-300 */
+  background: var(--border-strong);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #98a2b3; /* gray-400 */
-}
-.dark ::-webkit-scrollbar-thumb {
-  background: #344054; /* gray-700 */
-}
-.dark ::-webkit-scrollbar-thumb:hover {
-  background: #475467; /* gray-600 */
+  background: var(--text-muted);
 }
 ::-webkit-scrollbar-corner {
   background: transparent;
@@ -512,30 +535,29 @@
   scrollbar-gutter: stable;
 }
 
-/* ZenPanel: thicker Lucide outline icons (index.css sets 2.5) */
-svg.lucide { stroke-width: 2.5; }
+/* Aligned Lucide outline weight */
+svg.lucide { stroke-width: 1.8; }
 
-/* ZenPanel admin primitives */
-.mx-page-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem; margin-bottom:1rem; }
-.mx-page-title { font-size:1.125rem; font-weight:600; letter-spacing:-.01em; color:var(--text-primary); }
-.mx-stat { border:1px solid var(--border-hairline); border-radius:.75rem; background:var(--bg-surface); padding:1rem; box-shadow:none; }
+/* Aligned admin primitives */
+.mx-page-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem; margin-bottom:1.5625rem; }
+.mx-page-title { font-size:1.75rem; font-weight:660; letter-spacing:-.045em; line-height:1.3; color:var(--text-primary); }
+.mx-stat { border:1px solid var(--border-hairline); border-radius:13px; background:var(--bg-surface); padding:18px 19px; box-shadow:0 1px 2px rgba(21,31,55,.02); }
 /* dark card surface = --bg-surface everywhere (no per-class override) */
 .mx-tip:hover .mx-tip-bubble-end, .mx-tip:focus-within .mx-tip-bubble-end { transform: translateY(0); }
-.mx-badge { display:inline-flex; align-items:center; gap:.25rem; border-radius:9999px; padding:.125rem .5rem; font-size:.6875rem; font-weight:600; line-height:1.35; white-space:nowrap; }
-.mx-table { width:100%; border-collapse:collapse; font-size:.8125rem; }
-.mx-table th { font-size:.6875rem; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--text-muted); text-align:left; white-space:nowrap; }
-.mx-table td, .mx-table th { padding:.625rem .875rem; border-bottom:1px solid var(--border-hairline); vertical-align:middle; }
+.mx-badge { display:inline-flex; align-items:center; gap:.375rem; border-radius:6px; padding:3px 8px; font-size:.75rem; font-weight:540; line-height:1.35; white-space:nowrap; }
+.mx-table { width:100%; border-collapse:collapse; font-size:.875rem; }
+.mx-table th { font-size:.8125rem; font-weight:520; color:var(--text-secondary); background:var(--bg-canvas); text-align:left; white-space:nowrap; }
+.mx-table td, .mx-table th { padding:12px; border-bottom:1px solid var(--border-hairline); vertical-align:middle; }
 .mx-table tbody tr:last-child td { border-bottom:none; }
 .mx-table tbody tr { transition:background-color .15s ease; }
-.mx-table tbody tr:hover { background:var(--bg-hover); }
+.mx-table tbody tr:hover { background:var(--bg-canvas); }
 
-/* Semantic text colors, darkened/lightened for WCAG AA (ZenPanel admin.css):
-   #f04438 is 3.76:1 on white, #039855 is 3.73:1. */
+/* Semantic text colors: aligned --bad / --good in both themes. */
 @layer utilities {
-  .text-error-500 { color: #d92d20; } /* 4.83:1 on white */
-  .dark .text-error-500 { color: #f97066; }
-  .text-success-600 { color: #027a48; } /* 5.41:1 on white */
-  .dark .text-success-600 { color: #32d583; }
+  .text-error-500 { color: #bd3742; }
+  .dark .text-error-500 { color: #ffa3a8; }
+  .text-success-600 { color: #056a4a; }
+  .dark .text-success-600 { color: #64e2b0; }
 }
 
 /* Print: content only, no app chrome. */

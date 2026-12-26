@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ArrowRight, Eye, EyeOff, Info, KeyRound, Loader2, ShieldCheck, TriangleAlert } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, Info, KeyRound, Loader2, TriangleAlert } from "lucide-react";
 import { MailoxLogo } from "./MailoxLogo";
 import { mailoxApi, setStoredApiKey } from "../lib/api";
 import { isAdminUser, type CurrentUser } from "../types/api";
@@ -176,52 +176,42 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
   const busy = submitting !== null;
 
   return (
-    <div className="grid min-h-dvh bg-[var(--bg-canvas)] lg:grid-cols-[1fr_520px]">
+    <div className="grid min-h-dvh grid-rows-[auto_1fr] bg-[var(--bg-surface)] lg:grid-cols-2 lg:grid-rows-1">
       <a href="#login-main" className="mx-skip-link">
         Skip to sign-in form
       </a>
-      {/* ZenPanel split-screen brand panel */}
-      <div className="relative hidden overflow-hidden bg-[#161950] p-10 text-white lg:flex lg:flex-col lg:justify-between">
-        <div className="flex items-center gap-3">
-          <MailoxLogo size={36} />
-          <span className="text-lg font-semibold tracking-tight">Mailox</span>
+      {/* Aligned split-screen brand panel: solid blue in both themes,
+          stacked on top on small screens like the design. */}
+      <div className="flex flex-col justify-center bg-[#195de7] px-[7%] py-8 text-white lg:p-[10%]">
+        <div className="flex items-center gap-2.5 text-[30px] font-[730] tracking-[-0.055em] lg:text-[2.6rem]">
+          <MailoxLogo size={48} decorative className="h-auto w-10 text-white lg:w-12" />
+          mailox
         </div>
-        <div className="max-w-md">
-          <p className="text-3xl font-semibold tracking-tight">Mail, domains and server — one console.</p>
-          <p className="mt-3 text-sm text-[#c2d6ff]">Webmail, calendar, contacts and full mail-server administration.</p>
-        </div>
-        <div className="flex items-center gap-2 text-xs text-[#9cb9ff]">
-          <ShieldCheck className="h-4 w-4" />
-          <span className="font-mono">{hostname}</span>
-        </div>
-        <div aria-hidden className="pointer-events-none absolute -right-32 -bottom-32 h-96 w-96 rounded-full bg-[#465fff]/30 blur-3xl" />
+        <p className="mt-3 text-xl font-[660] tracking-[-0.045em] lg:mt-4 lg:text-[1.75rem] lg:leading-[1.3]">
+          Self-hosted email, built with Rust.
+        </p>
       </div>
-      <main id="login-main" tabIndex={-1} className="flex items-center justify-center px-4 py-8 pb-[max(2rem,env(safe-area-inset-bottom))] outline-none">
-      <div className="mx-pop w-full max-w-[380px]">
-        <div className="mb-6 flex items-center gap-3">
-          <span aria-hidden className="shrink-0">
-            <MailoxLogo size={34} />
-          </span>
-          <div className="min-w-0">
-            <h1 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
-              Sign in
-            </h1>
-            <p className="truncate font-mono text-xs text-[var(--text-muted)]">{hostname}</p>
-          </div>
+      <main id="login-main" tabIndex={-1} className="flex items-center justify-center px-6 py-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] outline-none">
+      <div className="mx-pop w-full max-w-[390px]">
+        <div className="mb-[18px]">
+          <h1 className="text-[1.75rem] leading-[1.3] font-[660] tracking-[-0.045em] text-[var(--text-primary)]">
+            Sign in
+          </h1>
+          <p className="mt-1 truncate font-mono text-xs text-[var(--text-muted)]">{hostname}</p>
         </div>
 
         {error && (
           <div
             id="login-error"
             role="alert"
-            className="mx-fade mb-4 flex gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs font-medium break-words text-rose-700 dark:text-rose-300"
+            className="mx-fade mb-4 flex gap-2 rounded-lg border border-[#bd3742]/30 bg-[#fff0f0] px-3 py-2.5 text-xs font-medium break-words text-[#bd3742] dark:border-[#ffa3a8]/30 dark:bg-[#451e2b] dark:text-[#ffa3a8]"
           >
             <TriangleAlert aria-hidden className="mt-px h-3.5 w-3.5 shrink-0" />
             <span className="min-w-0">{error}</span>
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-[18px]">
           <div>
             <label htmlFor="login-username" className="mx-label">
               Email / username
@@ -279,7 +269,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                 onClick={() => setShowPassword((v) => !v)}
                 aria-label={showPassword ? "Hide password" : "Show password"}
                 aria-pressed={showPassword}
-                className="absolute top-1/2 right-1 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+                className="absolute top-1/2 right-0.5 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
               >
                 {showPassword ? (
                   <EyeOff aria-hidden className="h-4 w-4" />
@@ -289,7 +279,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               </button>
             </div>
             {capsLock && (
-              <p id="login-capslock" role="status" className="mt-1 text-xs font-medium text-amber-600 dark:text-amber-400">
+              <p id="login-capslock" role="status" className="mt-1 text-xs font-medium text-[#995900] dark:text-[#ffcc7c]">
                 Caps Lock is on
               </p>
             )}
@@ -351,7 +341,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
             type="submit"
             disabled={busy}
             aria-busy={submitting === "password"}
-            className="mx-btn mx-btn-primary group min-h-11 w-full text-sm"
+            className="mx-btn mx-btn-primary group w-full"
           >
             {submitting === "password" ? (
               <>
@@ -404,7 +394,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                 onClick={() => setShowApiKeyValue((v) => !v)}
                 aria-label={showApiKeyValue ? "Hide API key" : "Show API key"}
                 aria-pressed={showApiKeyValue}
-                className="absolute top-1/2 right-1 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
+                className="absolute top-1/2 right-0.5 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none"
               >
                 {showApiKeyValue ? (
                   <EyeOff aria-hidden className="h-4 w-4" />
@@ -417,7 +407,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               type="submit"
               disabled={busy || !apiKey.trim()}
               aria-busy={submitting === "apiKey"}
-              className="mx-btn mx-btn-outline min-h-11 w-full"
+              className="mx-btn mx-btn-outline w-full"
             >
               {submitting === "apiKey" ? (
                 <Loader2 aria-hidden className="h-4 w-4 animate-spin motion-reduce:animate-none" />
