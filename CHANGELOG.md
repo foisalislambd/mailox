@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.24 — log viewer polish
+
+- Log level detection now takes the earliest level word in the line,
+  so a `WARN … error=…` line is no longer shown as ERROR.
+- Mobile log rows put the message on its own full-width line under
+  the service/level badges instead of squeezing it into a column.
+
 ## 0.2.23 — ActiveSync public route
 
 - **Exchange ActiveSync reachable**: Traefik now routes the exact

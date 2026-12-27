@@ -35,11 +35,15 @@ function errMsg(e: unknown): string {
 
 /** Best-effort level from the line text (engines log in plain text). */
 function detectLevel(raw: string): Level {
-  if (/\b(FATAL|CRITICAL|PANIC|ERROR|ERR)\b/i.test(raw)) return "ERROR";
-  if (/\b(WARN|WARNING)\b/i.test(raw)) return "WARN";
-  if (/\b(DEBUG|TRACE)\b/i.test(raw)) return "DEBUG";
-  if (/\bINFO\b/i.test(raw)) return "INFO";
-  return "—";
+  // Earliest level word wins: a WARN line mentioning `error=` in its
+  // message is still a warning, not an error.
+  const match = raw.match(/\b(FATAL|CRITICAL|PANIC|ERROR|ERR|WARN|WARNING|INFO|DEBUG|TRACE)\b/i);
+  if (!match) return "—";
+  const word = match[1].toUpperCase();
+  if (word === "WARN" || word === "WARNING") return "WARN";
+  if (word === "INFO") return "INFO";
+  if (word === "DEBUG" || word === "TRACE") return "DEBUG";
+  return "ERROR";
 }
 
 function levelClass(level: Level): string {
@@ -499,7 +503,7 @@ export function LogsView({ store }: { store: MailoxStore }) {
                   {filtered.map((log) => (
                     <div
                       key={log.id}
-                      className="flex items-start gap-x-2.5 px-3 py-1.5 transition-colors hover:bg-[var(--bg-hover)]"
+                      className="flex flex-wrap items-start gap-x-2.5 gap-y-1 px-3 py-1.5 transition-colors hover:bg-[var(--bg-hover)]"
                     >
                       <span className="mt-px w-20 shrink-0 truncate rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-center text-[10px] font-semibold text-[var(--text-secondary)]">
                         {log.source}
@@ -507,7 +511,7 @@ export function LogsView({ store }: { store: MailoxStore }) {
                       <span className={`mt-px w-11 shrink-0 text-center text-[10px] font-semibold ${levelClass(log.level)}`}>
                         {log.level}
                       </span>
-                      <span className="min-w-0 flex-1 leading-relaxed break-all whitespace-pre-wrap text-[var(--text-primary)]">
+                      <span className="min-w-0 basis-full leading-relaxed break-all whitespace-pre-wrap text-[var(--text-primary)] sm:flex-1 sm:basis-auto">
                         {log.raw}
                       </span>
                       <button
@@ -515,7 +519,7 @@ export function LogsView({ store }: { store: MailoxStore }) {
                         aria-label="Copy log line"
                         title="Copy log line"
                         onClick={() => copyLine(log.id, log.raw)}
-                        className="-my-1.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        className="-my-1.5 ml-auto inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:ml-0"
                       >
                         {copiedId === log.id ? (
                           <Check className="h-3.5 w-3.5 text-emerald-600" />
