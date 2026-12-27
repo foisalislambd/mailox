@@ -19,9 +19,56 @@ impl OidcKeyMaterial {
     /// Generate a fresh Ed25519 OIDC signing keypair.
     pub fn generate() -> Self {
         let signing_key = SigningKey::generate(&mut rsa::rand_core::UnwrapErr(getrandom::SysRng));
+        Self::from_signing_key(signing_key)
+    }
+
+    fn from_signing_key(signing_key: SigningKey) -> Self {
         let digest = Sha256::digest(signing_key.verifying_key().as_bytes());
         let kid = hex::encode(&digest[..8]);
         Self { kid, signing_key }
+    }
+
+    /// Load the signing key from `path` (base64 32-byte seed), creating
+    /// it mode 0600 on first use, so the published JWKS and previously
+    /// issued ID tokens survive restarts. Without a configured path
+    /// the caller falls back to [`Self::generate`] and must warn that
+    /// tokens will not verify across restarts.
+    pub fn load_or_create(path: &std::path::Path) -> Result<Self> {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            let seed = STANDARD.decode(raw.trim()).map_err(|_| {
+                MailoxError::Config(format!(
+                    "OIDC signing key file '{}' is not base64",
+                    path.display()
+                ))
+            })?;
+            let seed_arr: [u8; 32] = seed.try_into().map_err(|_| {
+                MailoxError::Config(format!(
+                    "OIDC signing key file '{}' must hold a 32-byte seed",
+                    path.display()
+                ))
+            })?;
+            return Ok(Self::from_signing_key(SigningKey::from_bytes(&seed_arr)));
+        }
+        let key = Self::generate();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| MailoxError::Config(format!("cannot create OIDC key dir: {e}")))?;
+            }
+        }
+        std::fs::write(path, STANDARD.encode(key.signing_key.to_bytes())).map_err(|e| {
+            MailoxError::Config(format!(
+                "cannot write OIDC signing key '{}': {e}",
+                path.display()
+            ))
+        })?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(key)
     }
 
     /// Return the RFC 7517 JWKS JSON document advertising the Ed25519 public key.
@@ -87,11 +134,13 @@ pub fn build_openid_configuration(issuer: &str) -> serde_json::Value {
         "jwks_uri": format!("{base}/.well-known/jwks.json"),
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
-        "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": ["EdDSA"],
         "code_challenge_methods_supported": ["S256", "plain"],
         "scopes_supported": ["openid", "profile", "email", "mailox.read", "mailox.write"],
         "token_endpoint_auth_methods_supported": ["client_secret_post", "client_secret_basic", "none"],
+        "claims_supported": ["iss", "sub", "aud", "exp", "iat", "nonce", "email", "email_verified", "name", "preferred_username"],
+        "response_modes_supported": ["query"],
+        "subject_types_supported": ["public"],
     })
 }
 
@@ -139,6 +188,48 @@ pub fn make_id_token_claims(
     }
 }
 
+/// Parse an `application/x-www-form-urlencoded` body into pairs.
+/// OAuth2 token/revocation endpoints must accept this encoding
+/// (RFC 6749 §4.1.3); JSON is also accepted for panel convenience.
+pub fn parse_form_body(body: &[u8]) -> Vec<(String, String)> {
+    let text = String::from_utf8_lossy(body);
+    text.split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (percent_decode(key), percent_decode(value))
+        })
+        .collect()
+}
+
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let Ok(byte) = u8::from_str_radix(&value[i + 1..i + 3], 16) {
+                    out.push(byte);
+                    i += 3;
+                } else {
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,5 +253,23 @@ mod tests {
         assert_eq!(jwt.split('.').count(), 3);
         let jwks = keys.jwks();
         assert_eq!(jwks["keys"][0]["alg"], "EdDSA");
+    }
+
+    #[test]
+    fn signing_key_persists_across_loads() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("oidc-key.b64");
+        let first = OidcKeyMaterial::load_or_create(&path).expect("create");
+        let second = OidcKeyMaterial::load_or_create(&path).expect("load");
+        assert_eq!(first.kid, second.kid);
+        assert_eq!(first.jwks(), second.jwks());
+    }
+
+    #[test]
+    fn form_body_parsing() {
+        let pairs = parse_form_body(b"grant_type=authorization_code&code=a%2Bb+c&empty=");
+        assert_eq!(pairs[0], ("grant_type".into(), "authorization_code".into()));
+        assert_eq!(pairs[1], ("code".into(), "a+b c".into()));
+        assert_eq!(pairs[2], ("empty".into(), String::new()));
     }
 }

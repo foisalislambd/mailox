@@ -21,6 +21,7 @@ use crate::tls::cert::CertificateStore;
 pub struct DynamicSniResolver {
     certs: RwLock<HashMap<String, Arc<CertifiedKey>>>,
     default_cert: RwLock<Option<Arc<CertifiedKey>>>,
+    default_domain: RwLock<Option<String>>,
     reload_tx: broadcast::Sender<Vec<String>>,
 }
 
@@ -36,6 +37,7 @@ impl DynamicSniResolver {
         Self {
             certs: RwLock::new(HashMap::new()),
             default_cert: RwLock::new(None),
+            default_domain: RwLock::new(None),
             reload_tx,
         }
     }
@@ -136,17 +138,83 @@ impl DynamicSniResolver {
                 .map_err(|_| MailoxError::Internal("SNI lock poisoned".into()))?;
             *guard = loaded;
         }
-        if let Some(first_domain) = domains.first() {
+        self.refresh_default(&domains);
+
+        let _ = self.reload_tx.send(domains.clone());
+        Ok(domains)
+    }
+
+    /// Pick the fallback certificate: the configured default domain
+    /// when loaded, else the first loaded domain (sorted).
+    fn refresh_default(&self, domains: &[String]) {
+        let preferred = self
+            .default_domain
+            .read()
+            .ok()
+            .and_then(|d| d.clone())
+            .filter(|d| domains.contains(d));
+        let chosen = preferred.or_else(|| domains.first().cloned());
+        if let Some(chosen) = chosen {
             if let Ok(guard) = self.certs.read() {
-                if let Some(first_key) = guard.get(first_domain) {
+                if let Some(key) = guard.get(&chosen) {
                     if let Ok(mut def) = self.default_cert.write() {
-                        *def = Some(Arc::clone(first_key));
+                        *def = Some(Arc::clone(key));
                     }
                 }
             }
         }
+    }
 
-        let _ = self.reload_tx.send(domains.clone());
+    /// The configured default SNI domain, if any.
+    pub fn default_domain(&self) -> Option<String> {
+        self.default_domain.read().ok().and_then(|d| d.clone())
+    }
+
+    /// Load per-domain certificates from configuration: the
+    /// `<cert_dir>/<domain>/` store layout plus explicit
+    /// `tls.sni_certs` entries (which win on conflict), and set the
+    /// default domain (`tls.default_domain`, else the mail hostname).
+    /// Returns the sorted list of loaded SNI names. A configured cert
+    /// that cannot be read/parsed is an error, never silently skipped.
+    pub fn load_configured(
+        &self,
+        tls: &crate::core::config::TlsConfig,
+        hostname: &str,
+    ) -> Result<Vec<String>> {
+        let default = tls
+            .default_domain
+            .clone()
+            .unwrap_or_else(|| hostname.trim().to_ascii_lowercase());
+        if let Ok(mut slot) = self.default_domain.write() {
+            *slot = Some(default);
+        }
+        let store = CertificateStore::new(&tls.cert_dir);
+        let mut domains = self.reload_from_store(&store)?;
+        for entry in &tls.sni_certs {
+            let cert_pem = fs::read(&entry.cert_path).map_err(|e| {
+                MailoxError::Tls(format!(
+                    "SNI cert for '{}' unreadable at {}: {e}",
+                    entry.domain,
+                    entry.cert_path.display()
+                ))
+            })?;
+            let key_pem = fs::read(&entry.key_path).map_err(|e| {
+                MailoxError::Tls(format!(
+                    "SNI key for '{}' unreadable at {}: {e}",
+                    entry.domain,
+                    entry.key_path.display()
+                ))
+            })?;
+            let is_default = self
+                .default_domain
+                .read()
+                .ok()
+                .and_then(|d| d.clone())
+                .is_some_and(|d| d.eq_ignore_ascii_case(&entry.domain));
+            self.upsert_pem(&entry.domain, &cert_pem, &key_pem, is_default)?;
+            domains = self.loaded_domains();
+        }
+        self.refresh_default(&domains);
         Ok(domains)
     }
 

@@ -1,0 +1,19 @@
+[Unit]
+Description=Apply mailox fail2ban bans to nftables (own table only)
+Documentation=https://github.com/foisalislambd/mailox/blob/main/docs/security.md
+After=network-online.target nftables.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# MAILOX_API_URL + MAILOX_API_KEY (read-only admin API key), mode 600.
+EnvironmentFile=/etc/mailox/fail2ban-agent.env
+ExecStart=/usr/bin/python3 /opt/mailox/mailox-fail2ban-agent.py --apply
+TimeoutStartSec=60
+# The agent only needs nft; keep the rest of the system out of reach.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN

@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.2.20 — backend parity wave
+
+- **Fail2ban firewall bans**: optional nftables enforcement via host
+  agent (`deploy/mailox-fail2ban-agent.py` + systemd timer/service,
+  dry-run by default, own table only, whitelist/loopback never
+  firewalled, timeouts match ban expiry). Desired state at
+  `GET /api/v1/bans/firewall` (`?format=nft` previews the ruleset);
+  off by default (`guard.firewall_enabled`).
+- **OAuth2/OIDC provider completed**: browser authorize redirect flow,
+  form-encoded token/revocation endpoints, `client_secret_basic`,
+  refresh-token rotation with expiry, scope-gated userinfo,
+  persistent signing key (`oauth2.signing_key_path`), richer discovery.
+- **External IdP login**: LDAP/AD (service search + user bind or
+  DN-template, `ldaps://` with CA bundle) and OIDC relying-party login
+  (Keycloak/Authentik; discovery + PKCE + JWKS-verified ID tokens),
+  admin-group mapping, optional auto-create mailbox. See
+  `docs/identity.md`.
+- **SNI multi-cert**: per-domain certificate selection (exact,
+  wildcard, configured default) from `tls.sni_certs` + cert-dir
+  layout, hot reload, `GET /api/v1/tls/sni`, optional direct HTTPS
+  serving (`tls.https_enabled`, off by default).
+- **Live-tail log viewer API**: configured sources only, tail + SSE
+  stream, super-admin only, secrets redacted on every line.
+- **Sync jobs + mailbox templates**: imapsync-style IMAP import
+  (folder mapping, flags/dates, Message-ID dedup, encrypted stored
+  passwords via `MAILOX_SYNC_SECRET`, run/cancel/status) and mailbox
+  templates (quota/spam/sieve/forwarding/vacation) with apply API.
+- **Per-user spam/routing settings**: per-mailbox/domain spam
+  thresholds with inheritance, exported to mxshield/mxwire via the
+  versioned contract (`docs/ENGINE-CONTRACT-SPAM-ROUTING.md`,
+  `spam-routing.json` file + contract endpoint).
+- **Backup/restore honesty**: applied counts now also report
+  `skipped_existing` and `failed`; snapshots include spam settings,
+  templates, and sync jobs.
+- **License**: Apache-2.0 only (`LICENSE`); MIT dual-license removed.
+  Third-party notices in `THIRD-PARTY-NOTICES.md`.
+- README/feature-comparison refreshed to proven state; new docs:
+  identity, engine contract, firewall/SNI/log-viewer sections.
+
 ## 0.2.19 — clean UI, two-step login
 
 - Old design structure removed completely: only the new aligned design

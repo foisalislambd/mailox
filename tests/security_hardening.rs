@@ -59,6 +59,8 @@ fn test_state() -> AppState {
         watchdog,
         metrics,
         autodiscover: AutodiscoverConfig::default(),
+        pending_oidc: Arc::new(RwLock::new(HashMap::new())),
+        sync_cancels: Arc::new(RwLock::new(HashMap::new())),
     }
 }
 
@@ -1178,6 +1180,7 @@ async fn auth_failures_feed_guard_and_banned_ip_is_rejected() {
                 window_secs: 600,
                 ban_duration_secs: 3600,
                 whitelist_cidrs: Vec::new(),
+                ..GuardConfig::default()
             },
             Arc::new(InMemoryGuardStore::new()),
         )

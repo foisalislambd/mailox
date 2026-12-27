@@ -34,9 +34,20 @@ Engine config files are generated — prefer changing settings in the panel/API;
 | `MAILOX_PUBLIC_IP` | Public IPv4 shown on the DNS page (A + PTR rows) |
 | `MAILOX_SERVER_IPV6` | Public IPv6; blank = auto-detect. When known, DNS page shows optional AAAA + IPv6 PTR rows |
 | `MAILOX_BACKUP_PASSPHRASE` | Optional backup encryption passphrase |
+| `MAILOX_FIREWALL_ENABLED` | Publish fail2ban bans to the nftables host agent (see [Security](security.md)) |
+| `MAILOX_OIDC_SIGNING_KEY_PATH` | Persistent OIDC provider signing-key file (see [Identity](identity.md)) |
+| `MAILOX_LDAP_BIND_PASSWORD` | LDAP service-account password for external login |
+| `MAILOX_OIDC_LOGIN_CLIENT_SECRET` | OIDC client secret for external login |
+| `MAILOX_SYNC_SECRET` | Encrypts stored sync-job passwords; without it passwords are per-run only |
 | `RUST_LOG` | Log level |
 
 Installer inputs (same names) are read by `deploy/install.sh`; see [Installation](installation.md).
+
+Control-plane TOML sections beyond the basics — `[guard]` firewall
+bans, `[tls]` SNI multi-cert, `[oauth2]`, `[identity.ldap]`,
+`[identity.oidc]`, `[logs]`, `[sync]` — are annotated in
+`mailox.example.toml` and explained in [Security](security.md),
+[Identity](identity.md), and [DNS and certificates](dns-and-certificates.md).
 
 ## Ports
 

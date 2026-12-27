@@ -33,6 +33,15 @@ acme_email = "postmaster@example.com"
 cert_dir = "./certs"
 domains = ["mail.example.com"]
 renew_before_days = 30
+# SNI multi-cert: serve HTTPS directly with per-domain certificates
+# (exact, then wildcard, then default_domain). Off = edge proxy
+# terminates TLS. Certs also load from <cert_dir>/<domain>/ layout.
+https_enabled = false
+# default_domain = "mail.example.com"
+# [[tls.sni_certs]]
+# domain = "*.tenant.example"
+# cert_path = "./certs/wildcard-tenant/fullchain.pem"
+# key_path = "./certs/wildcard-tenant/privkey.pem"
 
 [guard]
 enabled = true
@@ -40,6 +49,56 @@ max_failures = 10
 window_secs = 600
 ban_duration_secs = 3600
 whitelist_cidrs = ["127.0.0.1/32", "::1/128"]
+# Firewall (nftables) bans via deploy/mailox-fail2ban-agent.py on the
+# host. Off by default; whitelist your own IP before enabling.
+firewall_enabled = false
+firewall_table = "mailox"
+firewall_ports = [25, 465, 587, 143, 993, 995, 4190]
+
+[oauth2]
+# Persist the OIDC ID-token signing key so JWKS/tokens survive
+# restarts (env MAILOX_OIDC_SIGNING_KEY_PATH).
+# signing_key_path = "/opt/mailox/config/oidc-signing-key.b64"
+access_token_ttl_secs = 3600
+refresh_token_ttl_days = 30
+
+# External identity provider login (see docs/identity.md).
+[identity.ldap]
+enabled = false
+url = "ldap://127.0.0.1:389"
+# ca_cert_path = "/opt/mailox/config/ldap-ca.pem"  # required for ldaps://
+bind_dn = ""
+# bind password via MAILOX_LDAP_BIND_PASSWORD env
+base_dn = ""
+user_filter = "(|(mail={username})(uid={username})(sAMAccountName={username}))"
+# user_dn_template = "uid={username},ou=people,dc=example,dc=com"
+# admin_group_dn = "cn=mail-admins,ou=groups,dc=example,dc=com"
+auto_create_mailbox = false
+allowed_domains = []
+
+[identity.oidc]
+enabled = false
+issuer = ""
+client_id = ""
+# client secret via MAILOX_OIDC_LOGIN_CLIENT_SECRET env
+scopes = "openid profile email"
+# groups_claim = "groups"
+# admin_group = "mail-admins"
+auto_create_mailbox = false
+allowed_domains = []
+
+[logs]
+max_tail_lines = 1000
+stream_max_secs = 3600
+# [logs.sources]
+# mailox = "/var/log/mailox/mailox.log"
+# mxwire = "/var/log/mailox/mxwire.log"
+
+[sync]
+# Encrypt stored sync-job passwords (env MAILOX_SYNC_SECRET).
+# Without it, passwords are supplied per run and never stored.
+dest_tls = false
+max_message_bytes = 52428800
 
 [engines.smtp]
 enabled = true

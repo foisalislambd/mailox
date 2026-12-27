@@ -63,6 +63,42 @@ are hidden.
 - **Mail ports (SMTP/IMAP/POP3):** present the **same** Let's Encrypt certificate. The `cert-sync` sidecar watches Traefik's ACME store, installs the mail hostname's certificate into the shared certs volume (`fullchain.pem` 0644 / `privkey.pem` 0600, uid 10001) on first issuance and every renewal, and the host watcher (`mailox-cert-restart.path`, installed by `install.sh`) gracefully restarts mxwire + dovecrate so they load it — a few seconds of refused connections roughly every 60 days. `install.sh` seeds a self-signed certificate so the stack boots before DNS/ACME work; it is only a fallback until the first real certificate is issued. Without systemd, renewed certificates are still installed into the volume and take effect at the next engine restart (`docker compose restart mxwire dovecrate`).
 - Check what is served: `openssl s_client -connect mail.example.com:443 -servername mail.example.com`, and for mail ports `openssl s_client -connect mail.example.com:993 -servername mail.example.com` or `openssl s_client -connect mail.example.com:587 -servername mail.example.com -starttls smtp` — issuer should be Let's Encrypt on all of them.
 
+### SNI multi-certificate (per-domain certificates)
+
+When several domains need their own certificates (e.g. a separate
+panel hostname per tenant domain), mailox selects certificates by SNI
+server name: exact host, then wildcard (`*.example.com`), then the
+configured default. Two sources, explicit entries win:
+
+```toml
+[tls]
+cert_dir = "/opt/mailox/certs"   # <cert_dir>/<domain>/{fullchain,privkey}.pem
+default_domain = "mail.example.com"
+https_enabled = false            # see below
+
+[[tls.sni_certs]]
+domain = "mail.other.example"
+cert_path = "/opt/mailox/certs/mail.other.example/fullchain.pem"
+key_path = "/opt/mailox/certs/mail.other.example/privkey.pem"
+
+[[tls.sni_certs]]
+domain = "*.tenant.example"
+cert_path = "/opt/mailox/certs/wildcard-tenant/fullchain.pem"
+key_path = "/opt/mailox/certs/wildcard-tenant/privkey.pem"
+```
+
+- `GET /api/v1/tls/sni` shows loaded names, the default, and whether
+  direct HTTPS serving is on. `POST /api/v1/tls/reload` hot-reloads
+  from disk/config without a restart. A configured certificate that
+  cannot be read or parsed is an error, never silently skipped.
+- `tls.https_enabled = true` makes mailox itself serve HTTPS on
+  `server.bind_https` with SNI selection. The default compose
+  deployment leaves this **off** and terminates TLS at the Traefik
+  edge proxy; enable it only when mailox is the TLS endpoint.
+- Mail ports (mxwire/dovecrate) present the mail hostname's
+  certificate via cert-sync as described above; per-domain SNI on
+  mail ports is an engine-side concern.
+
 ## Verify
 
 ```bash

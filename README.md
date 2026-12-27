@@ -3,7 +3,7 @@
 [![Crates.io](https://img.shields.io/crates/v/mailox.svg)](https://crates.io/crates/mailox)
 [![Docs.rs](https://docs.rs/mailox/badge.svg)](https://docs.rs/mailox)
 [![CI](https://github.com/foisalislambd/mailox/actions/workflows/ci.yml/badge.svg)](https://github.com/foisalislambd/mailox/actions/workflows/ci.yml)
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 **Mailox** is a modern, lightweight, memory-safe Rust mail suite — a Mailcow-style mail server built from focused engines: SMTP, IMAP/POP3, anti-spam, and calendar/contacts, with an admin panel and webmail served at your mail hostname (`https://mail.example.com`). Built with `#![forbid(unsafe_code)]`, it covers domain/mailbox management, DKIM, DNS record guidance with live checks, automatic Let's Encrypt certificates, client autoconfig/autodiscover, MTA-STS, brute-force protection, and SHA-256-verified backups.
 
@@ -16,7 +16,9 @@
 - **Calendar & contacts** — CalDAV/CardDAV for every mailbox, in the panel and in external clients.
 - **DNS done right** — the panel lists every required record (A, MX, SPF, DKIM, DMARC, autoconfig, SRV, MTA-STS, TLS-RPT) with copy buttons and a live ok/missing/mismatch check.
 - **Easy to use** — setup wizard (domain -> DNS -> mailbox -> test mail), admin "Login as user" with banner + audit log, generated mailbox passwords with copy-all summary, command palette, keyboard shortcuts (`?`), webmail autocomplete, draft autosave and undo-send.
-- **Zero `unsafe` Rust** — Argon2id password hashing, app passwords, fail2ban-style guard, Prometheus metrics, verified encrypted backups.
+- **Zero `unsafe` Rust** — Argon2id password hashing, app passwords, fail2ban guard with optional nftables firewall bans, Prometheus metrics, verified encrypted backups.
+- **Identity both ways** — OAuth2/OIDC provider for your other apps (discovery, JWKS, PKCE, refresh rotation), plus external LDAP/AD and OIDC (Keycloak) login.
+- **Migration & operations** — imapsync-style sync jobs, mailbox templates, per-user spam settings, live-tail log viewer API with secret redaction, SNI multi-certificate support.
 
 ## Screenshots
 
@@ -257,23 +259,24 @@ from that pass are fixed as of v0.2.14 (recipient reload, CalDAV/CardDAV
 path, vacation/forwarding, app-password IMAP, queue shrink,
 autodiscovery placeholders, DMARC mailbox, oversize-without-SIZE 552).
 
-Smaller findings from the same pass: outbound mail still carries inbound
-`X-MxShield-*` headers and a self `Authentication-Results: … none` header
-that should be stripped on submission; a fresh mailbox starts with only
-INBOX (no Junk/Sent/Drafts/Trash auto-created), quota usage shows 0 in
-webmail, and backup-restore applied-counts look misleading.
+Smaller findings from that pass and their status: backup-restore
+applied-counts now report applied/skipped/failed honestly (v0.2.20).
+Engine-side items from the same pass (stripping inbound spam headers on
+submission, fresh-mailbox default folders, webmail quota display) are
+tracked in the mxwire/dovecrate repos and are not claimed fixed here
+until proven live.
 
 ## Feature comparison: mailox vs Mailcow + SOGo
 
 Condensed from the full 66-row comparison in
 [docs/feature-comparison.md](docs/feature-comparison.md). The mailox column
-is v0.2.10 plus the live testing above; the Mailcow + SOGo column is a
+is current main (v0.2.20) plus the live testing above; the Mailcow + SOGo column is a
 **reference** column (what Mailcow/SOGo are known to ship), not
 live-measured against a Mailcow install in this pass.
 
 Legend: ✅ Works · 🟡 Partial · ❌ Missing · ➕ mailox ahead here.
 
-| Feature | mailox v0.2.10 | Mailcow + SOGo (reference) |
+| Feature | mailox v0.2.20 | Mailcow + SOGo (reference) |
 | --- | --- | --- |
 | SMTP inbound + submission (25/587/465) | ✅ mxwire, AUTH over TLS only, sender-login enforcement, open-relay denied | ✅ Postfix |
 | IMAP / POP3 | ✅ dovecrate IMAP4rev1/rev2 (IDLE, CONDSTORE/QRESYNC, SORT/THREAD, ACL, QUOTA), POP3S | ✅ Dovecot, very mature |
@@ -281,7 +284,7 @@ Legend: ✅ Works · 🟡 Partial · ❌ Missing · ➕ mailox ahead here.
 | Webmail / calendar / contacts UI | 🟡 real JMAP webmail + panel calendar/contacts; shallower than SOGo | ✅ SOGo, mature groupware UI |
 | CalDAV / CardDAV | ✅ davbay engine, public `/dav` path + well-known redirect fixed in v0.2.13 | ✅ SOGo |
 | ActiveSync / EAS | ❌ missing | 🟡 available in Mailcow (off/limited by default) |
-| Antispam scoring | ✅ mxshield heuristic symbols + thresholds + quarantine; no Lua/custom rules, no per-user/domain settings | ✅ Rspamd, far larger ecosystem |
+| Antispam scoring | ✅ mxshield heuristic symbols + thresholds + quarantine; per-mailbox/domain thresholds, greylist and Bayes-autolearn settings via API, exported to mxshield by contract | ✅ Rspamd, far larger ecosystem |
 | Bayes / greylisting / DNSBL / fuzzy | ✅ Bayes + greylisting; 🟡 DNSBL and fuzzy are basic | ✅ Rspamd modules |
 | Antivirus | 🟡 ClamAV supported but **off by default**; attachment/macro inspection built in | ✅ ClamAV on by default + Olefy |
 | Quarantine | 🟡 store + panel list/release; release does not train Bayes | ✅ Rspamd + Mailcow UI, release trains Bayes |
@@ -292,40 +295,38 @@ Legend: ✅ Works · 🟡 Partial · ❌ Missing · ➕ mailox ahead here.
 | Sieve filters | ✅ panel CRUD + ManageSieve, core extension set | ✅ Pigeonhole, full extension set |
 | Vacation / forwarding | ✅ Sieve vacation (once per sender per interval) + redirect forwarding with optional keep-copy, relayed via mxwire | ✅ works |
 | Aliases, catch-all, domain aliases, temp aliases | 🟡 all supported, temp aliases first-class; new alias/mailbox inbound works immediately (SIGHUP routing reload) | ✅ aliases/catch-all/domain aliases, temporary aliases |
-| Fail2ban / rate limiting | 🟡 panel/API bans + SMTP rate limits; no firewall (netfilter) bans yet | ✅ netfilter fail2ban |
+| Fail2ban / rate limiting | ✅ panel/API bans + SMTP rate limits + optional nftables firewall bans (host agent, off by default) | ✅ netfilter fail2ban |
 | 2FA TOTP / WebAuthn | ✅ both real, recovery codes included | ✅ TOTP + WebAuthn/YubiKey OTP |
 | App passwords | ✅ work for SMTP, IMAP and POP3 (per-protocol scoping) | ✅ work for mail protocols |
-| OAuth2/OIDC provider | 🟡 endpoints + PKCE exist, treat as partial | 🟡 OAuth2 for app access |
-| External IdP (LDAP/AD/Keycloak) | ❌ missing | ✅ supported |
+| OAuth2/OIDC provider | ✅ discovery/JWKS, browser + JSON authorize, PKCE, form token endpoint, refresh rotation, persistent signing key | 🟡 OAuth2 for app access |
+| External IdP (LDAP/AD/Keycloak) | ✅ LDAP/AD login + OIDC relying-party login (Keycloak/Authentik), admin-group mapping, optional auto-create mailbox; no directory sync | ✅ supported |
 | Backup / restore | ✅ verified snapshots incl. mail/DAV/certs, optional encryption, scheduled | ✅ backup script, documented restore |
 | Autoconfig / autodiscover / mobileconfig | 🟡 endpoints respond, placeholder values found in testing | ✅ works |
 | MTA-STS / TLS-RPT | ✅ policy serving + outbound fetch, TLS-RPT report ingestion | 🟡 policy + DNS record |
-| TLS certificates | ✅ Traefik Let's Encrypt shared with mail ports via cert-sync; single cert, no SNI multi-cert | ✅ ACME for all services, SNI multi-cert |
+| TLS certificates | ✅ Traefik Let's Encrypt shared with mail ports via cert-sync; SNI multi-cert selection (exact/wildcard/default) with hot reload and optional direct HTTPS | ✅ ACME for all services, SNI multi-cert |
 | DNS records page | ✅ live checks incl. PTR, IPv6, HELO SPF, dual DKIM | ✅ incl. PTR/IPv6 |
 | Admin + user panel | ✅ aligned UI, command palette, mobile nav; settings depth smaller | ✅ very complete |
 | REST API + metrics | ✅ admin API + keys, Prometheus metrics, health/alerts | ✅ key-based API |
 | Multi-domain + domain admins | ✅ with per-domain limits | ✅ |
 | Mail queue manager | 🟡 API/UI exists, delivered mail not cleared from the list (fix planned) | ✅ |
 | Routing maps (transports/relay/BCC/TLS policies) | 🟡 panel CRUD, engine propagation partly unwired | ✅ all wired into Postfix |
-| Sync jobs (imapsync) / templates | ❌ missing | ✅ |
+| Sync jobs (imapsync) / templates | ✅ IMAP sync jobs (folder mapping, flags/dates, Message-ID dedup, encrypted stored passwords) + mailbox templates | ✅ |
 | Quota / full-text search | ✅ quota enforcement; ➕ Tantivy FTS on by default | ✅ quota; 🟡 FTS available, often off |
 | Mail storage | 🟡 Postgres metadata + content-addressed blobs, dedup/compression; single-node, no replication | ✅ Maildir/dbox, dsync |
-| Logs / audit | 🟡 audit log + metrics; no live-tail log viewer | ✅ per-service log viewer |
+| Logs / audit | ✅ audit log + metrics + live-tail log viewer API (SSE, redacted) | ✅ per-service log viewer |
 | Resource footprint | ➕ ✅ ~450–700 MiB RAM for the whole stack (measured) | 🟡 typically multi-GB |
-| License / architecture | ➕ MIT OR Apache-2.0, five memory-safe Rust engines | GPL-3.0 / GPL-LGPL, PHP + C daemons |
+| License / architecture | ➕ Apache-2.0, five memory-safe Rust engines | GPL-3.0 / GPL-LGPL, PHP + C daemons |
 
 **Where mailox is ahead:** footprint (small-VPS friendly), native JMAP,
 dual DKIM by default, DNS-page detail (PTR/IPv6/HELO SPF), modern panel,
 TLS-RPT ingestion, full-text search on by default, permissive licensing.
 
 **Where Mailcow is ahead:** decades of upstream maturity, SOGo groupware
-depth and ActiveSync, enterprise identity (LDAP/AD/Keycloak), firewall
-fail2ban, per-user/domain spam settings, transports/ARC/SRS wired into the
-live path, antivirus on by default, imapsync/templates/log viewer, and a
-fuller Sieve extension set.
+depth and ActiveSync, LDAP directory sync, transports/ARC/SRS wired into
+the live path, antivirus on by default, and a fuller Sieve extension set.
 
 **Bottom line:** for a single or small multi-domain server on a small VPS,
-mailox v0.2.10 covers the core Mailcow job end-to-end and scored 10/10
+mailox covers the core Mailcow job end-to-end and scored 10/10
 (plain) on mail-tester live. It is not yet a drop-in Mailcow replacement
 for groupware-heavy, enterprise-IdP, or large multi-tenant use — and the
 bugs in [Known issues](#known-issues-found-in-testing-2026-12-25) are real
@@ -333,13 +334,11 @@ and being fixed.
 
 ## Status and honest limits
 
-Current release: **0.2.19**. The core flow — panel, login, DNS guidance, provisioning, DKIM signing, anti-spam, webmail, calendar/contacts, backup/restore — is implemented and live-tested. This is not 1.0.0 yet: some Mailcow-parity rows remain partial (for example ARC/SRS call-sites, greylist daemon wiring, per-user spam settings), tracked in the audit reports under `audit/` and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
+Current release: **0.2.20**. The core flow — panel, login, DNS guidance, provisioning, DKIM signing, anti-spam, webmail, calendar/contacts, backup/restore — is implemented and live-tested. This is not 1.0.0 yet: some Mailcow-parity rows remain partial (for example ARC/SRS call-sites in the live mail path, ActiveSync, directory sync for external IdPs, single-node storage without replication), tracked in the audit reports under `audit/`, [docs/feature-comparison.md](docs/feature-comparison.md), and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
 
 ## License
 
-Dual-licensed under either of:
-
-- **MIT License** ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
-- **Apache License, Version 2.0** ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
-
-at your option.
+Apache License, Version 2.0 ([LICENSE](LICENSE) or
+<https://www.apache.org/licenses/LICENSE-2.0>). Third-party components
+(Rust crates, web dependencies, fonts loaded from Google Fonts) remain
+under their own licenses; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

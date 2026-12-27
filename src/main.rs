@@ -384,8 +384,19 @@ async fn run_server(cfg: MailoxConfig, in_memory: bool) -> Result<()> {
     ));
 
     let sni_resolver = Arc::new(DynamicSniResolver::new());
-    let cert_store = CertificateStore::new(&cfg.tls.cert_dir);
-    let _ = sni_resolver.reload_from_store(&cert_store);
+    match sni_resolver.load_configured(&cfg.tls, &cfg.server.hostname) {
+        Ok(domains) => {
+            if !domains.is_empty() {
+                info!(?domains, "SNI certificates loaded");
+            }
+        }
+        Err(err) => {
+            // A configured-but-broken SNI cert must be loud, but the
+            // panel (behind the edge proxy) should still come up so
+            // the operator can fix it.
+            warn!(%err, "SNI certificate load failed; HTTPS SNI serving degraded");
+        }
+    }
 
     let scheduler = Arc::new(JobScheduler::with_full_config(
         cfg.scheduler.clone(),
@@ -409,19 +420,30 @@ async fn run_server(cfg: MailoxConfig, in_memory: bool) -> Result<()> {
     } else {
         mailox::core::provisioning::Provisioner::from_config(&cfg.engines)
     };
+    let oidc_keys = Arc::new(if let Some(path) = &cfg.oauth2.signing_key_path {
+        OidcKeyMaterial::load_or_create(path).context("loading OIDC signing key")?
+    } else {
+        warn!(
+            "oauth2.signing_key_path not set: generating an ephemeral OIDC signing key; \
+             ID tokens will not verify across restarts"
+        );
+        OidcKeyMaterial::generate()
+    });
     let state = AppState {
         config: Arc::new(cfg),
         repo,
         guard,
         acme_challenges: Arc::new(AcmeChallengeStore::new()),
-        sni_resolver,
-        oidc_keys: Arc::new(OidcKeyMaterial::generate()),
+        sni_resolver: sni_resolver.clone(),
+        oidc_keys,
         webauthn_challenges: Arc::new(RwLock::new(HashMap::new())),
         provisioner,
         engines,
         watchdog,
         metrics,
         autodiscover,
+        pending_oidc: Arc::new(RwLock::new(HashMap::new())),
+        sync_cancels: Arc::new(RwLock::new(HashMap::new())),
     };
 
     // Startup reconcile: regenerate mxwire routing/DKIM from DB state so
@@ -465,7 +487,20 @@ async fn run_server(cfg: MailoxConfig, in_memory: bool) -> Result<()> {
             }
         });
     }
+    // Optional direct HTTPS with SNI multi-cert selection
+    // (tls.https_enabled). The compose deployment terminates TLS at
+    // the edge proxy instead and leaves this off.
+    let https_enabled = state.config.tls.https_enabled;
+    let bind_https = state.config.server.bind_https.clone();
     let router = build_router(state);
+    if https_enabled {
+        let https_router = router.clone();
+        tokio::spawn(async move {
+            if let Err(err) = serve_https(https_router, sni_resolver, &bind_https).await {
+                tracing::error!(%err, "HTTPS SNI listener failed");
+            }
+        });
+    }
     let make_service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
     let listener = tokio::net::TcpListener::bind(&bind_addr)
         .await
@@ -482,6 +517,54 @@ async fn run_server(cfg: MailoxConfig, in_memory: bool) -> Result<()> {
 
     let _ = sched_handle.await;
     Ok(())
+}
+
+/// Serve the panel over HTTPS with per-domain SNI certificate
+/// selection (exact host, wildcard, then configured default).
+async fn serve_https(
+    router: axum::Router,
+    sni_resolver: Arc<DynamicSniResolver>,
+    bind_addr: &str,
+) -> Result<()> {
+    use axum::extract::ConnectInfo;
+    use tower::ServiceBuilder;
+
+    let server_config = sni_resolver
+        .build_server_config()
+        .context("building SNI TLS server config")?;
+    let acceptor = tokio_rustls::TlsAcceptor::from(server_config);
+    let listener = tokio::net::TcpListener::bind(bind_addr)
+        .await
+        .with_context(|| format!("failed to bind HTTPS listener on {bind_addr}"))?;
+    info!(addr = %bind_addr, "Mailox HTTPS (SNI) server listening");
+    loop {
+        let (tcp, peer) = listener.accept().await?;
+        let acceptor = acceptor.clone();
+        let router = router.clone();
+        tokio::spawn(async move {
+            let tls = match acceptor.accept(tcp).await {
+                Ok(tls) => tls,
+                Err(err) => {
+                    tracing::debug!(%peer, %err, "TLS handshake failed");
+                    return;
+                }
+            };
+            let service = ServiceBuilder::new()
+                .map_request(move |mut req: http::Request<hyper::body::Incoming>| {
+                    req.extensions_mut().insert(ConnectInfo(peer));
+                    req.map(axum::body::Body::new)
+                })
+                .service(router);
+            let hyper_service = hyper_util::service::TowerToHyperService::new(service);
+            let io = hyper_util::rt::TokioIo::new(tls);
+            if let Err(err) = hyper::server::conn::http1::Builder::new()
+                .serve_connection(io, hyper_service)
+                .await
+            {
+                tracing::debug!(%peer, %err, "HTTPS connection ended with error");
+            }
+        });
+    }
 }
 
 async fn run_doctor(cfg: &MailoxConfig) -> Result<()> {

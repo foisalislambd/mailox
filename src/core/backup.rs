@@ -32,8 +32,8 @@ use crate::core::{
     error::{MailoxError, Result},
     models::{
         AdminUser, Alias, ApiKey, AppPassword, BccMap, DkimKey, Domain, ForwardingHost, Mailbox,
-        MtaStsPolicy, OAuth2Client, RateLimitRule, RecipientMap, RelayHost, SpamPolicy, TlsPolicy,
-        TransportMap,
+        MailboxTemplate, MtaStsPolicy, OAuth2Client, RateLimitRule, RecipientMap, RelayHost,
+        SpamPolicy, SpamSettings, SyncJob, TlsPolicy, TransportMap,
     },
 };
 
@@ -98,6 +98,17 @@ pub struct BackupStateSnapshot {
     pub transport_passwords: BTreeMap<uuid::Uuid, String>,
     #[serde(default)]
     pub settings: BTreeMap<String, String>,
+    #[serde(default)]
+    pub spam_settings: Vec<SpamSettings>,
+    #[serde(default)]
+    pub mailbox_templates: Vec<MailboxTemplate>,
+    #[serde(default)]
+    pub sync_jobs: Vec<SyncJob>,
+    /// Encrypted sync-job source passwords (side map, like other secrets).
+    #[serde(default)]
+    pub sync_job_passwords: BTreeMap<uuid::Uuid, String>,
+    #[serde(default)]
+    pub sync_job_dest_passwords: BTreeMap<uuid::Uuid, String>,
 }
 
 /// Checksum manifest stored at `manifest.json` inside the archive.

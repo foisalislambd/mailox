@@ -11,7 +11,7 @@ pub mod state;
 use axum::{
     extract::DefaultBodyLimit,
     middleware as axum_mw,
-    routing::{any, delete, get, patch, post},
+    routing::{any, delete, get, patch, post, put},
     Router,
 };
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
@@ -26,6 +26,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/auth/login", post(routes::auth_login::login))
         .route("/auth/logout", post(routes::auth_login::logout))
         .route("/auth/me", get(routes::auth_login::me))
+        .route("/auth/external", get(routes::identity::external_auth_info))
+        .route("/auth/ldap/login", post(routes::identity::ldap_login))
+        .route("/auth/oidc/start", get(routes::identity::oidc_start))
+        .route("/auth/oidc/callback", get(routes::identity::oidc_callback))
         .route(
             "/auth/change-password",
             post(routes::auth_login::change_password),
@@ -136,6 +140,46 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::bans::list_bans).post(routes::bans::create_ban),
         )
         .route("/bans/{ip}", delete(routes::bans::delete_ban))
+        .route("/bans/firewall", get(routes::bans::firewall_desired_state))
+        .route("/logs", get(routes::logs::list_log_sources))
+        .route("/logs/{source}", get(routes::logs::tail_log))
+        .route("/logs/{source}/stream", get(routes::logs::stream_log))
+        .route(
+            "/spam-settings/{scope}",
+            get(routes::spam_settings::get_spam_settings)
+                .put(routes::spam_settings::upsert_spam_settings)
+                .delete(routes::spam_settings::delete_spam_settings),
+        )
+        .route(
+            "/engine-contract/spam-routing",
+            get(routes::spam_settings::engine_contract),
+        )
+        .route(
+            "/mailbox-templates",
+            get(routes::templates::list_templates).post(routes::templates::create_template),
+        )
+        .route(
+            "/mailbox-templates/{id}",
+            put(routes::templates::update_template).delete(routes::templates::delete_template),
+        )
+        .route(
+            "/mailbox-templates/{id}/apply",
+            post(routes::templates::apply_template),
+        )
+        .route(
+            "/sync-jobs",
+            get(routes::sync_jobs::list_sync_jobs).post(routes::sync_jobs::create_sync_job),
+        )
+        .route(
+            "/sync-jobs/{id}",
+            delete(routes::sync_jobs::delete_sync_job),
+        )
+        .route("/sync-jobs/{id}/run", post(routes::sync_jobs::run_sync_job))
+        .route(
+            "/sync-jobs/{id}/cancel",
+            post(routes::sync_jobs::cancel_sync_job),
+        )
+        .route("/tls/sni", get(routes::mailq::sni_status))
         .route(
             "/domain-admins",
             get(routes::rbac::list_domain_admins).post(routes::rbac::upsert_domain_admin),
@@ -331,9 +375,15 @@ pub fn build_router(state: AppState) -> Router {
             get(routes::oauth2::openid_configuration),
         )
         .route("/.well-known/jwks.json", get(routes::oauth2::jwks))
-        .route("/oauth2/authorize", post(routes::oauth2::authorize))
+        .route(
+            "/oauth2/authorize",
+            get(routes::oauth2::authorize_get).post(routes::oauth2::authorize),
+        )
         .route("/oauth2/token", post(routes::oauth2::token))
-        .route("/oauth2/userinfo", get(routes::oauth2::userinfo))
+        .route(
+            "/oauth2/userinfo",
+            get(routes::oauth2::userinfo).post(routes::oauth2::userinfo),
+        )
         .route("/oauth2/revoke", post(routes::oauth2::revoke))
         .route(
             "/.well-known/mta-sts.txt",

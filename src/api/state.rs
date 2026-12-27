@@ -29,6 +29,14 @@ use crate::guard::BruteForceGuard;
 use crate::scheduler::{HealthWatchdog, MetricsRegistry};
 use crate::tls::{AcmeChallengeStore, DynamicSniResolver};
 
+/// In-flight external OIDC login (state -> nonce + PKCE verifier).
+#[derive(Debug, Clone)]
+pub struct PendingOidcFlow {
+    pub nonce: String,
+    pub code_verifier: String,
+    pub expires_at: chrono::DateTime<chrono::Utc>,
+}
+
 /// Shared application state injected into every Axum handler.
 #[derive(Clone)]
 pub struct AppState {
@@ -44,12 +52,33 @@ pub struct AppState {
     pub watchdog: Arc<HealthWatchdog>,
     pub metrics: Arc<MetricsRegistry>,
     pub autodiscover: AutodiscoverConfig,
+    /// Pending external-OIDC logins by `state` value.
+    pub pending_oidc: Arc<RwLock<HashMap<String, PendingOidcFlow>>>,
+    /// Cancel flags for running IMAP sync jobs by job id.
+    pub sync_cancels: Arc<RwLock<HashMap<uuid::Uuid, Arc<std::sync::atomic::AtomicBool>>>>,
 }
 
 impl AppState {
     /// Regenerate mxwire routing/DKIM config from current DB state and
     /// request an engine restart if it changed. Errors are returned, never
     /// swallowed; callers decide whether to fail the request.
+    /// Export the spam/routing engine contract file for mxshield/
+    /// mxwire (see docs/ENGINE-CONTRACT-SPAM-ROUTING.md). Best-effort
+    /// with loud logging: the DB write already succeeded, and engines
+    /// can also poll the contract endpoint.
+    pub async fn export_spam_routing_contract(&self) {
+        if self.provisioner.is_disabled() {
+            return;
+        }
+        let dir = self.config.engines.mxwire_config_dir.clone();
+        if let Err(err) =
+            crate::core::spam_contract::export_contract(&self.config, self.repo.as_ref(), &dir)
+                .await
+        {
+            tracing::error!(%err, "spam-routing contract export failed");
+        }
+    }
+
     pub async fn sync_mxwire(&self) -> crate::core::Result<()> {
         if self.provisioner.is_disabled() {
             return Ok(());
