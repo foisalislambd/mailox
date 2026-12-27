@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.21 — ActiveSync public route
+
+- **Exchange ActiveSync reachable**: Traefik now routes the exact
+  `/Microsoft-Server-ActiveSync` path on the mail hostname to
+  dovecrate's EAS listener (`deploy/install.sh` dynamic config;
+  `deploy/update.sh` backfills the route idempotently on existing
+  installs, Traefik reloads it live). Internal JMAP service headers
+  (`X-Dovecrate-Account`, `X-Service-Token`, `X-Davbay-Principal`)
+  are stripped at the edge; only that one path is exposed from the
+  dovecrate HTTP listener, JMAP/metrics stay internal.
+- dovecrate compose service gets `DOVECRATE_ACTIVESYNC_PUBLIC_URL`
+  and `deploy/dovecrate.example.toml` documents `[activesync]`.
+- Honest scope: EAS is basic **mail** sync (FolderSync, Sync, Ping,
+  Provision, SendMail, MoveItems, folder CRUD, GetItemEstimate,
+  Search, ItemOperations attachment fetch). No EAS
+  calendar/contacts/tasks sync — davbay CalDAV/CardDAV serves those.
+
 ## 0.2.20 — backend parity wave
 
 - **Fail2ban firewall bans**: optional nftables enforcement via host

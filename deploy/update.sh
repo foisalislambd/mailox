@@ -62,6 +62,49 @@ chmod 755 "${INSTALL_DIR}/config/cert-sync" 2>/dev/null || true
 chmod 644 "${INSTALL_DIR}/config/cert-sync/.restart-engines-tls" 2>/dev/null || true
 chown -R 10001:10001 "${INSTALL_DIR}/config/cert-sync" 2>/dev/null || true
 
+# ActiveSync route backfill: installs created before the EAS router
+# existed have a proxy/dynamic.yml without it (install.sh regenerates
+# the whole file; update.sh must not clobber operator edits, so patch
+# idempotently). Traefik watches the file and reloads without restart.
+DYNAMIC_YML="${INSTALL_DIR}/config/proxy/dynamic.yml"
+if [[ -f "${DYNAMIC_YML}" ]] && ! grep -q 'dovecrate-eas-https' "${DYNAMIC_YML}"; then
+  log "Backfilling ActiveSync (/Microsoft-Server-ActiveSync) Traefik route..."
+  MAILOX_HOSTNAME="${MAILOX_HOSTNAME:-mail.example.com}" python3 - "${DYNAMIC_YML}" <<'PYEOF'
+import os, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+host = os.environ["MAILOX_HOSTNAME"]
+text = path.read_text()
+router = f"""    dovecrate-eas-https:
+      rule: "Host(`{host}`) && (Path(`/Microsoft-Server-ActiveSync`) || Path(`/Microsoft-Server-ActiveSync/`))"
+      entryPoints: ["websecure"]
+      service: dovecrate
+      middlewares: ["strip-eas-service-headers"]
+      priority: 100
+      tls:
+        certResolver: letsencrypt
+"""
+middleware = """    strip-eas-service-headers:
+      headers:
+        customRequestHeaders:
+          X-Dovecrate-Account: ""
+          X-Service-Token: ""
+          X-Davbay-Principal: ""
+"""
+service = """    dovecrate:
+      loadBalancer:
+        servers:
+          - url: "http://dovecrate:8081"
+"""
+if "    mailox-https:" in text:
+    text = text.replace("    mailox-https:", router + "    mailox-https:", 1)
+if "\n  services:" in text:
+    text = text.replace("\n  services:", "\n" + middleware + "  services:", 1)
+if "    dovecrate:" not in text:
+    text = text.rstrip("\n") + "\n" + service
+path.write_text(text)
+PYEOF
+fi
+
 # 3. Restart the stack (migrations run automatically on mailox start).
 log "Restarting stack..."
 compose up -d --remove-orphans

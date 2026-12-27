@@ -199,6 +199,19 @@ http:
       priority: 100
       tls:
         certResolver: letsencrypt
+    # Exchange ActiveSync: the exact EAS path goes straight to
+    # dovecrate's HTTP listener (same listener as JMAP, internal
+    # only). Only this path is public; JMAP/metrics/health on that
+    # listener stay unreachable from outside. HTTP Basic mailbox /
+    # app-password auth happens in dovecrate.
+    dovecrate-eas-https:
+      rule: "Host(\`${HOSTNAME}\`) && (Path(\`/Microsoft-Server-ActiveSync\`) || Path(\`/Microsoft-Server-ActiveSync/\`))"
+      entryPoints: ["websecure"]
+      service: dovecrate
+      middlewares: ["strip-eas-service-headers"]
+      priority: 100
+      tls:
+        certResolver: letsencrypt
     mailox-https:
       rule: "Host(\`${HOSTNAME}\`)"
       entryPoints: ["websecure"]
@@ -242,6 +255,16 @@ http:
         customRequestHeaders:
           X-Service-Token: ""
           X-Davbay-Principal: ""
+    # Same edge rule for ActiveSync: a public client must never
+    # present dovecrate's internal JMAP service credentials
+    # (Bearer secret + X-Dovecrate-Account impersonation). EAS uses
+    # HTTP Basic only, so strip the internal headers here.
+    strip-eas-service-headers:
+      headers:
+        customRequestHeaders:
+          X-Dovecrate-Account: ""
+          X-Service-Token: ""
+          X-Davbay-Principal: ""
   services:
     mailox:
       loadBalancer:
@@ -251,6 +274,10 @@ http:
       loadBalancer:
         servers:
           - url: "http://davbay:8082"
+    dovecrate:
+      loadBalancer:
+        servers:
+          - url: "http://dovecrate:8081"
 EOF2
 # --- Provisioning sync (mxwire config regeneration + restart watcher) ---
 # Mailox regenerates mxwire.toml from mxwire.toml.template (preserving
