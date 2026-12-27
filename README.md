@@ -283,7 +283,7 @@ Legend: ✅ Works · 🟡 Partial · ❌ Missing · ➕ mailox ahead here.
 | JMAP | ➕ ✅ native (session, Mailbox/Email/Thread, blob up/download, push); webmail is built on it | ❌ no native JMAP |
 | Webmail / calendar / contacts UI | 🟡 real JMAP webmail + panel calendar/contacts; shallower than SOGo | ✅ SOGo, mature groupware UI |
 | CalDAV / CardDAV | ✅ davbay engine, public `/dav` path + well-known redirect fixed in v0.2.13 | ✅ SOGo |
-| ActiveSync / EAS | ❌ missing | 🟡 available in Mailcow (off/limited by default) |
+| ActiveSync / EAS | 🟡 dovecrate basic mail sync (FolderSync/Sync/Ping/Provision/SendMail/Search/ItemOperations attachment fetch) at public `/Microsoft-Server-ActiveSync`; no calendar/contacts/tasks sync (CalDAV/CardDAV instead) | 🟡 available in Mailcow (off/limited by default) |
 | Antispam scoring | ✅ mxshield heuristic symbols + thresholds + quarantine; per-mailbox/domain thresholds, greylist and Bayes-autolearn settings via API, exported to mxshield by contract | ✅ Rspamd, far larger ecosystem |
 | Bayes / greylisting / DNSBL / fuzzy | ✅ Bayes + greylisting; 🟡 DNSBL and fuzzy are basic | ✅ Rspamd modules |
 | Antivirus | 🟡 ClamAV supported but **off by default**; attachment/macro inspection built in | ✅ ClamAV on by default + Olefy |
@@ -322,7 +322,7 @@ dual DKIM by default, DNS-page detail (PTR/IPv6/HELO SPF), modern panel,
 TLS-RPT ingestion, full-text search on by default, permissive licensing.
 
 **Where Mailcow is ahead:** decades of upstream maturity, SOGo groupware
-depth and ActiveSync, LDAP directory sync, transports/ARC/SRS wired into
+depth and full ActiveSync groupware sync, LDAP directory sync, transports/ARC/SRS wired into
 the live path, antivirus on by default, and a fuller Sieve extension set.
 
 **Bottom line:** for a single or small multi-domain server on a small VPS,
@@ -334,7 +334,7 @@ and being fixed.
 
 ## Status and honest limits
 
-Current release: **0.2.20**. The core flow — panel, login, DNS guidance, provisioning, DKIM signing, anti-spam, webmail, calendar/contacts, backup/restore — is implemented and live-tested. This is not 1.0.0 yet: some Mailcow-parity rows remain partial (for example ARC/SRS call-sites in the live mail path, ActiveSync, directory sync for external IdPs, single-node storage without replication), tracked in the audit reports under `audit/`, [docs/feature-comparison.md](docs/feature-comparison.md), and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
+Current release: **0.2.20**. The core flow — panel, login, DNS guidance, provisioning, DKIM signing, anti-spam, webmail, calendar/contacts, backup/restore — is implemented and live-tested. This is not 1.0.0 yet: some Mailcow-parity rows remain partial (for example ARC/SRS call-sites in the live mail path, EAS calendar/contacts sync, directory sync for external IdPs, single-node storage without replication), tracked in the audit reports under `audit/`, [docs/feature-comparison.md](docs/feature-comparison.md), and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
 
 ## License
 

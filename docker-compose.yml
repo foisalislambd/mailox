@@ -164,7 +164,7 @@ services:
       start_period: 10s
       retries: 3
 
-  # 3. dovecrate — IMAP4rev2 / IMAPS / POP3S / LMTP / ManageSieve / JMAP mail store
+  # 3. dovecrate — IMAP4rev2 / IMAPS / POP3S / LMTP / ManageSieve / JMAP / ActiveSync mail store
   dovecrate:
     image: ${DOVECRATE_IMAGE:-ghcr.io/foisalislambd/dovecrate:${MAILOX_VERSION:-latest}}
     container_name: mailox-dovecrate
@@ -190,6 +190,10 @@ services:
       DOVECRATE_JMAP_SERVICE_SECRET: ${DOVECRATE_JMAP_SERVICE_SECRET:-}
       # Sieve vacation/redirect mail relays via mxwire (trusted internal network).
       DOVECRATE_OUTBOUND_SMTP_ADDR: mxwire:25
+      # ActiveSync Autodiscover public base URL (EAS itself is on
+      # by default in dovecrate; Traefik exposes only the exact
+      # /Microsoft-Server-ActiveSync path to dovecrate:8081).
+      DOVECRATE_ACTIVESYNC_PUBLIC_URL: https://${MAILOX_HOSTNAME:-mail.example.com}
       RUST_LOG: ${RUST_LOG:-info}
     ports:
       - "143:143"
