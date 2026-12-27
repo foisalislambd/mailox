@@ -39,9 +39,10 @@ impl EffectiveSpamSettings {
         Self {
             reject_threshold: cfg.engines.spam.reject_threshold,
             // Quarantine sits between add-header and reject by default.
-            quarantine_threshold: (cfg.engines.spam.add_header_threshold
-                + cfg.engines.spam.reject_threshold)
-                / 2.0,
+            quarantine_threshold: f32::midpoint(
+                cfg.engines.spam.add_header_threshold,
+                cfg.engines.spam.reject_threshold,
+            ),
             add_header_threshold: cfg.engines.spam.add_header_threshold,
             greylist_enabled: cfg.engines.spam.greylist_enabled,
             bayes_autolearn: true,

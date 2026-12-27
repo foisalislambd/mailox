@@ -13,6 +13,9 @@ use std::path::Path;
 
 use crate::core::error::{MailoxError, Result};
 
+/// Bounded tail read: at most this many bytes from the file end.
+const MAX_TAIL_BYTES: u64 = 4 * 1024 * 1024;
+
 /// Keys whose values are always masked in log lines.
 const SECRET_KEYS: &[&str] = &[
     "password",
@@ -154,7 +157,6 @@ pub fn tail_lines(path: &Path, max_lines: usize) -> Result<(Vec<String>, u64)> {
         .len();
     // Read at most ~4 MiB from the tail; enough for max_lines of
     // ordinary log lines without loading a huge file.
-    const MAX_TAIL_BYTES: u64 = 4 * 1024 * 1024;
     let start = size.saturating_sub(MAX_TAIL_BYTES);
     file.seek(SeekFrom::Start(start))
         .map_err(|e| MailoxError::Internal(format!("log seek failed: {e}")))?;

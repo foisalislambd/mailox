@@ -181,7 +181,7 @@ mod tests {
         assert!(!cfg.firewall_enabled);
         let state = desired_state(&cfg, &[ban("203.0.113.7", 3600)], Utc::now());
         assert!(!state.enabled);
-        assert!(state.bans.is_empty());
+        assert_eq!(state.bans.len(), 0);
         let script = render_nft_script(&state);
         assert_eq!(
             script.lines().last().expect("line"),
@@ -191,9 +191,11 @@ mod tests {
 
     #[test]
     fn whitelist_loopback_and_expired_are_withheld() {
-        let mut cfg = GuardConfig::default();
-        cfg.firewall_enabled = true;
-        cfg.whitelist_cidrs = vec!["198.51.100.0/24".into()];
+        let cfg = GuardConfig {
+            firewall_enabled: true,
+            whitelist_cidrs: vec!["198.51.100.0/24".into()],
+            ..GuardConfig::default()
+        };
         let bans = vec![
             ban("203.0.113.7", 3600),
             ban("198.51.100.9", 3600), // whitelisted
@@ -217,8 +219,10 @@ mod tests {
 
     #[test]
     fn duplicate_ip_keeps_longest_timeout() {
-        let mut cfg = GuardConfig::default();
-        cfg.firewall_enabled = true;
+        let cfg = GuardConfig {
+            firewall_enabled: true,
+            ..GuardConfig::default()
+        };
         let bans = vec![ban("203.0.113.7", 60), ban("203.0.113.7", 3600)];
         let state = desired_state(&cfg, &bans, Utc::now());
         assert_eq!(state.bans.len(), 1);

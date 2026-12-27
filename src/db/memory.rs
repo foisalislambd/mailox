@@ -1188,7 +1188,7 @@ impl MailoxRepository for InMemoryRepository {
         item.validate()?;
         let key = item.scope.trim().to_ascii_lowercase();
         let mut stored = item;
-        stored.scope = key.clone();
+        stored.scope.clone_from(&key);
         self.write_state()?
             .spam_settings
             .insert(key, stored.clone());

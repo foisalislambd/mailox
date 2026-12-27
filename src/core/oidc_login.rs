@@ -125,7 +125,7 @@ fn percent_encode(value: &str) -> String {
     for byte in value.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char)
+                out.push(byte as char);
             }
             _ => out.push_str(&format!("%{byte:02X}")),
         }
@@ -401,7 +401,7 @@ mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
 
-    fn make_token(key: &SigningKey, claims: serde_json::Value) -> String {
+    fn make_token(key: &SigningKey, claims: &serde_json::Value) -> String {
         let header = B64URL.encode(br#"{"alg":"EdDSA","typ":"JWT","kid":"test-1"}"#);
         let payload = B64URL.encode(serde_json::to_vec(&claims).expect("claims"));
         let input = format!("{header}.{payload}");
@@ -421,7 +421,7 @@ mod tests {
             "iss": "https://idp.example.com", "sub": "u1", "aud": "mailox",
             "exp": now + 600, "nonce": "n-1", "email": "alice@example.com",
         });
-        let token = make_token(&key, good.clone());
+        let token = make_token(&key, &good);
         let claims = verify_id_token(
             &token,
             &jwks,

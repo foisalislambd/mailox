@@ -439,10 +439,10 @@ pub async fn run_sync(
     max_message_bytes: usize,
     cancel: &AtomicBool,
 ) -> Result<SyncOutcome> {
-    let mut src = ImapClient::connect(source).await?;
-    let mut dst = ImapClient::connect(dest).await?;
+    let mut source_client = ImapClient::connect(source).await?;
+    let mut dest_client = ImapClient::connect(dest).await?;
     let mut outcome = SyncOutcome::default();
-    let folders = src.list_folders().await?;
+    let folders = source_client.list_folders().await?;
     for (folder, delimiter) in folders {
         if exclude_folders
             .iter()
@@ -451,25 +451,25 @@ pub async fn run_sync(
             continue;
         }
         if cancel.load(Ordering::Relaxed) {
-            src.logout().await;
-            dst.logout().await;
+            source_client.logout().await;
+            dest_client.logout().await;
             return Err(MailoxError::Validation("sync job cancelled".into()));
         }
         let dest_folder = dest_folder_name(&folder, &delimiter, dest_prefix);
-        if src.select(&folder).await.is_err() {
+        if source_client.select(&folder).await.is_err() {
             continue; // e.g. \Noselect containers
         }
-        dst.ensure_folder(&dest_folder).await?;
-        let existing = dst.folder_message_ids().await.unwrap_or_default();
-        let uids = src.uid_search_all().await?;
+        dest_client.ensure_folder(&dest_folder).await?;
+        let existing = dest_client.folder_message_ids().await.unwrap_or_default();
+        let uids = source_client.uid_search_all().await?;
         outcome.folders += 1;
         for uid in uids {
             if cancel.load(Ordering::Relaxed) {
-                src.logout().await;
-                dst.logout().await;
+                source_client.logout().await;
+                dest_client.logout().await;
                 return Err(MailoxError::Validation("sync job cancelled".into()));
             }
-            let (flags, date, raw) = src.fetch_message(uid).await?;
+            let (flags, date, raw) = source_client.fetch_message(uid).await?;
             if raw.len() > max_message_bytes {
                 outcome.skipped += 1;
                 continue;
@@ -480,13 +480,14 @@ pub async fn run_sync(
                     continue;
                 }
             }
-            dst.append(&dest_folder, &flags, date.as_deref(), &raw)
+            dest_client
+                .append(&dest_folder, &flags, date.as_deref(), &raw)
                 .await?;
             outcome.copied += 1;
         }
     }
-    src.logout().await;
-    dst.logout().await;
+    source_client.logout().await;
+    dest_client.logout().await;
     Ok(outcome)
 }
 
