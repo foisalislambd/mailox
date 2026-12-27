@@ -5,7 +5,7 @@
 [![CI](https://github.com/foisalislambd/mailox/actions/workflows/ci.yml/badge.svg)](https://github.com/foisalislambd/mailox/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Current release: **0.2.26** (engines: mxwire 0.2.6 · dovecrate 0.2.7 · mxshield 0.2.2 · davbay 0.2.3). Apache-2.0 only.
+Current release: **0.2.27** (engines: mxwire 0.2.6 · dovecrate 0.2.8 · mxshield 0.2.2 · davbay 0.2.3). Apache-2.0 only.
 
 **Mailox** is a modern, lightweight, memory-safe Rust mail suite — a Mailcow-style mail server built from focused engines: SMTP, IMAP/POP3, anti-spam, and calendar/contacts, with an admin panel and webmail served at your mail hostname (`https://mail.example.com`). Built with `#![forbid(unsafe_code)]`, it covers domain/mailbox management, DKIM, DNS record guidance with live checks, automatic Let's Encrypt certificates, client autoconfig/autodiscover, MTA-STS, brute-force protection, and SHA-256-verified backups.
 
@@ -280,7 +280,7 @@ live-measured against a Mailcow install in this pass.
 
 Legend: ✅ Works · 🟡 Partial · ❌ Missing · ➕ mailox ahead here.
 
-| Feature | mailox v0.2.26 | Mailcow + SOGo (reference) |
+| Feature | mailox v0.2.27 | Mailcow + SOGo (reference) |
 | --- | --- | --- |
 | SMTP inbound + submission (25/587/465) | ✅ mxwire, AUTH over TLS only, sender-login enforcement, open-relay denied | ✅ Postfix |
 | IMAP / POP3 | ✅ dovecrate IMAP4rev1/rev2 (IDLE, CONDSTORE/QRESYNC, SORT/THREAD, ACL, QUOTA), POP3S | ✅ Dovecot, very mature |
@@ -339,7 +339,7 @@ and being fixed.
 
 ## Status and honest limits
 
-Current release: **0.2.26**. The core flow — panel, login, setup wizard, login-as-user, DNS guidance, provisioning, dual DKIM + ARC/SRS, anti-spam with ClamAV default-on and spam-settings auto-sync, webmail, calendar/contacts, ActiveSync mail sync, log viewer, backup/restore — is implemented and live-tested. This is not 1.0.0 yet. Honest remaining gaps: EAS calendar/contacts/tasks sync, GAL search and Settings/ResolveRecipients; single-node storage without replication/dsync; no LDAP/AD directory sync (login-time identity mapping only); SOGo-depth groupware UI; fuller Sieve extension set upstream. Tracked in the audit reports under `audit/`, [docs/feature-comparison.md](docs/feature-comparison.md), and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
+Current release: **0.2.27**. The core flow — panel, login, setup wizard, login-as-user, DNS guidance, provisioning, dual DKIM + ARC/SRS, anti-spam with ClamAV default-on and spam-settings auto-sync, webmail, calendar/contacts, ActiveSync mail sync, log viewer, backup/restore — is implemented and live-tested. This is not 1.0.0 yet. Honest remaining gaps: EAS calendar/contacts/tasks sync, GAL search and Settings/ResolveRecipients; single-node storage without replication/dsync; no LDAP/AD directory sync (login-time identity mapping only); SOGo-depth groupware UI; fuller Sieve extension set upstream. Tracked in the audit reports under `audit/`, [docs/feature-comparison.md](docs/feature-comparison.md), and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
 
 ## License
 
