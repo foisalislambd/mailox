@@ -100,7 +100,7 @@ async fn seed_domain_mailbox(app: &axum::Router) {
             Some(json!({
                 "local_part": "alice", "domain": "example.com",
                 "display_name": "Alice", "password": "correct-horse-1",
-                "quota_bytes": 1073741824i64, "active": true
+                "quota_bytes": 1_073_741_824i64, "active": true
             })),
         ))
         .await
@@ -363,12 +363,14 @@ async fn logs_tail_and_stream_are_redacted() {
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers()["content-type"], "text/event-stream");
     let mut body = resp.into_body();
-    use http_body_util::BodyExt;
-    let frame = tokio::time::timeout(std::time::Duration::from_secs(5), body.frame())
-        .await
-        .expect("frame in time")
-        .expect("frame")
-        .expect("ok frame");
+    let frame = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        http_body_util::BodyExt::frame(&mut body),
+    )
+    .await
+    .expect("frame in time")
+    .expect("frame")
+    .expect("ok frame");
     let data = frame.into_data().expect("data frame");
     let text = String::from_utf8(data.to_vec()).unwrap();
     assert!(text.contains("event: line"), "{text}");
@@ -438,7 +440,7 @@ async fn spam_settings_templates_sync_jobs_and_contract() {
             "/api/v1/mailbox-templates",
             Some(json!({
                 "name": "Standard user",
-                "quota_bytes": 2147483648i64,
+                "quota_bytes": 2_147_483_648i64,
                 "spam": {"reject_threshold": 12.0},
                 "sieve_filters": [{
                     "name": "Junk rule", "priority": 1, "active": true,
@@ -468,7 +470,7 @@ async fn spam_settings_templates_sync_jobs_and_contract() {
     assert_eq!(resp.status(), StatusCode::CREATED);
     let mailbox = read_json(resp).await;
     assert_eq!(mailbox["username"], "bob@example.com");
-    assert_eq!(mailbox["quota_bytes"], 2147483648i64);
+    assert_eq!(mailbox["quota_bytes"], 2_147_483_648i64);
     // Template spam settings landed on the new mailbox.
     let resp = app
         .clone()
@@ -536,7 +538,7 @@ async fn sni_status_and_external_auth_info() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body = read_json(resp).await;
     assert_eq!(body["https_enabled"], false);
-    assert!(body["loaded_domains"].as_array().unwrap().is_empty());
+    assert_eq!(body["loaded_domains"].as_array().unwrap().len(), 0);
 
     let resp = app
         .clone()
