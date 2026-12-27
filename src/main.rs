@@ -3,8 +3,9 @@
 //! domain/mailbox/DKIM management, doctor diagnostics, and verified tar.gz backup/restore.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -28,7 +29,9 @@ use mailox::scheduler::{HealthWatchdog, JobScheduler, MetricsRegistry};
 use mailox::tls::{AcmeChallengeStore, CertificateStore, DynamicSniResolver};
 use tokio::sync::watch;
 use tracing::{info, warn};
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{
+    fmt::MakeWriter, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter,
+};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -137,16 +140,84 @@ enum DkimAction {
     },
 }
 
+/// Append-only log file writer for the panel live-tail viewer.
+/// Truncates itself past 20 MiB so the file can never fill the disk;
+/// the viewer tails from the end, so a truncation just restarts it.
+#[derive(Clone)]
+struct LogFileWriter {
+    inner: Arc<Mutex<(std::fs::File, u64)>>,
+}
+
+impl Write for LogFileWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (file, written) = &mut *guard;
+        if *written > 20 * 1024 * 1024 {
+            use std::io::Seek;
+            file.set_len(0)?;
+            file.seek(std::io::SeekFrom::Start(0))?;
+            *written = 0;
+        }
+        let n = file.write(buf)?;
+        *written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.0.flush()
+    }
+}
+
+impl<'a> MakeWriter<'a> for LogFileWriter {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// Stdout logging always; plus the configured `mailox` log file when
+/// its directory is writable (the compose deployment mounts a volume
+/// at /var/log/mailox), so System → Logs has real lines to tail.
+fn init_tracing(cfg: &MailoxConfig) {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let file_layer = cfg.logs.sources.get("mailox").and_then(|path| {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).ok()?;
+        }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()?;
+        let size = file.metadata().map_or(0, |m| m.len());
+        Some(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(LogFileWriter {
+                    inner: Arc::new(Mutex::new((file, size))),
+                }),
+        )
+    });
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer())
+        .with(file_layer)
+        .init();
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .init();
-
     let cli = Cli::parse();
     let cfg = load_config(cli.config.as_deref())?;
+    init_tracing(&cfg);
 
     match cli.command {
         Commands::Serve { in_memory } => run_server(cfg, in_memory).await,

@@ -399,6 +399,14 @@ export interface DnsRecordCheck {
 
 
 
+/** One configured live-tail log source from GET /api/v1/logs. */
+export interface LogSourceInfo {
+  name: string;
+  path: string;
+  available: boolean;
+  size_bytes: number;
+}
+
 export interface UnifiedLogEntry {
   id: string;
   timestamp: string;

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.22 — live-tail log viewer UI
+
+- **Logs page (System → Logs)**: live tail over the SSE log API with
+  service filter (including all services), level filter, search,
+  pause/resume with held-line count, clear, download of the filtered
+  view, follow-tail toggle, auto-reconnect, and copy per line. Audit
+  entries moved to their own tab on the same page. Compact layout in
+  light/dark and on mobile. The compose deployment now mounts a
+  `mailox_logs` volume at `/var/log/mailox` and mailox writes its own
+  `mailox.log` there (self-truncating past 20 MiB) so the viewer has
+  real lines; other sources appear as engines write their files.
+
 ## 0.2.21 — backend gaps: SRS, spam sync, ClamAV, quota usage
 
 - **SRS forwarding actually configured**: mailox provisioning renders

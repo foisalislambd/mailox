@@ -25,6 +25,7 @@ import type {
   Domain,
   ForwardingHost,
   LoginResponse,
+  LogSourceInfo,
   Mailbox,
   OAuth2Client,
   OperatorSettings,
@@ -451,6 +452,10 @@ export const mailoxApi = {
     apiRequest<void>(`/api/v1/oauth2/clients/${encodeURIComponent(clientId)}`, { method: "DELETE" }),
 
   listAuditLogs: (limit = 50) => apiRequest<AuditLogEntry[]>(`/api/v1/audit-logs?limit=${limit}`),
+
+  /** Configured live-tail log sources (super-admin only). The SSE
+   * stream itself is fetched by LogsView so it can send the API key. */
+  listLogSources: () => apiRequest<LogSourceInfo[]>("/api/v1/logs"),
 
   // Platform: settings, version/update, backups, API keys
   getSettings: () => apiRequest<OperatorSettings>("/api/v1/settings"),
