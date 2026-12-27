@@ -41,7 +41,8 @@ only if you also want panel lockout. Preview the exact ruleset with
 
 ### Log viewer
 
-Super-admins can tail configured log files from the API
+Super-admins can tail configured log files from the panel
+(System → Logs, live tail with pause/filter/download) or the API
 (`GET /api/v1/logs`, `GET /api/v1/logs/{source}`,
 `GET /api/v1/logs/{source}/stream` as Server-Sent Events). Only files
 listed in `logs.sources` are readable, and every line is
