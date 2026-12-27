@@ -129,8 +129,6 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
     if (error) setError(null);
   };
 
-  const hostname = window.location.hostname;
-
   const finish = (user: CurrentUser) => {
     onSuccess(isAdminUser(user) ? "/admin/overview" : "/webmail", user);
   };
@@ -291,9 +289,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                 {username.trim()}
               </span>
             </p>
-          ) : (
-            <p className="mt-1 truncate font-mono text-xs text-[var(--text-muted)]">{hostname}</p>
-          )}
+          ) : null}
         </div>
 
         {error && (

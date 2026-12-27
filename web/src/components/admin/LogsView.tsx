@@ -46,6 +46,15 @@ function detectLevel(raw: string): Level {
   return "ERROR";
 }
 
+/** Display text without the duplicated level/timestamp prefix the raw
+ *  line carries (the level chip already shows it); copy keeps raw. */
+function displayLine(raw: string): string {
+  return raw.replace(
+    /^(?:FATAL|CRITICAL|PANIC|ERROR|ERR|WARN|WARNING|INFO|DEBUG|TRACE)\s+\d{4}-\d{2}-\d{2}[T ]\S+\s+(?:FATAL|CRITICAL|PANIC|ERROR|ERR|WARN|WARNING|INFO|DEBUG|TRACE)\s+/i,
+    "",
+  );
+}
+
 function levelClass(level: Level): string {
   switch (level) {
     case "ERROR":
@@ -512,7 +521,7 @@ export function LogsView({ store }: { store: MailoxStore }) {
                         {log.level}
                       </span>
                       <span className="min-w-0 basis-full leading-relaxed break-all whitespace-pre-wrap text-[var(--text-primary)] sm:flex-1 sm:basis-auto">
-                        {log.raw}
+                        {displayLine(log.raw)}
                       </span>
                       <button
                         type="button"

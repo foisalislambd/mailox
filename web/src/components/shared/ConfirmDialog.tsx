@@ -11,7 +11,7 @@ import {
 import { TriangleAlert, X } from "lucide-react";
 
 /**
- * Shared confirmation dialog — the replacement for `window.confirm`.
+ * Shared confirmation dialog — the shared replacement for native browser confirms.
  *
  * Usage (anywhere under <ConfirmProvider>, which App mounts at the root):
  *

@@ -1052,6 +1052,13 @@ export function WebmailWorkspace({
             {who.username}
             {who.isAdmin ? " (admin)" : ""}
           </p>
+          {who.isAdmin && (
+            <p className="pt-2">
+              <a href="/admin/mailboxes" className="mx-btn mx-btn-primary">
+                Open mailboxes
+              </a>
+            </p>
+          )}
           {error && <p className="text-sm text-rose-600 dark:text-rose-400">{error}</p>}
         </div>
       </div>

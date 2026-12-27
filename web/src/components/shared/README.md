@@ -3,7 +3,7 @@
 Mounted once by `App.tsx` (`ConfirmProvider`, `ToastProvider`); import from
 `../shared` (admin views: `../../components/shared` — adjust to your path).
 
-## Confirm instead of `window.confirm`
+## Confirm dialogs
 
 ```tsx
 const confirm = useConfirm();

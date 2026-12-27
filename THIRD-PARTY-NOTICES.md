@@ -12,11 +12,10 @@ components that remain under their own licenses:
 - **Web panel dependencies** (`web/package.json`: React, Vite,
   Tailwind CSS, lucide-react, …): MIT/ISC-style licenses, texts in
   each package under `node_modules`.
-- **Inter and JetBrains Mono fonts**: loaded at runtime from Google
-  Fonts, not bundled or redistributed in this repository. Inter is
-  licensed under the SIL Open Font License 1.1
-  (<https://openfontlicense.org>); JetBrains Mono under the SIL Open
-  Font License 1.1 as well. If you self-host the font files, include
-  their OFL license text alongside them.
+- **Inter font**: loaded at runtime from Google Fonts, not bundled
+  or redistributed in this repository. Inter is licensed under the
+  SIL Open Font License 1.1 (<https://openfontlicense.org>). If you
+  self-host the font files, include their OFL license text alongside
+  them. Monospace text uses the system mono stack.
 
 No other third-party code or assets are vendored in this repository.
