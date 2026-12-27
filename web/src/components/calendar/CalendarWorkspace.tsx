@@ -581,6 +581,13 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
             {who.username}
             {who.isAdmin ? " (admin)" : ""}
           </p>
+          {who.isAdmin && (
+            <p className="pt-2">
+              <a href="/admin/mailboxes" className="mx-btn mx-btn-primary">
+                Open mailboxes
+              </a>
+            </p>
+          )}
         </div>
       </div>
     );

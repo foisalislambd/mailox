@@ -5,7 +5,6 @@ import {
   Ban,
   CheckCircle2,
   ChevronRight,
-  Clock,
   Globe,
   HardDrive,
   Inbox,
@@ -262,26 +261,7 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
     <div className="mx-auto max-w-[1320px] space-y-3 sm:space-y-4">
       {/* Head: health pill / DNS attention alert + quick actions */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
-        <h2 className="text-xl font-semibold tracking-tight text-[var(--text-primary)]">Dashboard</h2>
-        {dnsLoaded && missingDnsCount > 0 ? (
-          <button
-            type="button"
-            onClick={() =>
-              onNavigate(
-                firstPendingDomain
-                  ? `/admin/dns/${encodeURIComponent(firstPendingDomain)}`
-                  : "/admin/dns",
-              )
-            }
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-full border border-amber-300/80 bg-amber-50/80 px-3 text-[13px] font-semibold text-amber-800 transition hover:bg-amber-100/70 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300 dark:hover:bg-amber-500/15"
-          >
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            DNS needs attention
-            <span className="font-medium opacity-80">
-              · {missingDnsCount} {missingDnsCount === 1 ? "record" : "records"} pending
-            </span>
-          </button>
-        ) : store.loading && !store.liveConnected ? (
+        {store.loading && !store.liveConnected ? (
           <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--text-muted)]">
             <span className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
             Connecting…
@@ -455,57 +435,28 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
         })}
       </section>
 
-      {/* Needs attention — only real, currently-known problems */}
-      {(quarantineCount > 0 || deferredCount > 0 || (dnsLoaded && missingDnsCount > 0)) && (
-        <section aria-label="Needs attention" className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:gap-3">
-          {dnsLoaded && missingDnsCount > 0 && (
-            <button
-              type="button"
-              onClick={() => onNavigate("/admin/dns")}
-              className={`${attentionBtn} border-amber-300/80 bg-amber-50/80 hover:bg-amber-100/70 dark:border-amber-500/30 dark:bg-amber-500/10 dark:hover:bg-amber-500/15`}
-            >
-              <span className="flex min-w-0 items-center gap-2.5">
-                <AlertCircle className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
-                <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-                  {missingDnsCount} DNS {missingDnsCount === 1 ? "record" : "records"} pending
-                </span>
-              </span>
-              <ArrowRight className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
-            </button>
-          )}
-
-          {deferredCount > 0 && (
-            <button
-              type="button"
-              onClick={() => onNavigate("/admin/queue")}
-              className={`${attentionBtn} border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)]/40`}
-            >
-              <span className="flex min-w-0 items-center gap-2.5">
-                <Clock className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
-                <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-                  {deferredCount} deferred in queue
-                </span>
-              </span>
-              <ArrowRight className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
-            </button>
-          )}
-
-          {quarantineCount > 0 && (
-            <button
-              type="button"
-              onClick={() => onNavigate("/admin/quarantine")}
-              className={`${attentionBtn} border-rose-300/80 bg-rose-50/75 hover:bg-rose-100/70 dark:border-rose-500/30 dark:bg-rose-500/10 dark:hover:bg-rose-500/15`}
-            >
-              <span className="flex min-w-0 items-center gap-2.5">
-                <ShieldAlert className="h-4 w-4 shrink-0 text-rose-700 dark:text-rose-400" />
-                <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-                  {quarantineCount} in quarantine
-                </span>
-              </span>
-              <ArrowRight className="h-4 w-4 shrink-0 text-rose-700 dark:text-rose-400" />
-            </button>
-          )}
-        </section>
+      {/* DNS pending after setup is done (during setup the checklist
+          above covers it; queue/quarantine live in the stat cards). */}
+      {setupComplete && dnsLoaded && missingDnsCount > 0 && (
+        <button
+          type="button"
+          onClick={() =>
+            onNavigate(
+              firstPendingDomain
+                ? `/admin/dns/${encodeURIComponent(firstPendingDomain)}`
+                : "/admin/dns",
+            )
+          }
+          className={`${attentionBtn} w-full border-amber-300/80 bg-amber-50/80 hover:bg-amber-100/70 dark:border-amber-500/30 dark:bg-amber-500/10 dark:hover:bg-amber-500/15`}
+        >
+          <span className="flex min-w-0 items-center gap-2.5">
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
+            <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+              {missingDnsCount} DNS {missingDnsCount === 1 ? "record" : "records"} pending
+            </span>
+          </span>
+          <ArrowRight className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
+        </button>
       )}
 
       {/* Activity chart (real audit entries) + storage donut (real mailbox quota) */}

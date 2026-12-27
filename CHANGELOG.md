@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.26 — UI cleanup: duplicates removed, only the new design
+
+- Dashboard: duplicate "Dashboard" heading, DNS-attention pill and
+  queue/quarantine attention banners removed (header title, setup
+  checklist and stat cards already show them; DNS banner returns
+  once setup is complete).
+- Header sidebar toggle no longer duplicates the sidebar's own
+  close button (shows only when the sidebar is collapsed).
+- Webmail/Calendar/Contacts for an admin without a mailbox now
+  offer "Open mailboxes" instead of a dead-end "No mailbox".
+- Log viewer strips the duplicated level/timestamp prefix from
+  displayed lines (copy still copies the raw line).
+- Login: useless hostname line removed; email + password first,
+  separate 2FA screen only after the password verifies (unchanged
+  flow, re-verified live).
+- Stale JetBrains Mono notice removed (system mono stack); web
+  package version synced. No old-design remnants remain:
+  `grep -rniE 'zenpanel|outfit|jetbrains|window.confirm' web/ src/`
+  is empty.
+
 ## 0.2.25 — scheduled backup permission fix, README refresh
 
 - **Scheduled backups no longer die on one unreadable file**: the
