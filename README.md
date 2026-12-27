@@ -5,6 +5,8 @@
 [![CI](https://github.com/foisalislambd/mailox/actions/workflows/ci.yml/badge.svg)](https://github.com/foisalislambd/mailox/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
+Current release: **0.2.25** (engines: mxwire 0.2.6 · dovecrate 0.2.7 · mxshield 0.2.2 · davbay 0.2.3). Apache-2.0 only.
+
 **Mailox** is a modern, lightweight, memory-safe Rust mail suite — a Mailcow-style mail server built from focused engines: SMTP, IMAP/POP3, anti-spam, and calendar/contacts, with an admin panel and webmail served at your mail hostname (`https://mail.example.com`). Built with `#![forbid(unsafe_code)]`, it covers domain/mailbox management, DKIM, DNS record guidance with live checks, automatic Let's Encrypt certificates, client autoconfig/autodiscover, MTA-STS, brute-force protection, and SHA-256-verified backups.
 
 📚 **Full documentation: [docs/](docs/README.md)** — installation, DNS, first setup, mail clients, administration, security, backup, API, architecture, and an [AI agent guide](docs/ai-agent-guide.md).
@@ -12,13 +14,13 @@
 ## Highlights
 
 - **Panel at your mail hostname** — Traefik edge proxy on 80/443, automatic Let's Encrypt, HTTP→HTTPS redirect, responsive light/dark UI, real admin + mailbox login with TOTP/WebAuthn.
-- **Complete mail flow** — inbound SMTP with anti-spam scoring and quarantine, authenticated submission with DKIM signing, IMAP4rev2/POP3/JMAP mail store with full-text search, sieve filters and vacation replies.
+- **Complete mail flow** — inbound SMTP with anti-spam scoring and quarantine, authenticated submission with dual DKIM signing, ARC sealing/verification and SRS forwarding rewrites wired into the live mail path, IMAP4rev2/POP3/JMAP mail store with full-text search, Sieve filters and vacation replies, Exchange ActiveSync basic mail sync (incl. Search and attachment fetch).
 - **Calendar & contacts** — CalDAV/CardDAV for every mailbox, in the panel and in external clients.
 - **DNS done right** — the panel lists every required record (A, MX, SPF, DKIM, DMARC, autoconfig, SRV, MTA-STS, TLS-RPT) with copy buttons and a live ok/missing/mismatch check.
 - **Easy to use** — setup wizard (domain -> DNS -> mailbox -> test mail), admin "Login as user" with banner + audit log, generated mailbox passwords with copy-all summary, command palette, keyboard shortcuts (`?`), webmail autocomplete, draft autosave and undo-send.
 - **Zero `unsafe` Rust** — Argon2id password hashing, app passwords, fail2ban guard with optional nftables firewall bans, Prometheus metrics, verified encrypted backups.
 - **Identity both ways** — OAuth2/OIDC provider for your other apps (discovery, JWKS, PKCE, refresh rotation), plus external LDAP/AD and OIDC (Keycloak) login.
-- **Migration & operations** — imapsync-style sync jobs, mailbox templates, per-user spam settings, live-tail log viewer API with secret redaction, SNI multi-certificate support.
+- **Migration & operations** — imapsync-style sync jobs, mailbox templates, per-user/domain spam settings auto-synced to mxshield (effective on the next scan, no restart), real quota usage in the panel, System → Logs live-tail log viewer UI (service/level filter, search, pause, download; secrets redacted), SNI multi-certificate support. ClamAV antivirus is **on by default** in the shipped compose stack (~1–1.5 GB RAM for signatures).
 
 ## Screenshots
 
@@ -260,37 +262,39 @@ path, vacation/forwarding, app-password IMAP, queue shrink,
 autodiscovery placeholders, DMARC mailbox, oversize-without-SIZE 552).
 
 Smaller findings from that pass and their status: backup-restore
-applied-counts now report applied/skipped/failed honestly (v0.2.20).
-Engine-side items from the same pass (stripping inbound spam headers on
-submission, fresh-mailbox default folders, webmail quota display) are
-tracked in the mxwire/dovecrate repos and are not claimed fixed here
-until proven live.
+applied-counts report applied/skipped/failed honestly (v0.2.20);
+forged spam-header stripping on submission (mxwire), fresh-mailbox
+special-use folders and real quota usage (dovecrate 0.2.5+, panel sync
+v0.2.21) are fixed. Scheduled backups failing every tick on
+root-owned `.bak` leftovers in the config tree are fixed in v0.2.25
+(unreadable files are skipped with a warning, init-perms chowns the
+config directory).
 
 ## Feature comparison: mailox vs Mailcow + SOGo
 
 Condensed from the full 66-row comparison in
 [docs/feature-comparison.md](docs/feature-comparison.md). The mailox column
-is current main (v0.2.20) plus the live testing above; the Mailcow + SOGo column is a
+is current main (v0.2.25) plus the live testing above; the Mailcow + SOGo column is a
 **reference** column (what Mailcow/SOGo are known to ship), not
 live-measured against a Mailcow install in this pass.
 
 Legend: ✅ Works · 🟡 Partial · ❌ Missing · ➕ mailox ahead here.
 
-| Feature | mailox v0.2.20 | Mailcow + SOGo (reference) |
+| Feature | mailox v0.2.25 | Mailcow + SOGo (reference) |
 | --- | --- | --- |
 | SMTP inbound + submission (25/587/465) | ✅ mxwire, AUTH over TLS only, sender-login enforcement, open-relay denied | ✅ Postfix |
 | IMAP / POP3 | ✅ dovecrate IMAP4rev1/rev2 (IDLE, CONDSTORE/QRESYNC, SORT/THREAD, ACL, QUOTA), POP3S | ✅ Dovecot, very mature |
 | JMAP | ➕ ✅ native (session, Mailbox/Email/Thread, blob up/download, push); webmail is built on it | ❌ no native JMAP |
 | Webmail / calendar / contacts UI | 🟡 real JMAP webmail + panel calendar/contacts; shallower than SOGo | ✅ SOGo, mature groupware UI |
 | CalDAV / CardDAV | ✅ davbay engine, public `/dav` path + well-known redirect fixed in v0.2.13 | ✅ SOGo |
-| ActiveSync / EAS | 🟡 dovecrate basic mail sync (FolderSync/Sync/Ping/Provision/SendMail/Search/ItemOperations attachment fetch) at public `/Microsoft-Server-ActiveSync`; no calendar/contacts/tasks sync (CalDAV/CardDAV instead) | 🟡 available in Mailcow (off/limited by default) |
-| Antispam scoring | ✅ mxshield heuristic symbols + thresholds + quarantine; per-mailbox/domain thresholds, greylist and Bayes-autolearn settings via API, exported to mxshield by contract | ✅ Rspamd, far larger ecosystem |
+| ActiveSync / EAS | 🟡 dovecrate mail sync (FolderSync/Sync/Ping/Provision/SendMail/MoveItems/Search/ItemOperations attachment fetch) at public `/Microsoft-Server-ActiveSync`; **no calendar/contacts/tasks sync, no GAL search, no Settings/ResolveRecipients, FilterType windows ignored** (CalDAV/CardDAV instead) | 🟡 available in Mailcow (off/limited by default) |
+| Antispam scoring | ✅ mxshield heuristic symbols + thresholds + quarantine; per-mailbox/domain thresholds, greylist/Bayes opt-outs and allow/block policies auto-synced to mxshield on change/startup/every 5 min | ✅ Rspamd, far larger ecosystem |
 | Bayes / greylisting / DNSBL / fuzzy | ✅ Bayes + greylisting; 🟡 DNSBL and fuzzy are basic | ✅ Rspamd modules |
-| Antivirus | 🟡 ClamAV supported but **off by default**; attachment/macro inspection built in | ✅ ClamAV on by default + Olefy |
-| Quarantine | 🟡 store + panel list/release; release does not train Bayes | ✅ Rspamd + Mailcow UI, release trains Bayes |
+| Antivirus | ✅ ClamAV **on by default** in shipped compose (fail-open while signatures load, opt out with `MAILOX_DISABLE_CLAMAV=1`); attachment/macro inspection built in | ✅ ClamAV on by default + Olefy |
+| Quarantine | ✅ store + panel list/release; release trains Bayes ham, learn-spam trains spam | ✅ Rspamd + Mailcow UI, release trains Bayes |
 | DKIM signing | ➕ ✅ dual Ed25519 + RSA auto-reconciled per domain, both records on the DNS page | ✅ RSA (Ed25519 possible) |
 | SPF/DKIM/DMARC verification | ✅ in mxshield, DMARC `p=reject` hard-rejects | ✅ Rspamd |
-| ARC / SRS | 🟡 implemented and tested as libraries, **not yet wired** into the live mail path | ✅ wired in |
+| ARC / SRS | ✅ wired: mxwire verifies inbound ARC chains and ARC-seals forwards; SRS0/SRS1 envelope rewrite on external forwarding, bounces reversed at RCPT | ✅ wired in |
 | BIMI | ➕ 🟡 record/selector/SVG validation | ❌ not in Mailcow core |
 | Sieve filters | ✅ panel CRUD + ManageSieve, core extension set | ✅ Pigeonhole, full extension set |
 | Vacation / forwarding | ✅ Sieve vacation (once per sender per interval) + redirect forwarding with optional keep-copy, relayed via mxwire | ✅ works |
@@ -298,22 +302,22 @@ Legend: ✅ Works · 🟡 Partial · ❌ Missing · ➕ mailox ahead here.
 | Fail2ban / rate limiting | ✅ panel/API bans + SMTP rate limits + optional nftables firewall bans (host agent, off by default) | ✅ netfilter fail2ban |
 | 2FA TOTP / WebAuthn | ✅ both real, recovery codes included | ✅ TOTP + WebAuthn/YubiKey OTP |
 | App passwords | ✅ work for SMTP, IMAP and POP3 (per-protocol scoping) | ✅ work for mail protocols |
-| OAuth2/OIDC provider | ✅ discovery/JWKS, browser + JSON authorize, PKCE, form token endpoint, refresh rotation, persistent signing key | 🟡 OAuth2 for app access |
+| OAuth2/OIDC provider | ✅ discovery/JWKS, browser + JSON authorize, PKCE, form token endpoint, refresh rotation, persistent Ed25519 signing key (EdDSA ID tokens); external OIDC login verifies RS256/ES256/EdDSA | 🟡 OAuth2 for app access |
 | External IdP (LDAP/AD/Keycloak) | ✅ LDAP/AD login + OIDC relying-party login (Keycloak/Authentik), admin-group mapping, optional auto-create mailbox; no directory sync | ✅ supported |
 | Backup / restore | ✅ verified snapshots incl. mail/DAV/certs, optional encryption, scheduled | ✅ backup script, documented restore |
-| Autoconfig / autodiscover / mobileconfig | 🟡 endpoints respond, placeholder values found in testing | ✅ works |
+| Autoconfig / autodiscover / mobileconfig | ✅ real domain/hostname/settings (placeholder values fixed in v0.2.14); EAS POX Autodiscover included | ✅ works |
 | MTA-STS / TLS-RPT | ✅ policy serving + outbound fetch, TLS-RPT report ingestion | 🟡 policy + DNS record |
 | TLS certificates | ✅ Traefik Let's Encrypt shared with mail ports via cert-sync; SNI multi-cert selection (exact/wildcard/default) with hot reload and optional direct HTTPS | ✅ ACME for all services, SNI multi-cert |
 | DNS records page | ✅ live checks incl. PTR, IPv6, HELO SPF, dual DKIM | ✅ incl. PTR/IPv6 |
 | Admin + user panel | ✅ aligned UI, command palette, mobile nav; settings depth smaller | ✅ very complete |
 | REST API + metrics | ✅ admin API + keys, Prometheus metrics, health/alerts | ✅ key-based API |
 | Multi-domain + domain admins | ✅ with per-domain limits | ✅ |
-| Mail queue manager | 🟡 API/UI exists, delivered mail not cleared from the list (fix planned) | ✅ |
-| Routing maps (transports/relay/BCC/TLS policies) | 🟡 panel CRUD, engine propagation partly unwired | ✅ all wired into Postfix |
+| Mail queue manager | ✅ list/flush/delete/retry/hold/release API+UI; delivered mail is removed from the queue | ✅ |
+| Routing maps (transports/relay/BCC/TLS policies) | ✅ panel CRUD rendered into mxwire config and enforced per recipient (SIGHUP reload) | ✅ all wired into Postfix |
 | Sync jobs (imapsync) / templates | ✅ IMAP sync jobs (folder mapping, flags/dates, Message-ID dedup, encrypted stored passwords) + mailbox templates | ✅ |
-| Quota / full-text search | ✅ quota enforcement; ➕ Tantivy FTS on by default | ✅ quota; 🟡 FTS available, often off |
+| Quota / full-text search | ✅ quota enforcement + real usage (IMAP GETQUOTA / JMAP Quota/get, panel synced); ➕ Tantivy FTS on by default | ✅ quota; 🟡 FTS available, often off |
 | Mail storage | 🟡 Postgres metadata + content-addressed blobs, dedup/compression; single-node, no replication | ✅ Maildir/dbox, dsync |
-| Logs / audit | ✅ audit log + metrics + live-tail log viewer API (SSE, redacted) | ✅ per-service log viewer |
+| Logs / audit | ✅ audit log + metrics + System → Logs live-tail viewer UI (SSE, service/level filter, search, pause/download, redacted) | ✅ per-service log viewer |
 | Resource footprint | ➕ ✅ ~450–700 MiB RAM for the whole stack (measured) | 🟡 typically multi-GB |
 | License / architecture | ➕ Apache-2.0, five memory-safe Rust engines | GPL-3.0 / GPL-LGPL, PHP + C daemons |
 
@@ -322,8 +326,9 @@ dual DKIM by default, DNS-page detail (PTR/IPv6/HELO SPF), modern panel,
 TLS-RPT ingestion, full-text search on by default, permissive licensing.
 
 **Where Mailcow is ahead:** decades of upstream maturity, SOGo groupware
-depth and full ActiveSync groupware sync, LDAP directory sync, transports/ARC/SRS wired into
-the live path, antivirus on by default, and a fuller Sieve extension set.
+depth and full ActiveSync groupware sync (calendar/contacts/tasks, GAL),
+LDAP directory sync, mailbox replication (dsync), and a fuller Sieve
+extension set.
 
 **Bottom line:** for a single or small multi-domain server on a small VPS,
 mailox covers the core Mailcow job end-to-end and scored 10/10
@@ -334,7 +339,7 @@ and being fixed.
 
 ## Status and honest limits
 
-Current release: **0.2.20**. The core flow — panel, login, DNS guidance, provisioning, DKIM signing, anti-spam, webmail, calendar/contacts, backup/restore — is implemented and live-tested. This is not 1.0.0 yet: some Mailcow-parity rows remain partial (for example ARC/SRS call-sites in the live mail path, EAS calendar/contacts sync, directory sync for external IdPs, single-node storage without replication), tracked in the audit reports under `audit/`, [docs/feature-comparison.md](docs/feature-comparison.md), and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
+Current release: **0.2.25**. The core flow — panel, login, setup wizard, login-as-user, DNS guidance, provisioning, dual DKIM + ARC/SRS, anti-spam with ClamAV default-on and spam-settings auto-sync, webmail, calendar/contacts, ActiveSync mail sync, log viewer, backup/restore — is implemented and live-tested. This is not 1.0.0 yet. Honest remaining gaps: EAS calendar/contacts/tasks sync, GAL search and Settings/ResolveRecipients; single-node storage without replication/dsync; no LDAP/AD directory sync (login-time identity mapping only); SOGo-depth groupware UI; fuller Sieve extension set upstream. Tracked in the audit reports under `audit/`, [docs/feature-comparison.md](docs/feature-comparison.md), and `CHANGELOG.md`. Real external mail also needs your DNS + PTR published; no mail server can skip that.
 
 ## License
 

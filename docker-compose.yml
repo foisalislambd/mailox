@@ -10,7 +10,7 @@ services:
     # cp -n: seed the self-signed fallback only when the volume has no
     # certificate yet; never clobber a Let's Encrypt cert that the
     # cert-sync sidecar installed (see service 10 below).
-    command: ["sh", "-c", "cp -n /vol/config/tls/fullchain.pem /vol/config/tls/privkey.pem /vol/certs/ 2>/dev/null; chown -R 10001:10001 /vol/certs /vol/maildir /vol/dav /vol/backups /vol/data /vol/mxwire /vol/logs 2>/dev/null; chmod 755 /vol/certs /vol/maildir /vol/dav; chmod 644 /vol/certs/fullchain.pem 2>/dev/null; chmod 600 /vol/certs/privkey.pem 2>/dev/null; echo init-perms-done"]
+    command: ["sh", "-c", "cp -n /vol/config/tls/fullchain.pem /vol/config/tls/privkey.pem /vol/certs/ 2>/dev/null; chown -R 10001:10001 /vol/certs /vol/maildir /vol/dav /vol/backups /vol/data /vol/mxwire /vol/logs /vol/config 2>/dev/null; chmod 755 /vol/certs /vol/maildir /vol/dav; chmod 644 /vol/certs/fullchain.pem 2>/dev/null; chmod 600 /vol/certs/privkey.pem 2>/dev/null; echo init-perms-done"]
     volumes:
       - mailox_certs:/vol/certs
       - dovecrate_maildir:/vol/maildir
@@ -19,9 +19,11 @@ services:
       - mailox_data:/vol/data
       - mxwire_shared:/vol/mxwire
       - mailox_logs:/vol/logs
-      # install.sh generates the self-signed mail TLS cert here; seed the
+      # Read-write so init-perms can chown root-owned leftovers (e.g. .bak
+      # files) that would otherwise break scheduled backups; install.sh
+      # generates the self-signed mail TLS cert here; seed the
       # certs volume from it on first boot (mxwire/dovecrate read the volume).
-      - ${MAILOX_CONFIG_DIR:-/opt/mailox/config}:/vol/config:ro
+      - ${MAILOX_CONFIG_DIR:-/opt/mailox/config}:/vol/config
     networks:
       - mailox_internal
 

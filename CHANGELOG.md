@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.25 — scheduled backup permission fix, README refresh
+
+- **Scheduled backups no longer die on one unreadable file**: the
+  backup tree walker skips unreadable files/directories with a
+  `WARN` naming the path instead of failing the whole archive
+  (live cause: root-owned `.bak` leftovers in `/opt/mailox/config`
+  made every 5-minute tick fail with `Permission denied`).
+  `init-perms` now also chowns the config directory to uid 10001.
+- README + feature comparison refreshed to current state: ARC/SRS
+  wired into the live mail path, ActiveSync mail + Search +
+  ItemOperations attachment fetch, ClamAV default-on, spam-settings
+  auto-sync to mxshield, real quota usage, System → Logs live-tail
+  viewer UI, login-as-user and setup wizard; honest remaining gaps
+  (EAS calendar/contacts/tasks + GAL, replication, directory sync)
+  stated plainly.
+- Docker image license label corrected to `Apache-2.0` only.
+
 ## 0.2.24 — log viewer polish
 
 - Log level detection now takes the earliest level word in the line,
