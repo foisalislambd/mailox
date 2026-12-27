@@ -97,6 +97,26 @@ pub struct MxwireRoutingState {
     /// Single-domain DKIM signing (mxwire config shows one `[dkim]` table;
     /// multi-domain signing is an unverified engine limitation).
     pub dkim: Option<DkimSigningConfig>,
+    /// SRS forwarding rewrite (`[srs]`). Rendered on every sync so a
+    /// template without it can never silently disable SRS; the secret
+    /// comes from the persisted secret file (see
+    /// [`Provisioner::prepare_srs`]), never regenerated per render.
+    pub srs: Option<SrsSigningConfig>,
+}
+
+/// SRS settings rendered into mxwire's `[srs]` table. `secret` is the
+/// stable deployment secret; it is rendered inline because
+/// `mxwire.toml` is already mode 0600 and holds the database URL and
+/// mxshield token, and a separate secret file would need a new
+/// single-file bind mount (the inode-pinning hazard documented above).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SrsSigningConfig {
+    /// Domain rewritten senders are placed under (mail hostname).
+    pub domain: String,
+    pub secret: String,
+    /// Previous secrets still accepted for bounce reversal (rotation),
+    /// carried over from the template's old `[srs]` when present.
+    pub previous_secrets: Vec<String>,
 }
 
 /// Outcome of [`Provisioner::sync_mxwire`].
@@ -605,6 +625,87 @@ impl Provisioner {
         Ok(config)
     }
 
+    /// Load the stable SRS secret, generating and persisting it once
+    /// (mode 0600) at `<mxwire_config_dir>/srs.secret` when absent, and
+    /// return the `[srs]` settings to render for `domain` (the mail
+    /// hostname unless `MAILOX_SRS_DOMAIN` overrides it). An operator
+    /// secret already present in the template's `[srs]` is adopted
+    /// into the secret file so existing SRS addresses keep reversing;
+    /// template `previous_secrets` are carried over for rotation. The
+    /// secret is never logged.
+    pub fn prepare_srs(&self, domain: &str) -> Result<SrsSigningConfig> {
+        let domain = validate_domain_name(domain)?;
+        let secret_path = self.cfg.mxwire_config_dir.join("srs.secret");
+        let template = std::fs::read_to_string(&self.cfg.mxwire_template_path).unwrap_or_default();
+        let template_srs = template
+            .parse::<toml::Value>()
+            .ok()
+            .and_then(|v| v.get("srs").cloned());
+        let previous_secrets: Vec<String> = template_srs
+            .as_ref()
+            .and_then(|s| s.get("previous_secrets"))
+            .and_then(toml::Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .filter(|v| !v.trim().is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let existing = std::fs::read_to_string(&secret_path)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| s.len() >= 16);
+        let secret = if let Some(secret) = existing {
+            secret
+        } else {
+            let adopted = template_srs
+                .as_ref()
+                .and_then(|s| s.get("secret"))
+                .and_then(toml::Value::as_str)
+                .map(str::trim)
+                .filter(|s| s.len() >= 16)
+                .map(str::to_string);
+            let secret = adopted.unwrap_or_else(generate_srs_secret);
+            atomic_write(&secret_path, format!("{secret}\n").as_bytes(), 0o600)?;
+            tracing::info!(
+                path = %secret_path.display(),
+                "persisted stable SRS secret (value not logged)"
+            );
+            secret
+        };
+        Ok(SrsSigningConfig {
+            domain,
+            secret,
+            previous_secrets,
+        })
+    }
+
+    /// Real per-mailbox usage from dovecrate's own database: the same
+    /// `SUM(messages.size_bytes)` dovecrate's `get_quota` reports, so
+    /// the panel `used_bytes` can never drift from IMAP GETQUOTA / JMAP
+    /// Quota/get. Returns `(email, used_bytes)` for every dovecrate
+    /// account (0 for empty mailboxes). Disabled mode returns empty.
+    pub async fn fetch_mailbox_usage(&self) -> Result<Vec<(String, i64)>> {
+        let Some(pool) = self.pool()? else {
+            return Ok(Vec::new());
+        };
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT LOWER(a.email), COALESCE(SUM(m.size_bytes), 0)::BIGINT \
+             FROM accounts a \
+             LEFT JOIN messages m ON m.account_id = a.id \
+             GROUP BY a.id, a.email",
+        )
+        .fetch_all(pool)
+        .await
+        .map_err(|e| db_err("fetch dovecrate mailbox usage", "", &e))?;
+        Ok(rows
+            .into_iter()
+            .map(|(email, used)| (email, used.max(0)))
+            .collect())
+    }
+
     /// Regenerate `mxwire.toml` from the template
     /// (`MAILOX_MXWIRE_TEMPLATE_PATH`) plus `state`, write it in place
     /// (same inode — see module docs) to `MAILOX_MXWIRE_CONFIG_PATH`
@@ -1096,6 +1197,20 @@ pub fn render_mxwire_config(template: &str, state: &MxwireRoutingState) -> Resul
         }
     }
 
+    if let Some(srs) = &state.srs {
+        rendered.push_str("\n[srs]\n");
+        rendered.push_str("enabled = true\n");
+        rendered.push_str(&format!("domain = {}\n", toml_string(&srs.domain)));
+        rendered.push_str(&format!("secret = {}\n", toml_string(&srs.secret)));
+        if !srs.previous_secrets.is_empty() {
+            rendered.push_str(&format!(
+                "previous_secrets = {}\n",
+                toml_string_array(&srs.previous_secrets)
+            ));
+        }
+        rendered.push_str("max_age_days = 21\n");
+    }
+
     rendered.parse::<toml::Value>().map_err(|e| {
         MailoxError::Config(format!(
             "rendered mxwire.toml is not valid TOML (check the template): {e}"
@@ -1122,6 +1237,7 @@ pub fn render_mxwire_routing(
             aliases: aliases.to_vec(),
             catch_alls: catch_alls.to_vec(),
             dkim: dkim.cloned(),
+            srs: None,
         },
     )
 }
@@ -1152,7 +1268,19 @@ fn section_header(trimmed: &str) -> Option<String> {
 }
 
 fn is_managed_section(section: &str) -> bool {
-    section == "routing" || section.starts_with("routing.") || section == "dkim"
+    section == "routing" || section.starts_with("routing.") || section == "dkim" || section == "srs"
+}
+
+/// 32 random bytes, hex-encoded, from the OS CSPRNG.
+fn generate_srs_secret() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    bytes.iter().fold(String::with_capacity(64), |mut acc, b| {
+        use std::fmt::Write as _;
+        let _ = write!(acc, "{b:02x}");
+        acc
+    })
 }
 
 fn is_key_line(trimmed: &str, key: &str) -> bool {
@@ -1229,6 +1357,11 @@ bind = "0.0.0.0:8081"
                     algorithm: "rsa".into(),
                     key_path: PathBuf::from("/etc/mxwire/dkim/example.com.mailox-rsa.key"),
                 }),
+            }),
+            srs: Some(SrsSigningConfig {
+                domain: "mail.example.com".into(),
+                secret: "stable-test-secret-0123456789".into(),
+                previous_secrets: vec!["old-secret".into()],
             }),
         }
     }
@@ -1313,6 +1446,17 @@ bind = "0.0.0.0:8081"
             parsed["dkim"]["second_key_path"].as_str(),
             Some("/etc/mxwire/dkim/example.com.mailox-rsa.key")
         );
+        // [srs] rendered from state (template had none).
+        assert_eq!(parsed["srs"]["enabled"].as_bool(), Some(true));
+        assert_eq!(parsed["srs"]["domain"].as_str(), Some("mail.example.com"));
+        assert_eq!(
+            parsed["srs"]["secret"].as_str(),
+            Some("stable-test-secret-0123456789")
+        );
+        assert_eq!(
+            parsed["srs"]["previous_secrets"][0].as_str(),
+            Some("old-secret")
+        );
         assert!(
             !rendered.contains("stale.example\""),
             "stale values gone: {rendered}"
@@ -1365,6 +1509,7 @@ bind = "0.0.0.0:8081"
             )],
             catch_alls: vec![],
             dkim: None,
+            srs: None,
         };
         let rendered =
             render_mxwire_config("[server]\nhostname = \"h\"\n", &state).expect("render");
@@ -1573,5 +1718,74 @@ bind = "0.0.0.0:8081"
             std::fs::read_to_string(&restart_path).expect("stamp"),
             stamp_before_noop
         );
+    }
+
+    #[test]
+    fn prepare_srs_generates_once_and_persists_stable_secret() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cfg = EnginesConfig {
+            mxwire_config_dir: tmp.path().to_path_buf(),
+            mxwire_template_path: tmp.path().join("mxwire.toml.template"),
+            ..EnginesConfig::default()
+        };
+        std::fs::write(
+            &cfg.mxwire_template_path,
+            "[server]\nhostname = \"mail.example.com\"\n",
+        )
+        .expect("template");
+        let provisioner = Provisioner::from_config(&cfg);
+        let first = provisioner.prepare_srs("mail.example.com").expect("first");
+        assert!(first.secret.len() >= 32);
+        let second = provisioner.prepare_srs("mail.example.com").expect("second");
+        assert_eq!(first.secret, second.secret, "secret must be stable");
+        let on_disk = std::fs::read_to_string(tmp.path().join("srs.secret")).expect("secret file");
+        assert_eq!(on_disk.trim(), first.secret);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(tmp.path().join("srs.secret"))
+                .expect("meta")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        // A fresh Provisioner (restart) reads the same secret back.
+        let restarted = Provisioner::from_config(&cfg);
+        assert_eq!(
+            restarted
+                .prepare_srs("mail.example.com")
+                .expect("restart")
+                .secret,
+            first.secret
+        );
+    }
+
+    #[test]
+    fn prepare_srs_adopts_template_secret_and_previous_secrets() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cfg = EnginesConfig {
+            mxwire_config_dir: tmp.path().to_path_buf(),
+            mxwire_template_path: tmp.path().join("mxwire.toml.template"),
+            ..EnginesConfig::default()
+        };
+        std::fs::write(
+            &cfg.mxwire_template_path,
+            "[srs]\ndomain = \"mail.example.com\"\nsecret = \"operator-secret-0123456789\"\nprevious_secrets = [\"older-secret\"]\n",
+        )
+        .expect("template");
+        let provisioner = Provisioner::from_config(&cfg);
+        let srs = provisioner.prepare_srs("mail.example.com").expect("adopt");
+        assert_eq!(srs.secret, "operator-secret-0123456789");
+        assert_eq!(srs.previous_secrets, vec!["older-secret".to_string()]);
+        // Rendering replaces the template [srs] instead of duplicating it.
+        let mut state = sample_state();
+        state.srs = Some(srs);
+        let rendered = render_mxwire_config(
+            &std::fs::read_to_string(&cfg.mxwire_template_path).expect("template"),
+            &state,
+        )
+        .expect("render");
+        assert_eq!(rendered.matches("[srs]").count(), 1, "{rendered}");
     }
 }

@@ -63,9 +63,11 @@ impl AppState {
     /// request an engine restart if it changed. Errors are returned, never
     /// swallowed; callers decide whether to fail the request.
     /// Export the spam/routing engine contract file for mxshield/
-    /// mxwire (see docs/ENGINE-CONTRACT-SPAM-ROUTING.md). Best-effort
-    /// with loud logging: the DB write already succeeded, and engines
-    /// can also poll the contract endpoint.
+    /// mxwire (see docs/ENGINE-CONTRACT-SPAM-ROUTING.md) AND push the
+    /// per-user/domain spam settings + allow/block policies to
+    /// mxshield's `/v1/settings` API, where they apply to scans
+    /// immediately. Best-effort with loud logging: the DB write
+    /// already succeeded, and the periodic reconcile re-pushes.
     pub async fn export_spam_routing_contract(&self) {
         if self.provisioner.is_disabled() {
             return;
@@ -77,6 +79,67 @@ impl AppState {
         {
             tracing::error!(%err, "spam-routing contract export failed");
         }
+        self.sync_spam_settings_to_mxshield().await;
+    }
+
+    /// Push current spam settings/policies to mxshield (see
+    /// [`AppState::export_spam_routing_contract`]). Returns
+    /// `(pushed, deleted)` scopes; failures are error-logged.
+    pub async fn sync_spam_settings_to_mxshield(&self) -> (usize, usize) {
+        if self.provisioner.is_disabled() {
+            return (0, 0);
+        }
+        let scopes = match crate::core::spam_contract::build_mxshield_scopes(
+            &self.config,
+            self.repo.as_ref(),
+        )
+        .await
+        {
+            Ok(scopes) => scopes,
+            Err(err) => {
+                tracing::error!(%err, "building mxshield spam settings failed");
+                return (0, 0);
+            }
+        };
+        let client =
+            crate::core::clients::mxshield::MxShieldClient::from_config(&self.config.engines);
+        match client.sync_settings(&scopes).await {
+            Ok((pushed, deleted)) => {
+                tracing::info!(pushed, deleted, "spam settings synced to mxshield");
+                (pushed, deleted)
+            }
+            Err(err) => {
+                tracing::error!(%err, "spam settings sync to mxshield failed");
+                (0, 0)
+            }
+        }
+    }
+
+    /// Sync `mailboxes.used_bytes` from dovecrate's real stored
+    /// message sizes (same SUM its quota reporting uses). Best-effort
+    /// with loud logging; returns how many mailboxes were updated.
+    pub async fn sync_mailbox_usage(&self) -> usize {
+        if self.provisioner.is_disabled() {
+            return 0;
+        }
+        let usage = match self.provisioner.fetch_mailbox_usage().await {
+            Ok(usage) => usage,
+            Err(err) => {
+                tracing::error!(%err, "fetching dovecrate mailbox usage failed");
+                return 0;
+            }
+        };
+        let mut updated = 0;
+        for (email, used_bytes) in usage {
+            match self.repo.update_mailbox_usage(&email, used_bytes).await {
+                Ok(true) => updated += 1,
+                Ok(false) => {}
+                Err(err) => {
+                    tracing::error!(mailbox = %email, %err, "mailbox usage update failed");
+                }
+            }
+        }
+        updated
     }
 
     pub async fn sync_mxwire(&self) -> crate::core::Result<()> {
@@ -184,12 +247,23 @@ impl AppState {
                 }
             }
         }
+        // SRS forwarding rewrite, always rendered with the stable
+        // persisted secret so external-sender forwards are SPF-safe
+        // and bounces reverse. Domain defaults to the mail hostname.
+        let srs_domain = self
+            .config
+            .engines
+            .srs_domain
+            .clone()
+            .unwrap_or_else(|| self.config.server.hostname.clone());
+        let srs = Some(self.provisioner.prepare_srs(&srs_domain)?);
         let state = MxwireRoutingState {
             domains,
             mailboxes,
             aliases,
             catch_alls,
             dkim,
+            srs,
         };
         self.provisioner.sync_mxwire(&state)?;
         Ok(())

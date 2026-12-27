@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.2.21 — backend gaps: SRS, spam sync, ClamAV, quota usage
+
+- **SRS forwarding actually configured**: mailox provisioning renders
+  mxwire `[srs]` on every sync (domain = mail hostname or
+  `MAILOX_SRS_DOMAIN`). The HMAC secret is generated once and
+  persisted mode 0600 at `config/srs.secret` (an operator template
+  secret is adopted; `previous_secrets` carry over), so forwarded
+  external mail gets a stable `SRS0=` envelope sender and bounces
+  reverse to the original sender.
+- **Spam settings auto-sync to mxshield**: per-mailbox/domain
+  thresholds (fully resolved), greylist/Bayes opt-outs and
+  allow/block policies are pushed to mxshield `/v1/settings` on every
+  change, at startup, and every 5 minutes; removed scopes are
+  deleted there. Changes take effect on the next scan, no restart.
+  mxshield persists them at `/var/lib/mxshield/settings.json`
+  (`MXSHIELD_SETTINGS_PATH` in compose).
+- **ClamAV default-on**: the shipped compose always runs `clamav`
+  (no profile) and `MXSHIELD_CLAMAV_ENABLED` defaults to `true`;
+  `deploy/update.sh` flips the old opt-in `false` on upgrade
+  (`MAILOX_DISABLE_CLAMAV=1` opts out). Virus/EICAR hits hard-reject;
+  scans fail open while clamd loads signatures. Budget ~1-1.5 GB RAM.
+- **Real quota usage**: `mailboxes.used_bytes` syncs from
+  dovecrate's stored message sizes (the same SUM behind IMAP
+  GETQUOTA / JMAP Quota/get) at startup, every 5 minutes, and on
+  mailbox list/read — no more permanent zero in the panel.
+
 ## 0.2.20 — backend parity wave
 
 - **Fail2ban firewall bans**: optional nftables enforcement via host

@@ -249,6 +249,10 @@ pub struct EnginesConfig {
     /// sent as Bearer on scan/learn calls when set.
     #[serde(skip_serializing)]
     pub mxshield_api_token: Option<String>,
+    /// SRS domain rendered into mxwire `[srs]` (`MAILOX_SRS_DOMAIN`).
+    /// `None` = the mail hostname (`server.hostname`), whose A/MX must
+    /// route bounces back to this server.
+    pub srs_domain: Option<String>,
 }
 
 impl Default for EnginesConfig {
@@ -278,6 +282,7 @@ impl Default for EnginesConfig {
             dovecrate_jmap_service_secret: None,
             davbay_service_token: None,
             mxshield_api_token: None,
+            srs_domain: None,
         }
     }
 }
@@ -837,6 +842,11 @@ impl MailoxConfig {
         if let Ok(v) = std::env::var("MAILOX_DKIM_DIR") {
             if !v.is_empty() {
                 self.engines.dkim_dir = PathBuf::from(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_SRS_DOMAIN") {
+            if !v.trim().is_empty() {
+                self.engines.srs_domain = Some(v.trim().to_ascii_lowercase());
             }
         }
         if let Ok(v) = std::env::var("MAILOX_MXWIRE_DKIM_DIR") {

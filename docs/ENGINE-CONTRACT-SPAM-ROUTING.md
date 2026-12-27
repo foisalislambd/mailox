@@ -7,7 +7,17 @@ between the three repos. It is versioned; breaking shape changes bump
 
 ## Transport
 
-Two equivalent channels, same document:
+Primary channel (0.2.21): mailox **pushes** per-user/domain spam
+settings and allow/block policies to mxshield's token-guarded
+`/v1/settings/users/{addr}` + `/v1/settings/domains/{domain}` API on
+every change, at startup, and every 5 minutes; scopes removed in
+mailox are deleted in mxshield. Thresholds are pushed fully resolved
+(add-header/greylist/soft-reject/quarantine/reject, monotonic);
+`global` policies merge into every scope. mxshield applies edits to
+the next scan and persists them (`MXSHIELD_SETTINGS_PATH`).
+
+The versioned contract document below remains for mxwire routing and
+polling consumers. Two equivalent channels, same document:
 
 1. **File**: mailox atomically writes
    `<engines.mxwire_config_dir>/spam-routing.json` (temp file +

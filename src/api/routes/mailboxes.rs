@@ -41,6 +41,9 @@ pub async fn list_mailboxes(
     if let Some(domain) = query.domain.as_deref() {
         admin.require_domain_access(domain)?;
     }
+    // used_bytes is dovecrate's real stored size, synced on read so
+    // the panel never shows a stale zero (best-effort, logged inside).
+    state.sync_mailbox_usage().await;
     let mut items = state.repo.list_mailboxes(query.domain.as_deref()).await?;
     if !admin.is_super_admin() {
         items.retain(|m| admin.can_access_domain(&m.domain));
@@ -54,6 +57,7 @@ pub async fn get_mailbox(
     Path(email): Path<String>,
 ) -> ApiResult<Json<Mailbox>> {
     admin.require_address_access(&email)?;
+    state.sync_mailbox_usage().await;
     let item = state
         .repo
         .get_mailbox(&email)

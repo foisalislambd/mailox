@@ -9,11 +9,15 @@ mxshield scores inbound mail in the SMTP path; mxwire enforces the verdict (acce
 - Greylisting for unknown senders
 - Bayes classifier with persistent training data
 - MIME/macro and attachment checks; GTUBE test pattern detection
-- Optional ClamAV antivirus (`--profile clamav` in Compose)
+- ClamAV antivirus, default-on in the shipped Compose (virus/EICAR hits hard-reject; set `MXSHIELD_CLAMAV_ENABLED=false` in `.env` only to opt out on very small hosts, ~1-1.5 GB RAM)
 
 ## Quarantine
 
 Mail over the quarantine threshold is held instead of delivered. In the panel you can inspect score/reason, release it to the inbox, delete it, or train the classifier (learn spam / learn ham). Users marking mail as junk in webmail/IMAP also trains Bayes.
+
+## Per-user / per-domain settings
+
+Spam thresholds (add-header / quarantine / reject), greylist and Bayes opt-outs, and allow/block policies can be set per mailbox or per domain in the panel/API. Mailox pushes them to mxshield's `/v1/settings` API on every change (and re-pushes at startup and every 5 minutes), so they apply to the next scanned message without a restart. Removed overrides are deleted from mxshield too.
 
 ## Tuning
 
@@ -24,4 +28,4 @@ Mail over the quarantine threshold is held instead of delivered. In the panel yo
 
 ## Test it
 
-Send the GTUBE string in a mail body from outside — it must be rejected/quarantined. Send from a Gmail/Outlook account and confirm normal delivery with passing authentication.
+Send the GTUBE string in a mail body from outside — it must be rejected/quarantined. Send the EICAR test file as an attachment — ClamAV must hard-reject it. Send from a Gmail/Outlook account and confirm normal delivery with passing authentication.

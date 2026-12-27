@@ -64,8 +64,9 @@ MAILOX_BOOTSTRAP_API_KEY=${API_KEY}
 DOVECRATE_JMAP_SERVICE_SECRET=${JMAP_SECRET}
 DAVBAY_SERVICE_TOKEN=${DAVBAY_TOKEN}
 MXSHIELD_API_TOKEN=${MXSHIELD_TOKEN}
-# Set true only when running the clamav compose profile.
-MXSHIELD_CLAMAV_ENABLED=false
+# ClamAV antivirus is default-on (clamav service always runs).
+# Set false only to opt out on very small hosts (~1-1.5 GB RAM).
+MXSHIELD_CLAMAV_ENABLED=true
 
 MAILOX_TLS_ENABLED=true
 MAILOX_ACME_ENABLED=true
@@ -119,7 +120,7 @@ if ! grep -q '^MAILOX_SERVER_IPV6=' "${ENV_FILE}"; then
   echo "MAILOX_SERVER_IPV6=" >> "${ENV_FILE}"
 fi
 if ! grep -q '^MXSHIELD_CLAMAV_ENABLED=' "${ENV_FILE}"; then
-  echo "MXSHIELD_CLAMAV_ENABLED=false" >> "${ENV_FILE}"
+  echo "MXSHIELD_CLAMAV_ENABLED=true" >> "${ENV_FILE}"
 fi
 chmod 600 "${ENV_FILE}"
 # shellcheck disable=SC1090
@@ -389,7 +390,6 @@ cat <<EOF
 
  3. Start the full 5-engine Mailox stack:
     docker compose --env-file "${ENV_FILE}" -f docker-compose.yml -f docker-compose.prod.yml up -d
-    # Optional ClamAV antivirus:
-    docker compose --env-file "${ENV_FILE}" -f docker-compose.yml -f docker-compose.prod.yml --profile clamav up -d
+    # (ClamAV antivirus included by default; first start downloads signatures.)
 ====================================================================
 EOF

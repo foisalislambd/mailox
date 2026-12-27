@@ -46,7 +46,7 @@ docker compose --env-file /opt/mailox/.env -f docker-compose.yml up -d
 docker compose --env-file /opt/mailox/.env -f docker-compose.yml ps
 ```
 
-All containers should become `healthy`: `mailox`, `mailox-proxy` (Traefik), `mailox-mxwire`, `mailox-dovecrate`, `mailox-mxshield`, `mailox-davbay`, `mailox-postgres`, `mailox-valkey`. Optional antivirus: add `--profile clamav`.
+All containers should become `healthy`: `mailox`, `mailox-proxy` (Traefik), `mailox-mxwire`, `mailox-dovecrate`, `mailox-mxshield`, `mailox-davbay`, `mailox-postgres`, `mailox-valkey`, `mailox-clamav` (antivirus is default-on; first start downloads signatures and can take a few minutes, mail scans fail open until clamd is ready), `mailox-cert-sync`.
 
 ## Step 4: Verify
 

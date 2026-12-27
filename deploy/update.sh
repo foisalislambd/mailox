@@ -48,6 +48,17 @@ else
 fi
 chmod 600 "${ENV_FILE}"
 
+# ClamAV is default-on since 0.2.21: flip the old opt-in default so
+# upgraded installs actually scan. Explicit opt-out stays possible
+# with MAILOX_DISABLE_CLAMAV=1 in the environment for this run, then
+# MXSHIELD_CLAMAV_ENABLED=false in .env afterwards.
+if grep -q '^MXSHIELD_CLAMAV_ENABLED=false' "${ENV_FILE}" && [[ "${MAILOX_DISABLE_CLAMAV:-}" != "1" ]]; then
+  log "Enabling ClamAV antivirus (default-on; set MAILOX_DISABLE_CLAMAV=1 to opt out)."
+  sed -i.bak "s|^MXSHIELD_CLAMAV_ENABLED=false|MXSHIELD_CLAMAV_ENABLED=true|" "${ENV_FILE}"
+  rm -f "${ENV_FILE}.bak"
+  chmod 600 "${ENV_FILE}"
+fi
+
 log "Pulling images for ${TARGET_VERSION}..."
 compose pull
 

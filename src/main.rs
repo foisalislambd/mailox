@@ -473,6 +473,12 @@ async fn run_server(cfg: MailoxConfig, in_memory: bool) -> Result<()> {
             } else {
                 tracing::info!("startup mxwire sync complete");
             }
+            // Spam settings/policies -> mxshield (live), and real
+            // mailbox usage from dovecrate. Re-pushed periodically
+            // below so an mxshield restart or a missed push heals.
+            sync_state.export_spam_routing_contract().await;
+            let usage = sync_state.sync_mailbox_usage().await;
+            tracing::info!(usage, "startup mailbox usage sync complete");
             for attempt in 1..=12 {
                 let sieve = sync_state.sync_sieve_all().await;
                 let app_pw = sync_state.sync_app_passwords_all().await;
@@ -484,6 +490,13 @@ async fn run_server(cfg: MailoxConfig, in_memory: bool) -> Result<()> {
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            }
+            // Periodic reconcile: spam settings -> mxshield and
+            // used_bytes <- dovecrate, every 5 minutes.
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+                sync_state.sync_spam_settings_to_mxshield().await;
+                sync_state.sync_mailbox_usage().await;
             }
         });
     }
