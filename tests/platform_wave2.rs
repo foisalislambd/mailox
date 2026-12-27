@@ -454,7 +454,10 @@ async fn two_step_login_totp_required_is_not_a_guard_failure() {
     for _ in 0..5 {
         let resp = app.clone().oneshot(login_req(peer, None)).await.unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(read_json(resp).await["error"], "totp_required");
+        assert_eq!(
+            read_json(resp).await["error"],
+            "unauthorized: totp_required"
+        );
     }
     // Empty code is also step 1, not a failure.
     let resp = app
@@ -463,7 +466,10 @@ async fn two_step_login_totp_required_is_not_a_guard_failure() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(read_json(resp).await["error"], "totp_required");
+    assert_eq!(
+        read_json(resp).await["error"],
+        "unauthorized: totp_required"
+    );
 
     // Wrong codes DO record guard failures: 3 wrong -> banned next.
     let valid: Vec<String> = [-30, 0, 30].iter().map(|o| code_now(*o)).collect();
@@ -479,7 +485,10 @@ async fn two_step_login_totp_required_is_not_a_guard_failure() {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(read_json(resp).await["error"], "invalid TOTP code");
+        assert_eq!(
+            read_json(resp).await["error"],
+            "unauthorized: invalid TOTP code"
+        );
     }
     let resp = app
         .clone()

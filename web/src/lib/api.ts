@@ -154,9 +154,11 @@ async function apiRequest<T>(
     const err = new Error(msg || `HTTP ${res.status}`) as LoginError;
     err.status = res.status;
     // Structured code when present; the login endpoint signals the 2FA
-    // step as error "totp_required", normalized to the same code here.
+    // step as error "unauthorized: totp_required" (MailoxError Display
+    // prefix), normalized to the same code here.
     if (errJson.code) err.code = errJson.code;
-    else if (msg === "totp_required") err.code = "totp_required";
+    else if (msg === "totp_required" || msg.endsWith(": totp_required"))
+      err.code = "totp_required";
     throw err;
   }
   return data as T;
