@@ -134,10 +134,9 @@ pub async fn delete_spam_settings(
         admin.require_domain_access(&scope)?;
     }
     if !state.repo.delete_spam_settings(&scope).await? {
-        return Err(MailoxError::NotFound(format!(
-            "no spam settings override for '{scope}'"
-        ))
-        .into());
+        return Err(
+            MailoxError::NotFound(format!("no spam settings override for '{scope}'")).into(),
+        );
     }
     export_now(&state).await;
     append_audit_log_logged(
@@ -159,5 +158,7 @@ pub async fn engine_contract(
     State(state): State<AppState>,
 ) -> ApiResult<Json<crate::core::spam_contract::SpamRoutingContract>> {
     admin.require_super_admin_role()?;
-    Ok(Json(build_contract(&state.config, state.repo.as_ref()).await?))
+    Ok(Json(
+        build_contract(&state.config, state.repo.as_ref()).await?,
+    ))
 }

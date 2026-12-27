@@ -113,7 +113,11 @@ pub fn authorization_url(
     } else {
         "?"
     };
-    format!("{}{sep}{}", discovery.authorization_endpoint, query.join("&"))
+    format!(
+        "{}{sep}{}",
+        discovery.authorization_endpoint,
+        query.join("&")
+    )
 }
 
 fn percent_encode(value: &str) -> String {
@@ -214,7 +218,10 @@ fn identity_from_claims(
             ))
         })?;
     // An explicitly unverified email must not claim a mailbox.
-    if claims.get("email_verified").and_then(serde_json::Value::as_bool) == Some(false)
+    if claims
+        .get("email_verified")
+        .and_then(serde_json::Value::as_bool)
+        == Some(false)
         && cfg.email_claim == "email"
     {
         return Err(MailoxError::Unauthorized(
@@ -335,7 +342,7 @@ pub fn verify_id_token(
             let n = jwk_b64("n")?;
             let e = jwk_b64("e")?;
             let public = PublicKey::new(boxed_uint_from_be_bytes(&n), boxed_uint_from_be_bytes(&e))
-            .map_err(|_| unauthorized("invalid RSA public key"))?;
+                .map_err(|_| unauthorized("invalid RSA public key"))?;
             let hashed = Sha256::digest(signing_input.as_bytes());
             public
                 .verify(
@@ -366,9 +373,9 @@ pub fn verify_id_token(
     }
     let aud_ok = match claims.get("aud") {
         Some(serde_json::Value::String(aud)) => aud == expected_audience,
-        Some(serde_json::Value::Array(auds)) => auds
-            .iter()
-            .any(|a| a.as_str() == Some(expected_audience)),
+        Some(serde_json::Value::Array(auds)) => {
+            auds.iter().any(|a| a.as_str() == Some(expected_audience))
+        }
         _ => false,
     };
     if !aud_ok {
@@ -435,19 +442,34 @@ mod tests {
             B64URL.encode(serde_json::to_vec(&bad).expect("bad")),
             token.rsplit('.').next().expect("sig")
         );
-        assert!(
-            verify_id_token(&forged, &jwks, "https://idp.example.com", "mailox", "n-1", now)
-                .is_err()
-        );
+        assert!(verify_id_token(
+            &forged,
+            &jwks,
+            "https://idp.example.com",
+            "mailox",
+            "n-1",
+            now
+        )
+        .is_err());
         // Wrong nonce / audience / expired all fail.
-        assert!(
-            verify_id_token(&token, &jwks, "https://idp.example.com", "mailox", "nope", now)
-                .is_err()
-        );
-        assert!(
-            verify_id_token(&token, &jwks, "https://idp.example.com", "other", "n-1", now)
-                .is_err()
-        );
+        assert!(verify_id_token(
+            &token,
+            &jwks,
+            "https://idp.example.com",
+            "mailox",
+            "nope",
+            now
+        )
+        .is_err());
+        assert!(verify_id_token(
+            &token,
+            &jwks,
+            "https://idp.example.com",
+            "other",
+            "n-1",
+            now
+        )
+        .is_err());
         assert!(verify_id_token(
             &token,
             &jwks,

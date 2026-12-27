@@ -73,8 +73,8 @@ pub fn redact_line(line: &str) -> String {
             if lower[i..].starts_with(key) {
                 let after = i + key.len();
                 // Word boundary before the key.
-                let boundary_before = i == 0
-                    || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_';
+                let boundary_before =
+                    i == 0 || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_';
                 if !boundary_before {
                     continue;
                 }
@@ -98,12 +98,12 @@ pub fn redact_line(line: &str) -> String {
                     }
                     let value_start = j;
                     let value_end = if quoted {
-                        line[j..].find(quote as char).map_or(line.len(), |off| j + off)
+                        line[j..]
+                            .find(quote as char)
+                            .map_or(line.len(), |off| j + off)
                     } else {
                         line[j..]
-                            .find(|c: char| {
-                                c.is_whitespace() || c == ',' || c == ';' || c == '&'
-                            })
+                            .find(|c: char| c.is_whitespace() || c == ',' || c == ';' || c == '&')
                             .map_or(line.len(), |off| j + off)
                     };
                     if value_end > value_start {
@@ -167,10 +167,7 @@ pub fn tail_lines(path: &Path, max_lines: usize) -> Result<(Vec<String>, u64)> {
         lines.remove(0); // partial first line
     }
     let skip = lines.len().saturating_sub(max_lines);
-    Ok((
-        lines[skip..].iter().map(|l| redact_line(l)).collect(),
-        size,
-    ))
+    Ok((lines[skip..].iter().map(|l| redact_line(l)).collect(), size))
 }
 
 /// Read complete new lines appended since byte `offset`. Handles

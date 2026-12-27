@@ -96,11 +96,7 @@ pub async fn build_snapshot(
             .await
             .unwrap_or_default()
             .iter()
-            .filter_map(|j| {
-                j.source_password_encrypted
-                    .clone()
-                    .map(|enc| (j.id, enc))
-            })
+            .filter_map(|j| j.source_password_encrypted.clone().map(|enc| (j.id, enc)))
             .collect(),
         sync_job_dest_passwords: repo
             .list_sync_jobs()
@@ -222,9 +218,10 @@ pub async fn apply_snapshot(
 
     let existing_aliases = repo.list_aliases(None).await.unwrap_or_default();
     for alias in &snapshot.aliases {
-        if existing_aliases.iter().any(|a| {
-            a.address.eq_ignore_ascii_case(&alias.address) && a.goto == alias.goto
-        }) {
+        if existing_aliases
+            .iter()
+            .any(|a| a.address.eq_ignore_ascii_case(&alias.address) && a.goto == alias.goto)
+        {
             summary.skipped_existing += 1;
             continue;
         }

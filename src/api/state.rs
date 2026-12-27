@@ -55,8 +55,7 @@ pub struct AppState {
     /// Pending external-OIDC logins by `state` value.
     pub pending_oidc: Arc<RwLock<HashMap<String, PendingOidcFlow>>>,
     /// Cancel flags for running IMAP sync jobs by job id.
-    pub sync_cancels:
-        Arc<RwLock<HashMap<uuid::Uuid, Arc<std::sync::atomic::AtomicBool>>>>,
+    pub sync_cancels: Arc<RwLock<HashMap<uuid::Uuid, Arc<std::sync::atomic::AtomicBool>>>>,
 }
 
 impl AppState {

@@ -118,10 +118,9 @@ pub async fn stream_log(
     let max_secs = state.config.logs.stream_max_secs.max(10);
     let max_burst = state.config.logs.max_tail_lines.max(1);
 
-    let (initial, mut offset) =
-        tokio::task::spawn_blocking(move || logs::tail_lines(&path, count))
-            .await
-            .map_err(|e| MailoxError::Internal(format!("log tail task: {e}")))??;
+    let (initial, mut offset) = tokio::task::spawn_blocking(move || logs::tail_lines(&path, count))
+        .await
+        .map_err(|e| MailoxError::Internal(format!("log tail task: {e}")))??;
     let path = source_path(&state, &source)?;
 
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<String, Infallible>>(256);
@@ -152,8 +151,7 @@ pub async fn stream_log(
             tokio::time::sleep(Duration::from_millis(500)).await;
             let path_clone = path.clone();
             let read =
-                tokio::task::spawn_blocking(move || logs::read_appended(&path_clone, offset))
-                    .await;
+                tokio::task::spawn_blocking(move || logs::read_appended(&path_clone, offset)).await;
             match read {
                 Ok(Ok((lines, new_offset))) => {
                     offset = new_offset;

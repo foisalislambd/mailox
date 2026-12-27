@@ -23,8 +23,7 @@ use crate::core::{
     },
     password::hash_password,
     provisioning::AccountAccess,
-    sieve,
-    MailoxError,
+    sieve, MailoxError,
 };
 
 #[derive(Debug, Deserialize)]
@@ -48,10 +47,9 @@ pub struct UpsertTemplateRequest {
 
 fn validate_template(payload: &UpsertTemplateRequest) -> ApiResult<()> {
     if payload.name.trim().is_empty() || payload.name.len() > 120 {
-        return Err(MailoxError::Validation(
-            "template name must be 1-120 characters".into(),
-        )
-        .into());
+        return Err(
+            MailoxError::Validation("template name must be 1-120 characters".into()).into(),
+        );
     }
     if payload.quota_bytes < 0 {
         return Err(MailoxError::Validation("quota_bytes must be >= 0".into()).into());
@@ -257,10 +255,9 @@ pub async fn apply_template(
             "template mailbox provisioning failed; rolling back"
         );
         let _ = state.repo.delete_mailbox(&created.username).await;
-        return Err(MailoxError::Internal(format!(
-            "mailbox provisioning failed at {step}: {err}"
-        ))
-        .into());
+        return Err(
+            MailoxError::Internal(format!("mailbox provisioning failed at {step}: {err}")).into(),
+        );
     }
 
     // Apply template defaults. Failures here are reported, not hidden:

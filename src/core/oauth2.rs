@@ -53,9 +53,8 @@ impl OidcKeyMaterial {
         let key = Self::generate();
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent).map_err(|e| {
-                    MailoxError::Config(format!("cannot create OIDC key dir: {e}"))
-                })?;
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| MailoxError::Config(format!("cannot create OIDC key dir: {e}")))?;
             }
         }
         std::fs::write(path, STANDARD.encode(key.signing_key.to_bytes())).map_err(|e| {
@@ -188,7 +187,6 @@ pub fn make_id_token_claims(
         email: username.contains('@').then(|| username.to_string()),
     }
 }
-
 
 /// Parse an `application/x-www-form-urlencoded` body into pairs.
 /// OAuth2 token/revocation endpoints must accept this encoding

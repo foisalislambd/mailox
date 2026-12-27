@@ -982,8 +982,7 @@ impl MailoxConfig {
             }
             if self.guard.firewall_ports.is_empty() {
                 return Err(MailoxError::Config(
-                    "guard.firewall_ports must not be empty when firewall bans are enabled"
-                        .into(),
+                    "guard.firewall_ports must not be empty when firewall bans are enabled".into(),
                 ));
             }
         }

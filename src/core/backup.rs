@@ -32,9 +32,8 @@ use crate::core::{
     error::{MailoxError, Result},
     models::{
         AdminUser, Alias, ApiKey, AppPassword, BccMap, DkimKey, Domain, ForwardingHost, Mailbox,
-        MailboxTemplate, SpamSettings, SyncJob,
-        MtaStsPolicy, OAuth2Client, RateLimitRule, RecipientMap, RelayHost, SpamPolicy, TlsPolicy,
-        TransportMap,
+        MailboxTemplate, MtaStsPolicy, OAuth2Client, RateLimitRule, RecipientMap, RelayHost,
+        SpamPolicy, SpamSettings, SyncJob, TlsPolicy, TransportMap,
     },
 };
 

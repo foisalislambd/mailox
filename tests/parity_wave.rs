@@ -15,7 +15,9 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use mailox::api::{build_router, AppState};
 use mailox::autodiscover::AutodiscoverConfig;
-use mailox::core::{config::GuardConfig, engines::EngineRegistry, oauth2::OidcKeyMaterial, MailoxConfig};
+use mailox::core::{
+    config::GuardConfig, engines::EngineRegistry, oauth2::OidcKeyMaterial, MailoxConfig,
+};
 use mailox::db::InMemoryRepository;
 use mailox::guard::{BruteForceGuard, InMemoryGuardStore};
 use mailox::scheduler::{HealthWatchdog, MetricsRegistry};
@@ -31,8 +33,7 @@ fn test_state() -> AppState {
     cfg.server.public_url = "https://mail.example.com".into();
     let repo = Arc::new(InMemoryRepository::new());
     let guard = Arc::new(
-        BruteForceGuard::new(GuardConfig::default(), Arc::new(InMemoryGuardStore::new()))
-            .unwrap(),
+        BruteForceGuard::new(GuardConfig::default(), Arc::new(InMemoryGuardStore::new())).unwrap(),
     );
     let metrics = Arc::new(MetricsRegistry::new());
     let engines = EngineRegistry::noop();
@@ -217,7 +218,9 @@ async fn oauth2_form_token_basic_auth_and_refresh_rotation() {
     let tokens = read_json(resp).await;
     let access = tokens["access_token"].as_str().unwrap().to_string();
     let refresh = tokens["refresh_token"].as_str().unwrap().to_string();
-    assert!(tokens["id_token"].as_str().is_some_and(|t| t.matches('.').count() == 2));
+    assert!(tokens["id_token"]
+        .as_str()
+        .is_some_and(|t| t.matches('.').count() == 2));
 
     // Userinfo is scope-gated: email present, name absent (no profile).
     let resp = app

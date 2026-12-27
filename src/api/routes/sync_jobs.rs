@@ -105,10 +105,9 @@ pub async fn create_sync_job(
         return Err(MailoxError::NotFound(format!("mailbox '{mailbox}' not found")).into());
     }
     if payload.source_host.trim().is_empty() || payload.source_username.trim().is_empty() {
-        return Err(MailoxError::Validation(
-            "source_host and source_username are required".into(),
-        )
-        .into());
+        return Err(
+            MailoxError::Validation("source_host and source_username are required".into()).into(),
+        );
     }
     let source_password_encrypted =
         encrypt_if_present(&state, payload.source_password.as_deref(), "source")?;
@@ -127,7 +126,11 @@ pub async fn create_sync_job(
         has_stored_dest_password: dest_password_encrypted.is_some(),
         dest_password_encrypted,
         exclude_folders: payload.exclude_folders,
-        dest_folder_prefix: payload.dest_folder_prefix.trim().trim_matches('/').to_string(),
+        dest_folder_prefix: payload
+            .dest_folder_prefix
+            .trim()
+            .trim_matches('/')
+            .to_string(),
         status: SyncJobStatus::Idle,
         last_run_at: None,
         last_error: None,
@@ -162,14 +165,19 @@ pub async fn delete_sync_job(
         .ok_or_else(|| MailoxError::NotFound("sync job not found".into()))?;
     admin.require_address_access(&job.mailbox)?;
     if job.status == SyncJobStatus::Running {
-        return Err(MailoxError::Conflict(
-            "sync job is running; cancel it before deleting".into(),
-        )
-        .into());
+        return Err(
+            MailoxError::Conflict("sync job is running; cancel it before deleting".into()).into(),
+        );
     }
     state.repo.delete_sync_job(id).await?;
-    append_audit_log_logged(&state, &admin.username, "sync_job.delete", &job.mailbox, String::new())
-        .await;
+    append_audit_log_logged(
+        &state,
+        &admin.username,
+        "sync_job.delete",
+        &job.mailbox,
+        String::new(),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -319,10 +327,9 @@ pub async fn cancel_sync_job(
 
 fn parse_host_port(addr: &str, default_port: u16) -> (String, u16) {
     match addr.rsplit_once(':') {
-        Some((host, port)) if !host.is_empty() => (
-            host.to_string(),
-            port.parse().unwrap_or(default_port),
-        ),
+        Some((host, port)) if !host.is_empty() => {
+            (host.to_string(), port.parse().unwrap_or(default_port))
+        }
         _ => (addr.to_string(), default_port),
     }
 }

@@ -96,8 +96,7 @@ pub async fn ldap_login(
         &state.config.server.trusted_proxy_cidrs,
     );
     if let Some(ip) = ip {
-        if let Ok(crate::guard::GuardDecision::Banned { entry }) = state.guard.check_ip(ip).await
-        {
+        if let Ok(crate::guard::GuardDecision::Banned { entry }) = state.guard.check_ip(ip).await {
             return Err(MailoxError::RateLimited(format!(
                 "IP {ip} is temporarily banned until {}",
                 entry.expires_at.to_rfc3339()
@@ -122,10 +121,12 @@ pub async fn ldap_login(
             });
         }
     };
-    let admin_eligible = cfg
-        .admin_group_dn
-        .as_ref()
-        .is_some_and(|group| identity.groups.iter().any(|g| g.eq_ignore_ascii_case(group)));
+    let admin_eligible = cfg.admin_group_dn.as_ref().is_some_and(|group| {
+        identity
+            .groups
+            .iter()
+            .any(|g| g.eq_ignore_ascii_case(group))
+    });
     let (username, is_admin, role) = resolve_external_login(
         &state,
         &identity,
@@ -138,10 +139,9 @@ pub async fn ldap_login(
     if let Some(enrollment) = state.repo.get_totp(&username).await? {
         if enrollment.verified {
             let now = Utc::now().timestamp().max(0) as u64;
-            let ok = payload
-                .totp_code
-                .as_deref()
-                .is_some_and(|c| verify_totp(&enrollment.secret_base32, c, now, 1).unwrap_or(false));
+            let ok = payload.totp_code.as_deref().is_some_and(|c| {
+                verify_totp(&enrollment.secret_base32, c, now, 1).unwrap_or(false)
+            });
             if !ok {
                 return Err(unauthorized("valid TOTP code required"));
             }
@@ -227,16 +227,15 @@ pub async fn oidc_callback(
     }
 }
 
-async fn oidc_callback_inner(
-    state: &AppState,
-    query: OidcCallbackQuery,
-) -> ApiResult<HeaderMap> {
+async fn oidc_callback_inner(state: &AppState, query: OidcCallbackQuery) -> ApiResult<HeaderMap> {
     let cfg = &state.config.identity.oidc;
     if !cfg.enabled {
         return Err(MailoxError::NotFound("OIDC login is not enabled".into()).into());
     }
     if let Some(error) = query.error {
-        return Err(unauthorized(&format!("identity provider returned error: {error}")));
+        return Err(unauthorized(&format!(
+            "identity provider returned error: {error}"
+        )));
     }
     let code = query
         .code
@@ -321,9 +320,7 @@ async fn resolve_external_login(
         create_external_mailbox(state, identity, &email, &domain).await?;
         return Ok((email, false, None));
     }
-    Err(unauthorized(
-        "no local account for this external identity",
-    ))
+    Err(unauthorized("no local account for this external identity"))
 }
 
 async fn create_external_mailbox(
@@ -392,10 +389,9 @@ async fn create_external_mailbox(
             "external-login mailbox provisioning failed; rolling back"
         );
         let _ = state.repo.delete_mailbox(&created.username).await;
-        return Err(MailoxError::Internal(format!(
-            "mailbox provisioning failed at {step}: {err}"
-        ))
-        .into());
+        return Err(
+            MailoxError::Internal(format!("mailbox provisioning failed at {step}: {err}")).into(),
+        );
     }
     if let Err(err) = state.sync_mxwire().await {
         tracing::error!(%err, "mxwire sync after external mailbox create failed");

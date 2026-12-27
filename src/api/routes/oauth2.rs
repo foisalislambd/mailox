@@ -224,7 +224,10 @@ pub async fn authorize_get(
     let Some(identity) = identity else {
         // Rebuild the authorize URL as the post-login return path.
         let mut query = vec![
-            format!("response_type={}", payload.response_type.as_deref().unwrap_or("code")),
+            format!(
+                "response_type={}",
+                payload.response_type.as_deref().unwrap_or("code")
+            ),
             format!("client_id={}", percent_encode(&payload.client_id)),
             format!("redirect_uri={}", percent_encode(&payload.redirect_uri)),
             format!("scope={}", percent_encode(&payload.scope)),
@@ -242,8 +245,7 @@ pub async fn authorize_get(
             query.push(format!("state={}", percent_encode(state_param)));
         }
         let next = format!("/oauth2/authorize?{}", query.join("&"));
-        return Redirect::to(&format!("/login?next={}", percent_encode(&next)))
-            .into_response();
+        return Redirect::to(&format!("/login?next={}", percent_encode(&next))).into_response();
     };
     let redirect_uri = payload.redirect_uri.clone();
     let state_param = payload.state.clone();
@@ -691,7 +693,9 @@ fn basic_client_auth(headers: &HeaderMap) -> Option<(String, String)> {
     let raw = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())?;
-    let encoded = raw.strip_prefix("Basic ").or_else(|| raw.strip_prefix("basic "))?;
+    let encoded = raw
+        .strip_prefix("Basic ")
+        .or_else(|| raw.strip_prefix("basic "))?;
     let decoded = STANDARD.decode(encoded.trim()).ok()?;
     let text = String::from_utf8(decoded).ok()?;
     let (id, secret) = text.split_once(':')?;

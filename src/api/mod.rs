@@ -170,7 +170,10 @@ pub fn build_router(state: AppState) -> Router {
             "/sync-jobs",
             get(routes::sync_jobs::list_sync_jobs).post(routes::sync_jobs::create_sync_job),
         )
-        .route("/sync-jobs/{id}", delete(routes::sync_jobs::delete_sync_job))
+        .route(
+            "/sync-jobs/{id}",
+            delete(routes::sync_jobs::delete_sync_job),
+        )
         .route("/sync-jobs/{id}/run", post(routes::sync_jobs::run_sync_job))
         .route(
             "/sync-jobs/{id}/cancel",

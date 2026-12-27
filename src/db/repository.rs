@@ -2,12 +2,11 @@ use crate::core::{
     models::{
         AdminUser, Alias, ApiKey, AppPassword, AuditLogEntry, BccMap, CreateAlias, CreateDomain,
         CreateDomainAlias, CreateMailbox, CreateSieveFilter, DkimAlgorithm, DkimKey, Domain,
-        DomainAlias, ForwardingHost, Mailbox, MailboxForwarding, MtaStsPolicy, OAuth2AuthCode,
-        OAuth2Client, OAuth2Token, QuarantineItem, RateLimitRule, RecipientMap, RelayHost, Session,
-        MailboxTemplate, SieveFilter, SpamPolicy, SpamSettings, SyncJob, TlsPolicy,
-        TotpEnrollment, TransportMap, UpdateAlias,
-        UpdateDomain, UpdateDomainAlias, UpdateMailbox, UpdateSieveFilter, UpsertForwarding,
-        UpsertVacation, VacationSettings, WebAuthnCredential,
+        DomainAlias, ForwardingHost, Mailbox, MailboxForwarding, MailboxTemplate, MtaStsPolicy,
+        OAuth2AuthCode, OAuth2Client, OAuth2Token, QuarantineItem, RateLimitRule, RecipientMap,
+        RelayHost, Session, SieveFilter, SpamPolicy, SpamSettings, SyncJob, TlsPolicy,
+        TotpEnrollment, TransportMap, UpdateAlias, UpdateDomain, UpdateDomainAlias, UpdateMailbox,
+        UpdateSieveFilter, UpsertForwarding, UpsertVacation, VacationSettings, WebAuthnCredential,
     },
     Result,
 };

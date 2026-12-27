@@ -35,7 +35,10 @@ fn encode_length(len: usize, out: &mut Vec<u8>) {
         out.push(len as u8);
     } else {
         let bytes = len.to_be_bytes();
-        let first = bytes.iter().position(|b| *b != 0).unwrap_or(bytes.len() - 1);
+        let first = bytes
+            .iter()
+            .position(|b| *b != 0)
+            .unwrap_or(bytes.len() - 1);
         let significant = &bytes[first..];
         out.push(0x80 | significant.len() as u8);
         out.extend_from_slice(significant);
@@ -354,7 +357,9 @@ impl LdapConnection {
         let id = self.send(&tlv(0x60, &body)).await?;
         let (resp_id, op) = self.recv().await?;
         if resp_id != id || op.tag != 0x61 {
-            return Err(MailoxError::Internal("LDAP unexpected bind response".into()));
+            return Err(MailoxError::Internal(
+                "LDAP unexpected bind response".into(),
+            ));
         }
         let code = result_code(&op)?;
         if code != 0 {
@@ -464,22 +469,24 @@ async fn connect(cfg: &LdapConfig) -> Result<LdapConnection> {
         _ => (authority.to_string(), if tls { 636 } else { 389 }),
     };
     let timeout = Duration::from_secs(cfg.timeout_secs.max(1));
-    let tcp = tokio::time::timeout(timeout, tokio::net::TcpStream::connect((host.as_str(), port)))
-        .await
-        .map_err(|_| MailoxError::Internal("LDAP connect timed out".into()))?
-        .map_err(|e| MailoxError::Internal(format!("LDAP connect failed: {e}")))?;
+    let tcp = tokio::time::timeout(
+        timeout,
+        tokio::net::TcpStream::connect((host.as_str(), port)),
+    )
+    .await
+    .map_err(|_| MailoxError::Internal("LDAP connect timed out".into()))?
+    .map_err(|e| MailoxError::Internal(format!("LDAP connect failed: {e}")))?;
     let stream: BoxStream = if tls {
         let ca_path = cfg.ca_cert_path.as_ref().ok_or_else(|| {
             MailoxError::Config("identity.ldap.ca_cert_path required for ldaps://".into())
         })?;
-        let ca_pem = std::fs::read(ca_path).map_err(|e| {
-            MailoxError::Config(format!("cannot read LDAP CA bundle: {e}"))
-        })?;
+        let ca_pem = std::fs::read(ca_path)
+            .map_err(|e| MailoxError::Config(format!("cannot read LDAP CA bundle: {e}")))?;
         let mut roots = rustls::RootCertStore::empty();
         let mut reader = std::io::BufReader::new(&ca_pem[..]);
         for cert in rustls_pemfile::certs(&mut reader) {
-            let cert = cert
-                .map_err(|e| MailoxError::Config(format!("invalid LDAP CA PEM: {e}")))?;
+            let cert =
+                cert.map_err(|e| MailoxError::Config(format!("invalid LDAP CA PEM: {e}")))?;
             roots
                 .add(cert)
                 .map_err(|e| MailoxError::Config(format!("invalid LDAP CA cert: {e}")))?;
@@ -525,8 +532,7 @@ fn identity_from_entry(
         .or_else(|| username.contains('@').then(|| username.to_string()))
         .ok_or_else(|| {
             MailoxError::Unauthorized(
-                "LDAP entry has no email attribute and login name is not an email address"
-                    .into(),
+                "LDAP entry has no email attribute and login name is not an email address".into(),
             )
         })?
         .trim()
@@ -577,7 +583,10 @@ async fn authenticate_inner(
         let mut conn = connect(cfg).await?;
         conn.bind(&dn, password).await?;
         let entries = conn.search(&dn, 0, "(objectClass=*)", &attrs).await?;
-        let (entry_dn, entry_attrs) = entries.into_iter().next().unwrap_or((dn.clone(), BTreeMap::new()));
+        let (entry_dn, entry_attrs) = entries
+            .into_iter()
+            .next()
+            .unwrap_or((dn.clone(), BTreeMap::new()));
         return identity_from_entry(cfg, username, &entry_dn, &entry_attrs);
     }
 
@@ -674,7 +683,8 @@ mod tests {
                             }
                             0x63 => {
                                 // Search: one entry + done
-                                let mut entry = octet_string("uid=alice,ou=people,dc=example,dc=com");
+                                let mut entry =
+                                    octet_string("uid=alice,ou=people,dc=example,dc=com");
                                 let mut attr_seq = Vec::new();
                                 for (name, value) in [
                                     ("mail", "alice@example.com"),

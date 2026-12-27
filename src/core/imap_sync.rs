@@ -65,9 +65,8 @@ impl ImapClient {
             ))
         })?;
         let stream: BoxStream = if endpoint.tls {
-            let roots = rustls::RootCertStore::from_iter(
-                webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
-            );
+            let roots =
+                rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
             #[allow(deprecated)]
             let provider = Arc::new(rustls::crypto::ring::default_provider());
             let cfg = rustls::ClientConfig::builder_with_provider(provider)
@@ -76,8 +75,8 @@ impl ImapClient {
                 .with_root_certificates(roots)
                 .with_no_client_auth();
             let connector = tokio_rustls::TlsConnector::from(Arc::new(cfg));
-            let server_name =
-                rustls::pki_types::ServerName::try_from(endpoint.host.clone()).map_err(|_| {
+            let server_name = rustls::pki_types::ServerName::try_from(endpoint.host.clone())
+                .map_err(|_| {
                     MailoxError::Validation(format!("invalid IMAP host '{}'", endpoint.host))
                 })?;
             let tls = tokio::time::timeout(timeout, connector.connect(server_name, tcp))
@@ -141,10 +140,7 @@ impl ImapClient {
 
     /// Send a command, collecting untagged lines (with literals
     /// inlined as `Vec<u8>` segments appended to `literals`).
-    async fn command_collect(
-        &mut self,
-        command: &str,
-    ) -> Result<(Vec<String>, Vec<Vec<u8>>)> {
+    async fn command_collect(&mut self, command: &str) -> Result<(Vec<String>, Vec<Vec<u8>>)> {
         self.tag += 1;
         let tag = format!("m{}", self.tag);
         self.reader
@@ -256,18 +252,14 @@ impl ImapClient {
     }
 
     /// Fetch one message: (flags, internal_date, raw).
-    async fn fetch_message(
-        &mut self,
-        uid: u64,
-    ) -> Result<(Vec<String>, Option<String>, Vec<u8>)> {
+    async fn fetch_message(&mut self, uid: u64) -> Result<(Vec<String>, Option<String>, Vec<u8>)> {
         let (lines, literals) = self
-            .command_collect(&format!(
-                "UID FETCH {uid} (FLAGS INTERNALDATE BODY.PEEK[])"
-            ))
+            .command_collect(&format!("UID FETCH {uid} (FLAGS INTERNALDATE BODY.PEEK[])"))
             .await?;
-        let raw = literals.into_iter().next().ok_or_else(|| {
-            MailoxError::Internal(format!("IMAP FETCH {uid} returned no body"))
-        })?;
+        let raw = literals
+            .into_iter()
+            .next()
+            .ok_or_else(|| MailoxError::Internal(format!("IMAP FETCH {uid} returned no body")))?;
         let meta = lines.join(" ");
         Ok((parse_flags(&meta), parse_internal_date(&meta), raw))
     }
@@ -376,10 +368,7 @@ fn parse_flags(meta: &str) -> Vec<String> {
     let Some(end) = rest.find(')') else {
         return Vec::new();
     };
-    rest[..end]
-        .split_whitespace()
-        .map(str::to_string)
-        .collect()
+    rest[..end].split_whitespace().map(str::to_string).collect()
 }
 
 fn parse_internal_date(meta: &str) -> Option<String> {
@@ -571,7 +560,10 @@ mod tests {
     fn message_id_and_folder_mapping() {
         let raw = b"From: a@b.c\r\nMessage-ID: <ABC123@Example.COM>\r\nSubject: hi\r\n\r\nbody";
         assert_eq!(message_id_of(raw).as_deref(), Some("abc123@example.com"));
-        assert_eq!(message_id_of(b"Subject: x\r\n\r\nMessage-ID: <late@x>"), None);
+        assert_eq!(
+            message_id_of(b"Subject: x\r\n\r\nMessage-ID: <late@x>"),
+            None
+        );
         assert_eq!(dest_folder_name("INBOX", ".", "Import"), "INBOX");
         assert_eq!(
             dest_folder_name("Archive.2024", ".", "Import"),

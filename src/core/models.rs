@@ -712,7 +712,6 @@ pub struct ServiceHealth {
     pub checked_at: DateTime<Utc>,
 }
 
-
 /// Per-mailbox (or per-domain, when `scope` is a domain) spam settings
 /// consumed by mxshield. `None` fields inherit: mailbox -> domain ->
 /// server defaults (`engines.spam`). The effective contract exported to

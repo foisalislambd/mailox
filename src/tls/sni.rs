@@ -144,7 +144,6 @@ impl DynamicSniResolver {
         Ok(domains)
     }
 
-
     /// Pick the fallback certificate: the configured default domain
     /// when loaded, else the first loaded domain (sorted).
     fn refresh_default(&self, domains: &[String]) {
