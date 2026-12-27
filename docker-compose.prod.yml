@@ -1,8 +1,7 @@
 # Production override — use with:
 #   docker compose --env-file /opt/mailox/.env -f docker-compose.yml -f docker-compose.prod.yml up -d
 # Pin a specific release tag (e.g. MAILOX_VERSION=v0.1.0 in .env) for reproducible deployments.
-# Optional ClamAV:
-#   docker compose --env-file /opt/mailox/.env -f docker-compose.yml -f docker-compose.prod.yml --profile clamav up -d
+# ClamAV runs by default (no profile needed).
 
 x-logging: &prod-logging
   driver: json-file

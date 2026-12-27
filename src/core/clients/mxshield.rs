@@ -13,6 +13,7 @@ use crate::core::{
     engines::{MailEnvelope, SpamAction, SpamEngine, SpamScanResult},
     error::{MailoxError, Result},
     models::{HealthStatus, ServiceHealth},
+    spam_contract::MxShieldScopeSettings,
 };
 
 /// HTTP client speaking `mxshield`'s Rspamd-compatible `/checkv2` protocol.
@@ -54,6 +55,92 @@ impl MxShieldClient {
         }
     }
 
+    /// Push the full per-user/domain spam settings set to mxshield's
+    /// `/v1/settings` API (token-guarded there; edits apply to scans
+    /// immediately and persist to its `MXSHIELD_SETTINGS_PATH`).
+    /// Scopes present in mxshield but absent from `scopes` are deleted
+    /// so a removed mailox override stops applying live. Returns
+    /// `(pushed, deleted)`.
+    pub async fn sync_settings(&self, scopes: &[MxShieldScopeSettings]) -> Result<(usize, usize)> {
+        // Current mxshield state, for stale-scope cleanup.
+        let list_url = format!("{}/v1/settings", self.base_url);
+        let resp = self
+            .auth(self.http.get(&list_url))
+            .send()
+            .await
+            .map_err(|e| engine_err(format!("GET /v1/settings failed: {e}")))?;
+        if !resp.status().is_success() {
+            return Err(engine_err(format!(
+                "GET /v1/settings returned HTTP {}",
+                resp.status()
+            )));
+        }
+        let current: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| engine_err(format!("invalid /v1/settings JSON: {e}")))?;
+        let current_users: Vec<String> = current
+            .get("users")
+            .and_then(serde_json::Value::as_object)
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        let current_domains: Vec<String> = current
+            .get("domains")
+            .and_then(serde_json::Value::as_object)
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+
+        let mut pushed = 0;
+        for scope in scopes {
+            let kind = if scope.is_user { "users" } else { "domains" };
+            let url = format!("{}/v1/settings/{kind}/{}", self.base_url, scope.scope);
+            let resp = self
+                .auth(self.http.put(&url).json(&scope.payload))
+                .send()
+                .await
+                .map_err(|e| engine_err(format!("PUT /v1/settings/{kind} failed: {e}")))?;
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                return Err(engine_err(format!(
+                    "PUT /v1/settings/{kind}/{} returned HTTP {status}: {}",
+                    scope.scope,
+                    body.chars().take(200).collect::<String>()
+                )));
+            }
+            pushed += 1;
+        }
+        let mut deleted = 0;
+        for (kind, existing, is_user) in [
+            ("users", current_users, true),
+            ("domains", current_domains, false),
+        ] {
+            for scope in existing {
+                if scopes
+                    .iter()
+                    .any(|s| s.is_user == is_user && s.scope.eq_ignore_ascii_case(&scope))
+                {
+                    continue;
+                }
+                let url = format!("{}/v1/settings/{kind}/{scope}", self.base_url);
+                let resp = self
+                    .auth(self.http.delete(&url))
+                    .send()
+                    .await
+                    .map_err(|e| engine_err(format!("DELETE /v1/settings/{kind} failed: {e}")))?;
+                if resp.status().is_success() || resp.status().as_u16() == 404 {
+                    deleted += 1;
+                } else {
+                    return Err(engine_err(format!(
+                        "DELETE /v1/settings/{kind}/{scope} returned HTTP {}",
+                        resp.status()
+                    )));
+                }
+            }
+        }
+        Ok((pushed, deleted))
+    }
+
     fn parse_action(raw: &str) -> SpamAction {
         match raw.trim().to_ascii_lowercase().as_str() {
             "reject" => SpamAction::Reject,
@@ -62,6 +149,13 @@ impl MxShieldClient {
             "add header" | "add_header" | "rewrite subject" => SpamAction::AddHeader,
             _ => SpamAction::Accept,
         }
+    }
+}
+
+fn engine_err(message: String) -> MailoxError {
+    MailoxError::Engine {
+        engine: "mxshield".into(),
+        message,
     }
 }
 
@@ -238,5 +332,71 @@ mod tests {
 
         client.learn_spam(b"spam body").await.expect("learn spam");
         client.learn_ham(b"ham body").await.expect("learn ham");
+    }
+    #[tokio::test]
+    async fn sync_settings_puts_scopes_and_deletes_stale() {
+        use std::sync::{Arc, Mutex};
+        let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_put = Arc::clone(&seen);
+        let seen_del = Arc::clone(&seen);
+        let app = Router::new()
+            .route(
+                "/v1/settings",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "users": {"stale@example.com": {}},
+                        "domains": {"example.com": {}}
+                    }))
+                }),
+            )
+            .route(
+                "/v1/settings/users/{user}",
+                axum::routing::put(
+                    move |axum::extract::Path(user): axum::extract::Path<String>| {
+                        let seen = Arc::clone(&seen_put);
+                        async move {
+                            seen.lock().expect("lock").push(format!("PUT user {user}"));
+                            Json(serde_json::json!({}))
+                        }
+                    },
+                )
+                .delete(
+                    move |axum::extract::Path(user): axum::extract::Path<String>| {
+                        let seen = Arc::clone(&seen_del);
+                        async move {
+                            seen.lock()
+                                .expect("lock")
+                                .push(format!("DELETE user {user}"));
+                            Json(serde_json::json!({}))
+                        }
+                    },
+                ),
+            );
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let client = MxShieldClient {
+            base_url: format!("http://{addr}"),
+            api_token: Some("test-token".into()),
+            http: reqwest::Client::new(),
+        };
+        let scopes = vec![MxShieldScopeSettings {
+            scope: "alice@example.com".into(),
+            is_user: true,
+            payload: serde_json::json!({"thresholds": {"reject": 1.0}}),
+        }];
+        let (pushed, deleted) = client.sync_settings(&scopes).await.expect("sync");
+        assert_eq!((pushed, deleted), (1, 2));
+        let seen = seen.lock().expect("lock").clone();
+        assert!(
+            seen.contains(&"PUT user alice@example.com".to_string()),
+            "{seen:?}"
+        );
+        assert!(
+            seen.contains(&"DELETE user stale@example.com".to_string()),
+            "{seen:?}"
+        );
     }
 }

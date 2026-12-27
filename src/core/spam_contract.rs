@@ -16,7 +16,7 @@ use chrono::Utc;
 use serde::Serialize;
 
 use crate::core::{
-    models::{SpamPolicy, SpamSettings},
+    models::{SpamPolicy, SpamPolicyKind, SpamSettings},
     MailoxConfig, Result,
 };
 use crate::db::MailoxRepository;
@@ -139,6 +139,161 @@ pub async fn build_contract(
     })
 }
 
+/// One scope's settings in mxshield's `/v1/settings` wire shape
+/// (`SpamSettings` there): fully-resolved thresholds plus allow/block
+/// lists from spam policies. mxshield resolves user-over-domain with
+/// no merging, so each scope is pushed fully resolved.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct MxShieldScopeSettings {
+    /// Mailbox address (user scope) or bare domain (domain scope).
+    pub scope: String,
+    pub is_user: bool,
+    pub payload: serde_json::Value,
+}
+
+/// Map mailox effective thresholds onto mxshield's five monotonic
+/// cut-offs. `greylist`/`soft_reject` interpolate between add-header
+/// and quarantine; out-of-order effective values (e.g. a lone very low
+/// reject threshold) are clamped so mxshield never rejects the PUT.
+fn mxshield_thresholds(eff: &EffectiveSpamSettings) -> serde_json::Value {
+    let reject = f64::from(eff.reject_threshold);
+    let quarantine = f64::from(eff.quarantine_threshold).min(reject);
+    let add_header = f64::from(eff.add_header_threshold).min(quarantine);
+    let span = quarantine - add_header;
+    serde_json::json!({
+        "add_header": add_header,
+        "greylist": add_header + span / 3.0,
+        "soft_reject": add_header + 2.0 * span / 3.0,
+        "quarantine": quarantine,
+        "reject": reject,
+    })
+}
+
+/// Build the per-scope payloads to push to mxshield from current
+/// repository state: every scope with spam settings and/or active
+/// allow/block policies. Policy values that look like addresses go to
+/// `allow_senders`/`block_senders`, bare domains to
+/// `allow_domains`/`block_domains`.
+pub async fn build_mxshield_scopes(
+    cfg: &MailoxConfig,
+    repo: &dyn MailoxRepository,
+) -> Result<Vec<MxShieldScopeSettings>> {
+    let all_settings = repo.list_spam_settings().await?;
+    let policies = repo.list_spam_policies(None).await?;
+    let mut scopes: BTreeMap<
+        String,
+        (
+            EffectiveSpamSettings,
+            Vec<String>,
+            Vec<String>,
+            Vec<String>,
+            Vec<String>,
+        ),
+    > = BTreeMap::new();
+    let mut entry_for = |scope: &str,
+                         scopes: &mut BTreeMap<
+        String,
+        (
+            EffectiveSpamSettings,
+            Vec<String>,
+            Vec<String>,
+            Vec<String>,
+            Vec<String>,
+        ),
+    >| {
+        let scope = scope.trim().to_ascii_lowercase();
+        scopes.entry(scope.clone()).or_insert_with(|| {
+            let eff = if scope.contains('@') {
+                effective_for(cfg, &all_settings, &scope)
+            } else {
+                effective_for(cfg, &all_settings, &format!("postmaster@{scope}"))
+            };
+            (eff, Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        });
+        scope
+    };
+    for settings in &all_settings {
+        entry_for(&settings.scope, &mut scopes);
+    }
+    // `global` policies apply to every scope; mxshield has no global
+    // scope, so they are merged into each pushed scope below (seeding
+    // one scope per active domain when nothing else exists).
+    let global_policies: Vec<&SpamPolicy> = policies
+        .iter()
+        .filter(|p| p.active && p.scope.trim().eq_ignore_ascii_case("global"))
+        .collect();
+    if !global_policies.is_empty() && scopes.is_empty() {
+        if let Ok(domains) = repo.list_domains().await {
+            for domain in domains.iter().filter(|d| d.active) {
+                entry_for(&domain.domain, &mut scopes);
+            }
+        }
+    }
+    for policy in policies
+        .iter()
+        .filter(|p| p.active && !p.scope.trim().eq_ignore_ascii_case("global"))
+    {
+        let scope = entry_for(&policy.scope, &mut scopes);
+        let value = policy.value.trim().to_ascii_lowercase();
+        if value.is_empty() {
+            continue;
+        }
+        let entry = scopes.get_mut(&scope).expect("entry just inserted");
+        let list = match (policy.kind, value.contains('@')) {
+            (SpamPolicyKind::Whitelist, true) => &mut entry.1,
+            (SpamPolicyKind::Blacklist, true) => &mut entry.2,
+            (SpamPolicyKind::Whitelist, false) => &mut entry.3,
+            (SpamPolicyKind::Blacklist, false) => &mut entry.4,
+        };
+        if !list.contains(&value) {
+            list.push(value);
+        }
+    }
+    // Merge global allow/block entries into every scope.
+    if !global_policies.is_empty() {
+        for entry in scopes.values_mut() {
+            for policy in &global_policies {
+                let value = policy.value.trim().to_ascii_lowercase();
+                if value.is_empty() {
+                    continue;
+                }
+                let list = match (policy.kind, value.contains('@')) {
+                    (SpamPolicyKind::Whitelist, true) => &mut entry.1,
+                    (SpamPolicyKind::Blacklist, true) => &mut entry.2,
+                    (SpamPolicyKind::Whitelist, false) => &mut entry.3,
+                    (SpamPolicyKind::Blacklist, false) => &mut entry.4,
+                };
+                if !list.contains(&value) {
+                    list.push(value);
+                }
+            }
+        }
+    }
+    Ok(scopes
+        .into_iter()
+        .map(
+            |(scope, (eff, allow_senders, block_senders, allow_domains, block_domains))| {
+                MxShieldScopeSettings {
+                    is_user: scope.contains('@'),
+                    payload: serde_json::json!({
+                        "thresholds": mxshield_thresholds(&eff),
+                        "allow_senders": allow_senders,
+                        "block_senders": block_senders,
+                        "allow_domains": allow_domains,
+                        "block_domains": block_domains,
+                        "custom_rules": [],
+                        "greylist_enabled": eff.greylist_enabled,
+                        // mailox bayes_autolearn=false means no Bayes for
+                        // the scope; mxshield's opt-out is bayes_enabled.
+                        "bayes_enabled": eff.bayes_autolearn,
+                    }),
+                    scope,
+                }
+            },
+        )
+        .collect())
+}
+
 /// Atomically write the contract to `<dir>/spam-routing.json`
 /// (write-temp-then-rename so engines never read a partial file).
 pub async fn export_contract(
@@ -199,5 +354,28 @@ mod tests {
             effective_for(&cfg, &all, "carol@other.org").reject_threshold,
             cfg.engines.spam.reject_threshold
         );
+    }
+    #[test]
+    fn mxshield_thresholds_are_monotonic_even_for_lone_low_reject() {
+        let eff = EffectiveSpamSettings {
+            reject_threshold: -100.0,
+            quarantine_threshold: 10.5,
+            add_header_threshold: 6.0,
+            greylist_enabled: true,
+            bayes_autolearn: true,
+        };
+        let t = mxshield_thresholds(&eff);
+        let vals: Vec<f64> = [
+            "add_header",
+            "greylist",
+            "soft_reject",
+            "quarantine",
+            "reject",
+        ]
+        .iter()
+        .map(|k| t[*k].as_f64().expect("number"))
+        .collect();
+        assert!(vals.windows(2).all(|w| w[0] <= w[1]), "{vals:?}");
+        assert_eq!(vals[4], -100.0);
     }
 }

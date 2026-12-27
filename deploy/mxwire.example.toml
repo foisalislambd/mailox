@@ -122,11 +122,23 @@ bind = "0.0.0.0:8081"
 [logging]
 level = "info"
 
+# SRS forwarding rewrite: mailox provisioning renders [srs] on every
+# sync (enabled, domain = mail hostname or MAILOX_SRS_DOMAIN, secret
+# from the stable persisted config/srs.secret, generated once mode
+# 0600 — never put a real secret in this example). External-sender
+# forwards get SRS0=... envelope senders; bounces reverse to the
+# original sender. An operator [srs] secret in the template is
+# adopted into srs.secret; previous_secrets carry over for rotation.
+# [srs]
+# enabled = true
+# domain = "mail.example.com"
+# secret = "<managed by mailox provisioning>"
+
 # --- Managed by mailox provisioning; do not edit by hand. ---
 # install.sh copies the generated file to mxwire.toml.template; mailox
-# regenerates [lmtp] local_domains, [routing] and [dkim] from its DB and
-# preserves every other section verbatim, then requests an engine restart
-# via config/.restart-engines (host systemd watcher).
+# regenerates [lmtp] local_domains, [routing], [dkim] and [srs] from
+# its DB and preserves every other section verbatim, then requests an
+# engine restart via config/.restart-engines (host systemd watcher).
 [lmtp]
 target_addr = "dovecrate:2424"
 local_domains = ["example.com"]

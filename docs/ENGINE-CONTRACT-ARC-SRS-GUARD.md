@@ -67,6 +67,13 @@ published as `<selector>._domainkey.<domain>`). `cv` is `none` for the
 first instance, otherwise the validation result of the existing chain
 (`pass`/`fail`). Maximum 50 instances.
 
+Provisioning (0.2.21): mailox renders mxwire `[srs]` on every routing
+sync — `enabled = true`, `domain` = mail hostname (or
+`MAILOX_SRS_DOMAIN`), `secret` from the stable persisted
+`config/srs.secret` (generated once, mode 0600; an operator template
+secret is adopted, `previous_secrets` carry over). No manual mxwire
+config is needed; forwarded external mail is SRS-rewritten live.
+
 Status: mailox implements and unit-tests SRS rewrite/reverse and ARC
 sealing (including independent signature verification in tests) and
 serves the guard/ratelimit endpoints. Engine-side call sites live in the

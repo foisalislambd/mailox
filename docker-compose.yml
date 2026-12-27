@@ -217,6 +217,8 @@ services:
     depends_on:
       valkey:
         condition: service_healthy
+      clamav:
+        condition: service_started
     environment:
       MXSHIELD_BIND: 0.0.0.0:11333
       MXSHIELD_MILTER_BIND: 0.0.0.0:11332
@@ -225,11 +227,16 @@ services:
       MXSHIELD_HOSTNAME: ${MAILOX_HOSTNAME:-mail.example.com}
       # Guards scan/learn HTTP endpoints; mailox sends it as Bearer.
       MXSHIELD_API_TOKEN: ${MXSHIELD_API_TOKEN:-}
-      # ClamAV: enable only with the clamav profile running
-      # (MXSHIELD_CLAMAV_ENABLED=true in .env + --profile clamav).
-      MXSHIELD_CLAMAV_ENABLED: ${MXSHIELD_CLAMAV_ENABLED:-false}
+      # ClamAV antivirus is ON by default: the clamav service below
+      # always runs (no profile). Set MXSHIELD_CLAMAV_ENABLED=false
+      # in .env only to opt out on very small hosts. Scans fail open
+      # while clamd is still loading its database.
+      MXSHIELD_CLAMAV_ENABLED: ${MXSHIELD_CLAMAV_ENABLED:-true}
       MXSHIELD_CLAMAV_ADDRESS: ${MXSHIELD_CLAMAV_ADDRESS:-clamav:3310}
       MXSHIELD_CLAMAV_FAIL_CLOSED: ${MXSHIELD_CLAMAV_FAIL_CLOSED:-false}
+      # Per-user/domain spam settings pushed by mailox persist here
+      # across mxshield restarts (mailox also re-pushes periodically).
+      MXSHIELD_SETTINGS_PATH: /var/lib/mxshield/settings.json
       MXSHIELD_QUARANTINE_ENABLED: ${MXSHIELD_QUARANTINE_ENABLED:-true}
       MXSHIELD_QUARANTINE_DIR: /var/lib/mxshield/quarantine
       MXSHIELD_GREYLIST_DELAY_SECS: ${MXSHIELD_GREYLIST_DELAY_SECS:-60}
@@ -333,12 +340,16 @@ services:
       timeout: 5s
       retries: 5
 
-  # 8. Optional ClamAV antivirus scanner — enable with: docker compose --profile clamav up -d
+  # 8. ClamAV antivirus scanner — default-on (mxshield scans every
+  # message; EICAR/virus hits hard-reject). First start downloads the
+  # signature database into clamav_data and can take a few minutes;
+  # mxshield fails open until clamd answers. Budget ~1-1.5 GB RAM.
   clamav:
     image: clamav/clamav:stable
     container_name: mailox-clamav
-    profiles: ["clamav"]
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - clamav_data:/var/lib/clamav
     networks:
