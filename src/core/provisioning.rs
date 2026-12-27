@@ -657,24 +657,23 @@ impl Provisioner {
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| s.len() >= 16);
-        let secret = match existing {
-            Some(secret) => secret,
-            None => {
-                let adopted = template_srs
-                    .as_ref()
-                    .and_then(|s| s.get("secret"))
-                    .and_then(toml::Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| s.len() >= 16)
-                    .map(str::to_string);
-                let secret = adopted.unwrap_or_else(generate_srs_secret);
-                atomic_write(&secret_path, format!("{secret}\n").as_bytes(), 0o600)?;
-                tracing::info!(
-                    path = %secret_path.display(),
-                    "persisted stable SRS secret (value not logged)"
-                );
-                secret
-            }
+        let secret = if let Some(secret) = existing {
+            secret
+        } else {
+            let adopted = template_srs
+                .as_ref()
+                .and_then(|s| s.get("secret"))
+                .and_then(toml::Value::as_str)
+                .map(str::trim)
+                .filter(|s| s.len() >= 16)
+                .map(str::to_string);
+            let secret = adopted.unwrap_or_else(generate_srs_secret);
+            atomic_write(&secret_path, format!("{secret}\n").as_bytes(), 0o600)?;
+            tracing::info!(
+                path = %secret_path.display(),
+                "persisted stable SRS secret (value not logged)"
+            );
+            secret
         };
         Ok(SrsSigningConfig {
             domain,
@@ -1277,7 +1276,11 @@ fn generate_srs_secret() -> String {
     use rand::RngCore;
     let mut bytes = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    bytes.iter().fold(String::with_capacity(64), |mut acc, b| {
+        use std::fmt::Write as _;
+        let _ = write!(acc, "{b:02x}");
+        acc
+    })
 }
 
 fn is_key_line(trimmed: &str, key: &str) -> bool {

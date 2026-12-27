@@ -178,37 +178,50 @@ pub async fn build_mxshield_scopes(
     cfg: &MailoxConfig,
     repo: &dyn MailoxRepository,
 ) -> Result<Vec<MxShieldScopeSettings>> {
+    /// Accumulator for one scope while policies are merged in.
+    struct ScopeAccum {
+        effective: EffectiveSpamSettings,
+        allow_senders: Vec<String>,
+        block_senders: Vec<String>,
+        allow_domains: Vec<String>,
+        block_domains: Vec<String>,
+    }
+    impl ScopeAccum {
+        fn add_policy(&mut self, policy: &SpamPolicy) {
+            let value = policy.value.trim().to_ascii_lowercase();
+            if value.is_empty() {
+                return;
+            }
+            let list = match (policy.kind, value.contains('@')) {
+                (SpamPolicyKind::Whitelist, true) => &mut self.allow_senders,
+                (SpamPolicyKind::Blacklist, true) => &mut self.block_senders,
+                (SpamPolicyKind::Whitelist, false) => &mut self.allow_domains,
+                (SpamPolicyKind::Blacklist, false) => &mut self.block_domains,
+            };
+            if !list.contains(&value) {
+                list.push(value);
+            }
+        }
+    }
+
     let all_settings = repo.list_spam_settings().await?;
     let policies = repo.list_spam_policies(None).await?;
-    let mut scopes: BTreeMap<
-        String,
-        (
-            EffectiveSpamSettings,
-            Vec<String>,
-            Vec<String>,
-            Vec<String>,
-            Vec<String>,
-        ),
-    > = BTreeMap::new();
-    let mut entry_for = |scope: &str,
-                         scopes: &mut BTreeMap<
-        String,
-        (
-            EffectiveSpamSettings,
-            Vec<String>,
-            Vec<String>,
-            Vec<String>,
-            Vec<String>,
-        ),
-    >| {
+    let mut scopes: BTreeMap<String, ScopeAccum> = BTreeMap::new();
+    let entry_for = |scope: &str, scopes: &mut BTreeMap<String, ScopeAccum>| {
         let scope = scope.trim().to_ascii_lowercase();
         scopes.entry(scope.clone()).or_insert_with(|| {
-            let eff = if scope.contains('@') {
+            let effective = if scope.contains('@') {
                 effective_for(cfg, &all_settings, &scope)
             } else {
                 effective_for(cfg, &all_settings, &format!("postmaster@{scope}"))
             };
-            (eff, Vec::new(), Vec::new(), Vec::new(), Vec::new())
+            ScopeAccum {
+                effective,
+                allow_senders: Vec::new(),
+                block_senders: Vec::new(),
+                allow_domains: Vec::new(),
+                block_domains: Vec::new(),
+            }
         });
         scope
     };
@@ -234,63 +247,36 @@ pub async fn build_mxshield_scopes(
         .filter(|p| p.active && !p.scope.trim().eq_ignore_ascii_case("global"))
     {
         let scope = entry_for(&policy.scope, &mut scopes);
-        let value = policy.value.trim().to_ascii_lowercase();
-        if value.is_empty() {
-            continue;
-        }
-        let entry = scopes.get_mut(&scope).expect("entry just inserted");
-        let list = match (policy.kind, value.contains('@')) {
-            (SpamPolicyKind::Whitelist, true) => &mut entry.1,
-            (SpamPolicyKind::Blacklist, true) => &mut entry.2,
-            (SpamPolicyKind::Whitelist, false) => &mut entry.3,
-            (SpamPolicyKind::Blacklist, false) => &mut entry.4,
-        };
-        if !list.contains(&value) {
-            list.push(value);
-        }
+        scopes
+            .get_mut(&scope)
+            .expect("entry just inserted")
+            .add_policy(policy);
     }
-    // Merge global allow/block entries into every scope.
     if !global_policies.is_empty() {
         for entry in scopes.values_mut() {
             for policy in &global_policies {
-                let value = policy.value.trim().to_ascii_lowercase();
-                if value.is_empty() {
-                    continue;
-                }
-                let list = match (policy.kind, value.contains('@')) {
-                    (SpamPolicyKind::Whitelist, true) => &mut entry.1,
-                    (SpamPolicyKind::Blacklist, true) => &mut entry.2,
-                    (SpamPolicyKind::Whitelist, false) => &mut entry.3,
-                    (SpamPolicyKind::Blacklist, false) => &mut entry.4,
-                };
-                if !list.contains(&value) {
-                    list.push(value);
-                }
+                entry.add_policy(policy);
             }
         }
     }
     Ok(scopes
         .into_iter()
-        .map(
-            |(scope, (eff, allow_senders, block_senders, allow_domains, block_domains))| {
-                MxShieldScopeSettings {
-                    is_user: scope.contains('@'),
-                    payload: serde_json::json!({
-                        "thresholds": mxshield_thresholds(&eff),
-                        "allow_senders": allow_senders,
-                        "block_senders": block_senders,
-                        "allow_domains": allow_domains,
-                        "block_domains": block_domains,
-                        "custom_rules": [],
-                        "greylist_enabled": eff.greylist_enabled,
-                        // mailox bayes_autolearn=false means no Bayes for
-                        // the scope; mxshield's opt-out is bayes_enabled.
-                        "bayes_enabled": eff.bayes_autolearn,
-                    }),
-                    scope,
-                }
-            },
-        )
+        .map(|(scope, entry)| MxShieldScopeSettings {
+            is_user: scope.contains('@'),
+            payload: serde_json::json!({
+                "thresholds": mxshield_thresholds(&entry.effective),
+                "allow_senders": entry.allow_senders,
+                "block_senders": entry.block_senders,
+                "allow_domains": entry.allow_domains,
+                "block_domains": entry.block_domains,
+                "custom_rules": [],
+                "greylist_enabled": entry.effective.greylist_enabled,
+                // mailox bayes_autolearn=false means no Bayes for
+                // the scope; mxshield's opt-out is bayes_enabled.
+                "bayes_enabled": entry.effective.bayes_autolearn,
+            }),
+            scope,
+        })
         .collect())
 }
 
