@@ -461,13 +461,18 @@ fn validate_jmap_set_response(resp: &serde_json::Value, expected_method: &str) -
                 .get("type")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("unknown");
-            if field == "notCreated" && kind == "alreadyExists" {
-                continue;
-            }
             let description = failure
                 .get("description")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("");
+            // Idempotent re-provisioning: folder already there. Newer
+            // dovecrate reports type `alreadyExists`; older builds used
+            // `invalidArguments` with an "already exists" description.
+            if field == "notCreated"
+                && (kind == "alreadyExists" || description.contains("already exists"))
+            {
+                continue;
+            }
             return Err(jmap_engine_err(format!(
                 "JMAP {expected_method} {field}[{id}]: {kind} {description}"
             )));
@@ -649,6 +654,19 @@ mod tests {
         });
         validate_jmap_set_response(&already_exists, "Mailbox/set")
             .expect("alreadyExists is idempotent ok");
+
+        // Regression (live 502 on mailbox create): older dovecrate
+        // reported duplicate INBOX as invalidArguments + description.
+        let legacy_duplicate = serde_json::json!({
+            "methodResponses": [["Mailbox/set", {
+                "notCreated": { "inbox": {
+                    "type": "invalidArguments",
+                    "description": "mailbox already exists: INBOX"
+                } }
+            }, "c1"]]
+        });
+        validate_jmap_set_response(&legacy_duplicate, "Mailbox/set")
+            .expect("legacy duplicate INBOX is idempotent ok");
     }
 
     #[test]
