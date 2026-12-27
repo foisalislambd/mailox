@@ -420,15 +420,14 @@ async fn run_server(cfg: MailoxConfig, in_memory: bool) -> Result<()> {
     } else {
         mailox::core::provisioning::Provisioner::from_config(&cfg.engines)
     };
-    let oidc_keys = Arc::new(match &cfg.oauth2.signing_key_path {
-        Some(path) => OidcKeyMaterial::load_or_create(path).context("loading OIDC signing key")?,
-        None => {
-            warn!(
-                "oauth2.signing_key_path not set: generating an ephemeral OIDC signing key; \
-                 ID tokens will not verify across restarts"
-            );
-            OidcKeyMaterial::generate()
-        }
+    let oidc_keys = Arc::new(if let Some(path) = &cfg.oauth2.signing_key_path {
+        OidcKeyMaterial::load_or_create(path).context("loading OIDC signing key")?
+    } else {
+        warn!(
+            "oauth2.signing_key_path not set: generating an ephemeral OIDC signing key; \
+             ID tokens will not verify across restarts"
+        );
+        OidcKeyMaterial::generate()
     });
     let state = AppState {
         config: Arc::new(cfg),
