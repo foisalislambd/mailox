@@ -4,7 +4,8 @@ use crate::core::{
         CreateDomainAlias, CreateMailbox, CreateSieveFilter, DkimAlgorithm, DkimKey, Domain,
         DomainAlias, ForwardingHost, Mailbox, MailboxForwarding, MtaStsPolicy, OAuth2AuthCode,
         OAuth2Client, OAuth2Token, QuarantineItem, RateLimitRule, RecipientMap, RelayHost, Session,
-        SieveFilter, SpamPolicy, TlsPolicy, TotpEnrollment, TransportMap, UpdateAlias,
+        MailboxTemplate, SieveFilter, SpamPolicy, SpamSettings, SyncJob, TlsPolicy,
+        TotpEnrollment, TransportMap, UpdateAlias,
         UpdateDomain, UpdateDomainAlias, UpdateMailbox, UpdateSieveFilter, UpsertForwarding,
         UpsertVacation, VacationSettings, WebAuthnCredential,
     },
@@ -197,6 +198,24 @@ pub trait MailoxRepository: Send + Sync {
     async fn list_ratelimits(&self) -> Result<Vec<RateLimitRule>>;
     async fn upsert_ratelimit(&self, rule: RateLimitRule) -> Result<RateLimitRule>;
     async fn delete_ratelimit(&self, object: &str) -> Result<bool>;
+
+    // Per-mailbox / per-domain spam settings (mxshield contract)
+    async fn list_spam_settings(&self) -> Result<Vec<SpamSettings>>;
+    async fn get_spam_settings(&self, scope: &str) -> Result<Option<SpamSettings>>;
+    async fn upsert_spam_settings(&self, item: SpamSettings) -> Result<SpamSettings>;
+    async fn delete_spam_settings(&self, scope: &str) -> Result<bool>;
+
+    // Mailbox templates
+    async fn list_mailbox_templates(&self) -> Result<Vec<MailboxTemplate>>;
+    async fn get_mailbox_template(&self, id: Uuid) -> Result<Option<MailboxTemplate>>;
+    async fn save_mailbox_template(&self, item: MailboxTemplate) -> Result<MailboxTemplate>;
+    async fn delete_mailbox_template(&self, id: Uuid) -> Result<bool>;
+
+    // IMAP sync jobs (imapsync-style migration)
+    async fn list_sync_jobs(&self) -> Result<Vec<SyncJob>>;
+    async fn get_sync_job(&self, id: Uuid) -> Result<Option<SyncJob>>;
+    async fn save_sync_job(&self, item: SyncJob) -> Result<SyncJob>;
+    async fn delete_sync_job(&self, id: Uuid) -> Result<bool>;
 
     // MTA-STS policies
     async fn list_mta_sts_policies(&self) -> Result<Vec<MtaStsPolicy>>;

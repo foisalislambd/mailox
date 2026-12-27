@@ -89,10 +89,36 @@ pub async fn build_snapshot(
         bcc_maps: repo.list_bcc_maps().await?,
         recipient_maps: repo.list_recipient_maps().await?,
         settings: repo.list_settings().await.unwrap_or_default(),
+        spam_settings: repo.list_spam_settings().await.unwrap_or_default(),
+        mailbox_templates: repo.list_mailbox_templates().await.unwrap_or_default(),
+        sync_job_passwords: repo
+            .list_sync_jobs()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|j| {
+                j.source_password_encrypted
+                    .clone()
+                    .map(|enc| (j.id, enc))
+            })
+            .collect(),
+        sync_job_dest_passwords: repo
+            .list_sync_jobs()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|j| j.dest_password_encrypted.clone().map(|enc| (j.id, enc)))
+            .collect(),
+        sync_jobs: repo.list_sync_jobs().await.unwrap_or_default(),
     })
 }
 
-/// Counts of entities applied by [`apply_snapshot`].
+/// Counts of entities applied by [`apply_snapshot`]. The per-category
+/// fields count entities actually written. `skipped_existing` counts
+/// snapshot entities left untouched because they already existed
+/// (restore is additive), and `failed` counts entities whose write
+/// errored — so applied + skipped_existing + failed accounts for every
+/// entity in the snapshot instead of silently dropping the difference.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ApplySummary {
     pub domains: usize,
@@ -105,6 +131,27 @@ pub struct ApplySummary {
     pub api_keys: usize,
     pub routing_rules: usize,
     pub settings: usize,
+    #[serde(default)]
+    pub spam_settings: usize,
+    #[serde(default)]
+    pub mailbox_templates: usize,
+    #[serde(default)]
+    pub sync_jobs: usize,
+    /// Snapshot entities not written because they already existed
+    /// (domains, mailboxes, aliases) or lacked a usable secret hash.
+    #[serde(default)]
+    pub skipped_existing: usize,
+    /// Snapshot entities whose write returned an error.
+    #[serde(default)]
+    pub failed: usize,
+}
+
+impl ApplySummary {
+    fn tally<T>(&mut self, outcome: &crate::core::Result<T>) {
+        if outcome.is_err() {
+            self.failed += 1;
+        }
+    }
 }
 
 /// Apply a restored snapshot into the repository. Existing domains/
@@ -118,53 +165,70 @@ pub async fn apply_snapshot(
     let mut summary = ApplySummary::default();
 
     for dom in &snapshot.domains {
-        if matches!(repo.get_domain(&dom.domain).await, Ok(None))
-            && repo
-                .create_domain(CreateDomain {
-                    domain: dom.domain.clone(),
-                    description: dom.description.clone(),
-                    max_aliases: dom.max_aliases,
-                    max_mailboxes: dom.max_mailboxes,
-                    default_mailbox_quota_bytes: dom.default_mailbox_quota_bytes,
-                    max_domain_quota_bytes: dom.max_domain_quota_bytes,
-                    backup_mx: dom.backup_mx,
-                    relay_all_recipients: dom.relay_all_recipients,
-                    active: dom.active,
-                })
-                .await
-                .is_ok()
-        {
-            summary.domains += 1;
+        match repo.get_domain(&dom.domain).await {
+            Ok(Some(_)) => summary.skipped_existing += 1,
+            Ok(None) => {
+                let outcome = repo
+                    .create_domain(CreateDomain {
+                        domain: dom.domain.clone(),
+                        description: dom.description.clone(),
+                        max_aliases: dom.max_aliases,
+                        max_mailboxes: dom.max_mailboxes,
+                        default_mailbox_quota_bytes: dom.default_mailbox_quota_bytes,
+                        max_domain_quota_bytes: dom.max_domain_quota_bytes,
+                        backup_mx: dom.backup_mx,
+                        relay_all_recipients: dom.relay_all_recipients,
+                        active: dom.active,
+                    })
+                    .await;
+                if outcome.is_ok() {
+                    summary.domains += 1;
+                }
+                summary.tally(&outcome);
+            }
+            Err(_) => summary.failed += 1,
         }
     }
 
     for mb in &snapshot.mailboxes {
-        if matches!(repo.get_mailbox(&mb.username).await, Ok(None))
-            && repo
-                .create_mailbox(
-                    CreateMailbox {
-                        local_part: mb.local_part.clone(),
-                        domain: mb.domain.clone(),
-                        display_name: mb.display_name.clone(),
-                        password: String::new(),
-                        quota_bytes: mb.quota_bytes,
-                        active: mb.active,
-                    },
-                    snapshot
-                        .mailbox_password_hashes
-                        .get(&mb.username)
-                        .cloned()
-                        .unwrap_or_else(|| mb.password_hash.clone()),
-                )
-                .await
-                .is_ok()
-        {
-            summary.mailboxes += 1;
+        match repo.get_mailbox(&mb.username).await {
+            Ok(Some(_)) => summary.skipped_existing += 1,
+            Ok(None) => {
+                let outcome = repo
+                    .create_mailbox(
+                        CreateMailbox {
+                            local_part: mb.local_part.clone(),
+                            domain: mb.domain.clone(),
+                            display_name: mb.display_name.clone(),
+                            password: String::new(),
+                            quota_bytes: mb.quota_bytes,
+                            active: mb.active,
+                        },
+                        snapshot
+                            .mailbox_password_hashes
+                            .get(&mb.username)
+                            .cloned()
+                            .unwrap_or_else(|| mb.password_hash.clone()),
+                    )
+                    .await;
+                if outcome.is_ok() {
+                    summary.mailboxes += 1;
+                }
+                summary.tally(&outcome);
+            }
+            Err(_) => summary.failed += 1,
         }
     }
 
+    let existing_aliases = repo.list_aliases(None).await.unwrap_or_default();
     for alias in &snapshot.aliases {
-        if repo
+        if existing_aliases.iter().any(|a| {
+            a.address.eq_ignore_ascii_case(&alias.address) && a.goto == alias.goto
+        }) {
+            summary.skipped_existing += 1;
+            continue;
+        }
+        let outcome = repo
             .create_alias(CreateAlias {
                 address: alias.address.clone(),
                 goto: alias.goto.clone(),
@@ -172,28 +236,36 @@ pub async fn apply_snapshot(
                 active: alias.active,
                 expires_at: alias.expires_at,
             })
-            .await
-            .is_ok()
-        {
+            .await;
+        if outcome.is_ok() {
             summary.aliases += 1;
         }
+        summary.tally(&outcome);
     }
 
     for mut key in snapshot.dkim_keys.clone() {
         if let Some(pem) = snapshot.dkim_private_keys.get(&key.id) {
             key.private_key_pem = pem.clone();
         }
-        if repo.save_dkim_key(key).await.is_ok() {
+        let outcome = repo.save_dkim_key(key).await;
+        if outcome.is_ok() {
             summary.dkim_keys += 1;
         }
+        summary.tally(&outcome);
     }
 
     for mut admin in snapshot.admins.clone() {
         if let Some(hash) = snapshot.admin_password_hashes.get(&admin.username) {
             admin.password_hash = hash.clone();
         }
-        if !admin.password_hash.is_empty() && repo.upsert_admin(admin).await.is_ok() {
-            summary.admins += 1;
+        if admin.password_hash.is_empty() {
+            summary.skipped_existing += 1;
+        } else {
+            let outcome = repo.upsert_admin(admin).await;
+            if outcome.is_ok() {
+                summary.admins += 1;
+            }
+            summary.tally(&outcome);
         }
     }
 
@@ -201,8 +273,14 @@ pub async fn apply_snapshot(
         if let Some(hash) = snapshot.app_password_hashes.get(&item.id) {
             item.password_hash = hash.clone();
         }
-        if !item.password_hash.is_empty() && repo.save_app_password(item).await.is_ok() {
-            summary.app_passwords += 1;
+        if item.password_hash.is_empty() {
+            summary.skipped_existing += 1;
+        } else {
+            let outcome = repo.save_app_password(item).await;
+            if outcome.is_ok() {
+                summary.app_passwords += 1;
+            }
+            summary.tally(&outcome);
         }
     }
 
@@ -210,17 +288,25 @@ pub async fn apply_snapshot(
         if let Some(hash) = snapshot.oauth2_client_secret_hashes.get(&client.client_id) {
             client.client_secret_hash = hash.clone();
         }
-        if repo.save_oauth2_client(client).await.is_ok() {
+        let outcome = repo.save_oauth2_client(client).await;
+        if outcome.is_ok() {
             summary.oauth2_clients += 1;
         }
+        summary.tally(&outcome);
     }
 
     for mut key in snapshot.api_keys.clone() {
         if let Some(hash) = snapshot.api_key_hashes.get(&key.id) {
             key.key_hash = hash.clone();
         }
-        if !key.key_hash.is_empty() && repo.save_api_key(key).await.is_ok() {
-            summary.api_keys += 1;
+        if key.key_hash.is_empty() {
+            summary.skipped_existing += 1;
+        } else {
+            let outcome = repo.save_api_key(key).await;
+            if outcome.is_ok() {
+                summary.api_keys += 1;
+            }
+            summary.tally(&outcome);
         }
     }
 
@@ -228,58 +314,78 @@ pub async fn apply_snapshot(
         if let Some(pw) = snapshot.transport_passwords.get(&item.id) {
             item.password = Some(pw.clone());
         }
-        if repo.save_transport(item).await.is_ok() {
+        let outcome = repo.save_transport(item).await;
+        if outcome.is_ok() {
             summary.routing_rules += 1;
         }
+        summary.tally(&outcome);
     }
     for mut item in snapshot.relayhosts.clone() {
         if let Some(pw) = snapshot.relayhost_passwords.get(&item.id) {
             item.password = Some(pw.clone());
         }
-        if repo.save_relayhost(item).await.is_ok() {
+        let outcome = repo.save_relayhost(item).await;
+        if outcome.is_ok() {
             summary.routing_rules += 1;
         }
+        summary.tally(&outcome);
     }
     for item in snapshot.fwdhosts.clone() {
-        if repo.save_forwarding_host(item).await.is_ok() {
+        let outcome = repo.save_forwarding_host(item).await;
+        if outcome.is_ok() {
             summary.routing_rules += 1;
         }
+        summary.tally(&outcome);
     }
     for item in snapshot.tls_policies.clone() {
-        if repo.save_tls_policy(item).await.is_ok() {
+        let outcome = repo.save_tls_policy(item).await;
+        if outcome.is_ok() {
             summary.routing_rules += 1;
         }
+        summary.tally(&outcome);
     }
     for item in snapshot.spam_policies.clone() {
-        if repo.save_spam_policy(item).await.is_ok() {
+        let outcome = repo.save_spam_policy(item).await;
+        if outcome.is_ok() {
             summary.routing_rules += 1;
         }
+        summary.tally(&outcome);
     }
     for item in snapshot.ratelimits.clone() {
-        if repo.upsert_ratelimit(item).await.is_ok() {
+        let outcome = repo.upsert_ratelimit(item).await;
+        if outcome.is_ok() {
             summary.routing_rules += 1;
         }
+        summary.tally(&outcome);
     }
     for item in snapshot.mta_sts_policies.clone() {
-        if repo.upsert_mta_sts_policy(item).await.is_ok() {
+        let outcome = repo.upsert_mta_sts_policy(item).await;
+        if outcome.is_ok() {
             summary.routing_rules += 1;
         }
+        summary.tally(&outcome);
     }
     for item in snapshot.bcc_maps.clone() {
-        if repo.save_bcc_map(item).await.is_ok() {
+        let outcome = repo.save_bcc_map(item).await;
+        if outcome.is_ok() {
             summary.routing_rules += 1;
         }
+        summary.tally(&outcome);
     }
     for item in snapshot.recipient_maps.clone() {
-        if repo.save_recipient_map(item).await.is_ok() {
+        let outcome = repo.save_recipient_map(item).await;
+        if outcome.is_ok() {
             summary.routing_rules += 1;
         }
+        summary.tally(&outcome);
     }
 
     for (key, value) in &snapshot.settings {
-        if repo.set_setting(key, value).await.is_ok() {
+        let outcome = repo.set_setting(key, value).await;
+        if outcome.is_ok() {
             summary.settings += 1;
         }
+        summary.tally(&outcome);
     }
 
     summary

@@ -24,7 +24,14 @@ Unauthenticated calls to protected endpoints return `401`. Domain-admin keys/ses
 | Aliases | `GET/POST /api/v1/aliases`, `DELETE /api/v1/aliases/{id}` (incl. catch-all, domain aliases, temporary aliases) |
 | Queue | `GET /api/v1/mailq`, hold/release/retry/delete actions |
 | Quarantine | `GET /api/v1/quarantine`, release/delete/learn actions |
-| Bans | `GET/DELETE /api/v1/bans` |
+| Bans | `GET/POST /api/v1/bans`, `DELETE /api/v1/bans/{ip}`, `GET /api/v1/bans/firewall` (nftables desired state for the host agent; `?format=nft` previews the ruleset) |
+| Logs | `GET /api/v1/logs`, `GET /api/v1/logs/{source}?lines=N`, `GET /api/v1/logs/{source}/stream` (SSE live tail, super-admin, secrets redacted) |
+| Spam settings | `GET/PUT/DELETE /api/v1/spam-settings/{mailbox-or-domain}`, `GET /api/v1/engine-contract/spam-routing` (mxshield/mxwire contract) |
+| Mailbox templates | `GET/POST /api/v1/mailbox-templates`, `PUT/DELETE /api/v1/mailbox-templates/{id}`, `POST /api/v1/mailbox-templates/{id}/apply` |
+| Sync jobs | `GET/POST /api/v1/sync-jobs`, `DELETE /api/v1/sync-jobs/{id}`, `POST /api/v1/sync-jobs/{id}/run`, `POST /api/v1/sync-jobs/{id}/cancel` (imapsync-style IMAP import) |
+| TLS / SNI | `GET /api/v1/tls/sni`, `POST /api/v1/tls/reload` |
+| External IdP | `GET /api/v1/auth/external`, `POST /api/v1/auth/ldap/login`, `GET /api/v1/auth/oidc/start`, `GET /api/v1/auth/oidc/callback` |
+| OAuth2 provider | `GET /.well-known/openid-configuration`, `GET /.well-known/jwks.json`, `GET/POST /oauth2/authorize`, `POST /oauth2/token`, `GET/POST /oauth2/userinfo`, `POST /oauth2/revoke`, clients via `/api/v1/oauth2/clients` |
 | App passwords | `GET/POST/DELETE /api/v1/app-passwords` |
 | Settings | `GET/PATCH /api/v1/settings` |
 | API keys | `GET/POST/DELETE /api/v1/api-keys` |

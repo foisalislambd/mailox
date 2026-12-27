@@ -309,6 +309,8 @@ async fn full_multi_engine_orchestration_e2e() {
         watchdog: watchdog.clone(),
         metrics: metrics.clone(),
         autodiscover: AutodiscoverConfig::default(),
+        pending_oidc: Arc::new(RwLock::new(HashMap::new())),
+        sync_cancels: Arc::new(RwLock::new(HashMap::new())),
     };
 
     let mailox_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

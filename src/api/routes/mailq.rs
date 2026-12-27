@@ -6,7 +6,6 @@
 //! the whole queue is a global action and stays SuperAdmin-only.
 
 use crate::core::{models::QueuedMessage, MailoxError};
-use crate::tls::CertificateStore;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -205,7 +204,45 @@ pub async fn reload_tls_certs(
     State(state): State<AppState>,
 ) -> ApiResult<Json<TlsReloadResponse>> {
     admin.require_super_admin()?;
-    let store = CertificateStore::new(&state.config.tls.cert_dir);
-    let loaded_domains = state.sni_resolver.reload_from_store(&store)?;
+    // Reload both the cert-dir store layout and explicit
+    // `tls.sni_certs` config entries.
+    let loaded_domains = state
+        .sni_resolver
+        .load_configured(&state.config.tls, &state.config.server.hostname)?;
     Ok(Json(TlsReloadResponse { loaded_domains }))
+}
+
+#[derive(Debug, Serialize)]
+pub struct SniStatusResponse {
+    /// SNI names with a loaded certificate (exact + wildcard).
+    pub loaded_domains: Vec<String>,
+    /// Fallback certificate name for unknown/absent SNI.
+    pub default_domain: Option<String>,
+    /// Whether mailox itself serves HTTPS with SNI selection
+    /// (`tls.https_enabled`); otherwise the edge proxy terminates TLS
+    /// and this resolver feeds reload notifications.
+    pub https_enabled: bool,
+    pub cert_dir: String,
+    pub configured_sni_certs: Vec<String>,
+}
+
+/// SNI multi-certificate status (super-admin role, read-only ok).
+pub async fn sni_status(
+    admin: AuthenticatedAdmin,
+    State(state): State<AppState>,
+) -> ApiResult<Json<SniStatusResponse>> {
+    admin.require_super_admin_role()?;
+    Ok(Json(SniStatusResponse {
+        loaded_domains: state.sni_resolver.loaded_domains(),
+        default_domain: state.sni_resolver.default_domain(),
+        https_enabled: state.config.tls.https_enabled,
+        cert_dir: state.config.tls.cert_dir.clone(),
+        configured_sni_certs: state
+            .config
+            .tls
+            .sni_certs
+            .iter()
+            .map(|entry| entry.domain.clone())
+            .collect(),
+    }))
 }

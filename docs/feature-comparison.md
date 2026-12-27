@@ -50,19 +50,19 @@ Legend: ✅ Works · 🟡 Partial · ❌ Missing · ➕ mailox ahead of Mailcow 
 | Aliases + catch-all | 🟡 CRUD + edit, validated goto, limits enforced; **a newly created alias (and new mailbox) was not deliverable inbound until mxwire fully restarted in live v0.2.10 testing — SIGHUP does not reload the virtual mailbox/alias table (2026-12-25)** | ✅ Mailcow aliases/catch-all [ref] | IMAP/POP3/SMTP-auth for a new mailbox work immediately; only inbound recipient validation is stale |
 | Domain aliases (alias domains) | ✅ Full CRUD + routing expansion incl. catch-all mirroring | ✅ Mailcow domain aliases [ref] | Was Stub pre-wave2 |
 | Temporary / expiring aliases | ➕ ✅ Generated temp addresses, TTL 1–8760h, expiry purge + routing stop | 🟡 Mailcow has temporary aliases (time-limited) [ref] | Comparable; mailox implementation is first-class in panel |
-| Fail2ban | 🟡 Panel login + API auth: ban check before password, failures recorded, real client IP behind Traefik (trusted-proxy XFF); engine guard API (`/guard/check`, `/guard/report-failure`) exists but SMTP/IMAP/DAV call sites are engine-side contract, not proven live; no netfilter/firewall bans | ✅ netfilter fail2ban container banning at firewall for SMTP/IMAP/web [ref] | Mailcow bans actually block network access; mailox bans block panel/API only until engines adopt the contract |
+| Fail2ban | ✅ Panel/API bans + **nftables firewall bans** via host agent (`deploy/mailox-fail2ban-agent.py` + systemd timer, off by default, own table only, whitelist/loopback never firewalled, per-element timeouts); engine guard API for SMTP/IMAP call sites | ✅ netfilter fail2ban container banning at firewall for SMTP/IMAP/web [ref] | Firewall enforcement needs the host agent installed; panel-only bans otherwise |
 | Rate limiting | 🟡 mxwire per-IP/user SMTP rate limits daemon-wired; panel ratelimit rules enforced via guard API (Valkey sliding window) but mxwire submission call site engine-side; mxshield per-IP/sender soft-reject | ✅ Postfix anvil + Rspamd ratelimit + Mailcow per-domain/mailbox limits [ref] | Per-user/domain spam-score settings missing in mxshield |
 | 2FA TOTP | ✅ Real RFC 6238, enrol/verify, recovery codes, gates panel login | ✅ Mailcow TOTP [ref] | Recovery-code redemption was impossible pre-fix; login gating fixed wave 1 |
 | WebAuthn / security keys | ✅ Real W3C verification (CBOR attestation, clientData/origin/RP-ID, COSE ES256/EdDSA/RS256, sign-count replay protection); 🟡 packed x5c cert-chain attestation rejected, old fake credentials must re-register | ✅ Mailcow WebAuthn + YubiKey OTP [ref] | No YubiKey OTP in mailox |
 | App passwords | 🟡 Create/list/delete/verify, per-protocol allowlist, Argon2id; SMTP login with an app password works, **IMAP login was rejected in live v0.2.10 testing (2026-12-25)** | ✅ Mailcow app passwords work for mail protocols [ref] | Engine-side app-password support still needed for IMAP/POP3 |
 | Login / sessions | ✅ Real admin + mailbox login, sessions, change-password, TOTP; split-screen login v0.2.10 | ✅ Mailcow panel + SOGo login [ref] | |
-| OAuth2/OIDC provider | 🟡 Endpoints, PKCE, EdDSA id_token/JWKS exist; unauthenticated-authorize hole found, security fixes in wave 1; OIDC key persistence/refresh rotation were gaps | 🟡 Mailcow OAuth2 for SOGo/app access [ref] | Treat as partial, not a general IdP |
-| External IdP (LDAP/AD/Keycloak/OIDC login + sync) | ❌ Missing | ✅ Mailcow LDAP/AD + Keycloak/OIDC identity provider support [ref] | Big enterprise gap |
+| OAuth2/OIDC provider | ✅ Discovery/JWKS, browser + JSON authorize, PKCE, form-encoded token endpoint, client_secret_basic/post, refresh rotation, scope-gated userinfo, revocation, persistent signing key (`oauth2.signing_key_path`) | 🟡 Mailcow OAuth2 for SOGo/app access [ref] | EdDSA ID tokens only; no dynamic client registration |
+| External IdP (LDAP/AD/Keycloak/OIDC login + sync) | ✅ LDAP/AD login (service search + user bind, or DN-template; ldaps with CA bundle) and OIDC relying-party login (discovery, PKCE, JWKS-verified ID tokens RS256/ES256/EdDSA), admin-group mapping, optional auto-create mailbox; no directory sync (accounts map by email) | ✅ Mailcow LDAP/AD + Keycloak/OIDC identity provider support [ref] | No LDAP user/group sync or StartTLS/SASL; see docs/identity.md |
 | Backup / restore | ✅ v2 snapshot: state (domains/mailboxes/aliases/DKIM/routing/admins/app-passwords/OAuth/API keys/settings + secrets) + certs/mail/DAV/config trees, SHA-256 manifest, optional Argon2id+XChaCha20-Poly1305 encryption, retention pruning, create/list/download/restore API + panel UI, daily scheduled | ✅ Mailcow backup script (volumes/config), restore documented [ref] | 🟡 Archive built in memory (RAM ≈ uncompressed size); no Postgres PITR (volume snapshots still needed). |
 | Autoconfig / autodiscover | 🟡 Thunderbird autoconfig, Outlook XML+JSON, Apple mobileconfig and `.well-known/caldav\|carddav` endpoints respond; **live v0.2.10 testing found placeholder values** (wrong domain/display name, `.well-known` redirect to a placeholder hostname) | ✅ Mailcow autoconfig/autodiscover/mobileconfig [ref] | Fix planned; see README Known issues |
 | MTA-STS | ✅ Policy serving per domain + operator default, DNS page records, service-host routing; mxwire outbound MTA-STS fetch/cache + DANE/TLSA verify | 🟡 Mailcow serves MTA-STS policy; outbound enforcement via Postfix TLS policy [ref] | Outbound TLS fallback fixed mxwire v0.2.2; TLSA NXDOMAIN = no-DANE fix v0.2.3 |
 | TLS-RPT | ✅ DNS TXT generation/evaluation + `POST /tls-rpt/report` RFC 8460 ingestion, audit-logged | 🟡 Mailcow generates TLS-RPT DNS record [ref] | Report ingestion is ahead of typical Mailcow use |
-| TLS certificates (ACME) | ✅ Traefik Let's Encrypt for panel + service hosts, self-signed fallback until issuance, **cert-sync sidecar (v0.2.6)** shares the LE cert with mail ports 25/465/587/143/993/995 and restarts engines on renewal; TLS 1.2/1.3 only | ✅ Mailcow ACME (acme-mailcow) for all services, SNI multi-cert [ref] | 🟡 mailox own ACME/SNI code is dead code (Traefik does it); engines single cert, restart to rotate (automated by cert-sync watcher; without systemd, applies at next restart); no SNI multi-cert in engines |
+| TLS certificates (ACME) | ✅ Traefik Let's Encrypt for panel + cert-sync sharing with mail ports; **SNI multi-cert** in mailox (exact/wildcard/default selection, `tls.sni_certs` config, hot reload, optional direct HTTPS serving `tls.https_enabled`) | ✅ Mailcow ACME (acme-mailcow) for all services, SNI multi-cert [ref] | 🟡 Mail-port SNI is engine-side; compose deployment terminates panel TLS at Traefik |
 | DNS records page | ✅ Mailcow-style page + live DNS checks: A/MX/SPF/dual-DKIM/DMARC/autoconfig/autodiscover/SRV/MTA-STS/TLS-RPT, **first-class IPv4 PTR row + optional AAAA/IPv6 PTR + HELO SPF (v0.2.3)**, copy buttons, ok/missing/mismatch | ✅ Mailcow DNS page incl. PTR/IPv6 handling [ref] | PTR must still be set at VPS provider, not in domain DNS — page says so |
 | Admin panel | ✅ aligned design (v0.2.18): one sidebar for admin + workspace, breadcrumb header, light+dark, mobile bottom nav + bottom-sheet modals, command palette, domains/mailboxes/aliases/quarantine/queue/routing/access/system/settings; de-faked (no seed data, no fake success) since wave 1 | ✅ Mailcow admin panel, very complete settings surface [ref] | 🟡 Some routing/access tabs were read-only in UI audit; M1/M2 + later UI waves wired much of it, but Mailcow settings depth (per-service config) is still larger |
 | User self-service panel | 🟡 Mailbox user login, webmail/calendar/contacts, sieve/vacation/forwarding/temp-alias in mailbox drawer; app-password/2FA self-service depth limited | ✅ Mailcow user panel + SOGo settings (filters, vacation, app passwords, 2FA) [ref] | — |
@@ -71,18 +71,18 @@ Legend: ✅ Works · 🟡 Partial · ❌ Missing · ➕ mailox ahead of Mailcow 
 | Mail queue manager | 🟡 List/flush/delete + retry/hold/release API+UI, RBAC-scoped, audit-logged; **live v0.2.10 testing found delivered mail is not removed from the queue list, so it keeps growing** | ✅ Mailcow queue manager [ref] | Local delivery latency ≈5 s queue poll |
 | Routing: transports / relay hosts / BCC / recipient maps / fwd hosts / TLS policies | 🟡 Panel CRUD exists; mxwire has sender-dependent relayhosts + global relayhost wired in config, transport-map logic library-only not daemon-wired; panel→engine propagation for several map types unproven; relay/transport passwords were plaintext in DB | ✅ All wired into Postfix in Mailcow [ref] | Do not claim parity here |
 | Resources / groups / shared mailboxes & calendars | 🟡 IMAP ACL + shared namespace (untested 2-user live), CalDAV ACL + proxy delegation partial; no resources/groups management in panel | ✅ Mailcow resources, SOGo sharing/delegation [ref] | — |
-| Sync jobs (imapsync migration) | ❌ Missing | ✅ Mailcow sync jobs (imapsync) [ref] | Migration from another server is manual on mailox |
-| Domain/mailbox templates | ❌ Missing | ✅ Mailcow templates [ref] | — |
+| Sync jobs (imapsync migration) | ✅ Panel/API sync jobs: IMAP import with folder mapping, flags/internal-date preservation, Message-ID dedup, encrypted stored passwords (`MAILOX_SYNC_SECRET`), run/cancel/status counts | ✅ Mailcow sync jobs (imapsync) [ref] | One-way import only; no two-way sync or scheduling yet |
+| Domain/mailbox templates | ✅ Mailbox templates (quota, spam settings, sieve filters, forwarding, vacation) with apply-to-create API | ✅ Mailcow templates [ref] | Domain templates not separate; domain defaults cover quota/limits |
 | Per-mailbox protocol toggles | ✅ imap/pop3/sieve/jmap enforced in dovecrate, settable via mailbox edit; dav flag stored for davbay | ✅ Mailcow protocol access toggles [ref] | — |
 | Quota | ✅ Enforcement on APPEND/COPY/LMTP (552 over quota), domain quota cap on mailbox create/edit; 🟡 no quota-warning mails, message-count limit reported only | ✅ Dovecot quota + warnings [ref] | — |
 | Full-text search | ➕ ✅ Tantivy FTS in dovecrate (SEARCH TEXT + JMAP Email/query), live body-search verified | 🟡 Dovecot FTS (flatcurve/Solr) available in Mailcow, often off/heavy [ref] | mailox FTS is on by design |
 | Mail storage | 🟡 Postgres metadata + SHA-256 content-addressed blobs, gzip/zstd compression + dedup; no Maildir compat, no dsync/replication, no doveadm-equivalent CLI, no encryption at rest | ✅ Maildir/dbox, compression, optional crypt plugin, dsync [ref] | Single-node only; backup = panel backup + volume/PG copies |
-| Logs / audit | 🟡 Audit log API (coverage expanded wave 2), tracing to stdout, Prometheus metrics per engine; no per-service log viewer with live tail in panel | ✅ Mailcow log viewer (postfix/dovecot/rspamd/netfilter) [ref] | Observability metrics are ahead; log UX is behind |
+| Logs / audit | ✅ Audit log API, Prometheus metrics, **live-tail log viewer API** (SSE stream + tail, super-admin, secret redaction, configured sources only) | ✅ Mailcow log viewer (postfix/dovecot/rspamd/netfilter) [ref] | Panel UI for the log stream is API-first |
 | Update mechanism | ✅ Version endpoint, GitHub-releases update check, `deploy/update.sh` (pre-upgrade backup → pin → pull → health check → rollback instructions), panel update UI | ✅ Mailcow `update.sh` + compose pull [ref] | — |
 | Settings persistence | ✅ Settings table + allowlisted API/UI, effective-settings layer; restart-required keys declared | ✅ Mailcow settings pages [ref] | |
 | Resource footprint | ➕ ✅ Extremely light: idle containers measured ~1–60 MiB each (mailox ~3–5, mxwire ~2–60, dovecrate ~8–27, mxshield ~1, davbay ~2, proxy ~15, Postgres ~50, Valkey ~3 MiB; host 867 MiB used of 7.9 GiB incl. OS) | 🟡 Mailcow stack typically >2 GiB RAM, SOGo/ClamAV/Rspamd heavy; docs recommend several GB [ref, estimate] | Small-VPS friendly is a real advantage |
 | Install method | ✅ `install.sh` + Docker Compose (8–9 containers incl. Traefik/Postgres/Valkey/cert-sync), GHCR images, fresh-install boot verified; also cargo/crates.io for control plane | ✅ git clone + `generate_config.sh` + Docker Compose, `update.sh` [ref] | mailox install is younger/less battle-tested; DNS/PTR still operator's job in both |
-| License | ➕ MIT OR Apache-2.0 (all five Rust repos) | GPL-3.0 (Mailcow), GPL/LGPL (SOGo) [ref] | Permissive licensing is a differentiator for embedding/commercial use |
+| License | ➕ Apache-2.0 (all five Rust repos) | GPL-3.0 (Mailcow), GPL/LGPL (SOGo) [ref] | Permissive licensing is a differentiator for embedding/commercial use |
 | Architecture / language | ➕ Five focused Rust engines (`#![forbid(unsafe_code)]` control plane), each usable standalone, Prometheus metrics built in | PHP panel + Postfix/Dovecot/Rspamd/SOGo (C/C++/ObjC) containers [ref] | mailox: memory-safe, single-binary engines; Mailcow: decades of upstream maturity |
 | SOGo groupware extras (tasks, free-busy UI, sharing links, EAS, Outlook CalDAV/CardDAV sync) | 🟡 VTODO parsed in davbay, free-busy REPORT works; no tasks UI proven, no public share links, no EAS | ✅ SOGo tasks, free-busy, sharing, EAS [ref] | Groupware depth is Mailcow/SOGo's clearest lead |
 
@@ -102,7 +102,7 @@ Legend: ✅ Works · 🟡 Partial · ❌ Missing · ➕ mailox ahead of Mailcow 
 - **Modern panel**: aligned UI, command palette, mobile bottom nav,
   light/dark; TLS-RPT report ingestion; real WebAuthn;
   Prometheus metrics on every engine; Tantivy full-text search on by default.
-- **License/architecture**: MIT OR Apache-2.0, memory-safe Rust, five
+- **License/architecture**: Apache-2.0, memory-safe Rust, five
   standalone engines vs GPL PHP + C daemons [ref].
 - **Extras**: BIMI validation, attachment/macro inspection beyond Rspamd core,
   temporary aliases as a first-class panel feature, encrypted backups.
@@ -115,16 +115,18 @@ Legend: ✅ Works · 🟡 Partial · ❌ Missing · ➕ mailox ahead of Mailcow 
   ActiveSync/EAS — mailox webmail/DAV UI is functional but shallower, EAS
   absent, and the public CalDAV/CardDAV path was broken in live v0.2.10
   testing (fix planned).
-- **Enterprise identity**: LDAP/AD/Keycloak/OIDC external IdP + sync; mailox
-  has none.
-- **Enforcement wiring**: netfilter fail2ban, per-user/domain spam settings,
-  transports/BCC/recipient/TLS-policy maps, ARC sealing and SRS in the live
-  mail path — mailox has several of these as library/panel code not yet wired
-  into engines (ARC, SRS, transport maps, engine guard/ratelimit call sites).
+- **Enterprise identity depth**: Mailcow syncs LDAP users/groups; mailox
+  maps external identities by email at login (LDAP + OIDC) without
+  directory sync.
+- **Enforcement wiring**: transports/BCC/recipient/TLS-policy maps, ARC
+  sealing and SRS in the live mail path — mailox has several of these as
+  library/panel code not yet wired into engines (ARC, SRS, transport maps).
+  Per-user/domain spam settings are exported to mxshield via the versioned
+  contract in `docs/ENGINE-CONTRACT-SPAM-ROUTING.md`.
 - **Antivirus default-on** (ClamAV + Olefy) vs mailox ClamAV off by default.
-- **Operations**: imapsync sync jobs, templates, resources/groups, log viewer
-  with live tail, dsync/replication, doveadm tooling, app passwords that work
-  on all mail protocols.
+- **Operations**: resources/groups, dsync/replication, doveadm tooling, app
+  passwords that work on all mail protocols. (Sync jobs, templates, and a
+  live-tail log viewer API landed in the parity wave.)
 - **Sieve breadth**: full Pigeonhole extension set vs mailox core subset.
 
 ## Honest bottom line

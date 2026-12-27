@@ -6,8 +6,9 @@ use crate::core::{
         validate_domain_name, validate_local_part, AdminUser, Alias, ApiKey, AppPassword,
         AuditLogEntry, BccMap, CreateAlias, CreateDomain, CreateDomainAlias, CreateMailbox,
         CreateSieveFilter, DkimAlgorithm, DkimKey, Domain, DomainAlias, ForwardingHost, Mailbox,
-        MailboxForwarding, MtaStsPolicy, OAuth2AuthCode, OAuth2Client, OAuth2Token, QuarantineItem,
-        RateLimitRule, RecipientMap, RelayHost, Session, SieveFilter, SpamPolicy, TlsPolicy,
+        MailboxForwarding, MailboxTemplate, MtaStsPolicy, OAuth2AuthCode, OAuth2Client,
+        OAuth2Token, QuarantineItem,
+        RateLimitRule, RecipientMap, RelayHost, Session, SieveFilter, SpamPolicy, SpamSettings, SyncJob, TlsPolicy,
         TotpEnrollment, TransportMap, UpdateAlias, UpdateDomain, UpdateDomainAlias, UpdateMailbox,
         UpdateSieveFilter, UpsertForwarding, UpsertVacation, VacationSettings, WebAuthnCredential,
     },
@@ -50,6 +51,9 @@ struct StoreState {
     vacation: HashMap<String, VacationSettings>,
     forwarding: HashMap<String, MailboxForwarding>,
     settings: BTreeMap<String, String>,
+    spam_settings: HashMap<String, SpamSettings>,
+    mailbox_templates: HashMap<Uuid, MailboxTemplate>,
+    sync_jobs: HashMap<Uuid, SyncJob>,
 }
 
 /// Thread-safe in-memory repository for unit/integration tests and `--in-memory` local runs.
@@ -1166,6 +1170,79 @@ impl MailoxRepository for InMemoryRepository {
         let mut guard = self.write_state()?;
         guard.mta_sts.insert(key, normalized.clone());
         Ok(normalized)
+    }
+
+    async fn list_spam_settings(&self) -> Result<Vec<SpamSettings>> {
+        let mut items: Vec<SpamSettings> =
+            self.read_state()?.spam_settings.values().cloned().collect();
+        items.sort_by(|a, b| a.scope.cmp(&b.scope));
+        Ok(items)
+    }
+
+    async fn get_spam_settings(&self, scope: &str) -> Result<Option<SpamSettings>> {
+        let key = scope.trim().to_ascii_lowercase();
+        Ok(self.read_state()?.spam_settings.get(&key).cloned())
+    }
+
+    async fn upsert_spam_settings(&self, item: SpamSettings) -> Result<SpamSettings> {
+        item.validate()?;
+        let key = item.scope.trim().to_ascii_lowercase();
+        let mut stored = item;
+        stored.scope = key.clone();
+        self.write_state()?
+            .spam_settings
+            .insert(key, stored.clone());
+        Ok(stored)
+    }
+
+    async fn delete_spam_settings(&self, scope: &str) -> Result<bool> {
+        let key = scope.trim().to_ascii_lowercase();
+        Ok(self.write_state()?.spam_settings.remove(&key).is_some())
+    }
+
+    async fn list_mailbox_templates(&self) -> Result<Vec<MailboxTemplate>> {
+        let mut items: Vec<MailboxTemplate> = self
+            .read_state()?
+            .mailbox_templates
+            .values()
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(items)
+    }
+
+    async fn get_mailbox_template(&self, id: Uuid) -> Result<Option<MailboxTemplate>> {
+        Ok(self.read_state()?.mailbox_templates.get(&id).cloned())
+    }
+
+    async fn save_mailbox_template(&self, item: MailboxTemplate) -> Result<MailboxTemplate> {
+        self.write_state()?
+            .mailbox_templates
+            .insert(item.id, item.clone());
+        Ok(item)
+    }
+
+    async fn delete_mailbox_template(&self, id: Uuid) -> Result<bool> {
+        Ok(self.write_state()?.mailbox_templates.remove(&id).is_some())
+    }
+
+    async fn list_sync_jobs(&self) -> Result<Vec<SyncJob>> {
+        let mut items: Vec<SyncJob> = self.read_state()?.sync_jobs.values().cloned().collect();
+        items.sort_by(|a, b| a.mailbox.cmp(&b.mailbox));
+        Ok(items)
+    }
+
+    async fn get_sync_job(&self, id: Uuid) -> Result<Option<SyncJob>> {
+        Ok(self.read_state()?.sync_jobs.get(&id).cloned())
+    }
+
+    async fn save_sync_job(&self, item: SyncJob) -> Result<SyncJob> {
+        self.write_state()?.sync_jobs.insert(item.id, item.clone());
+        Ok(item)
+    }
+
+    async fn delete_sync_job(&self, id: Uuid) -> Result<bool> {
+        Ok(self.write_state()?.sync_jobs.remove(&id).is_some())
     }
 }
 

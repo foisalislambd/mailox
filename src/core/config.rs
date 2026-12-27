@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,10 @@ pub struct MailoxConfig {
     pub alerts: AlertsConfig,
     pub maintenance: MaintenanceConfig,
     pub mta_sts: MtaStsConfig,
+    pub oauth2: OAuth2Config,
+    pub identity: IdentityConfig,
+    pub logs: LogsConfig,
+    pub sync: SyncConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -115,6 +120,26 @@ pub struct TlsConfig {
     pub cert_dir: String,
     pub domains: Vec<String>,
     pub renew_before_days: u32,
+    /// Serve HTTPS directly from mailox (SNI multi-cert) on
+    /// `server.bind_https`. Off by default: the compose deployment
+    /// terminates TLS at the Traefik edge proxy instead.
+    pub https_enabled: bool,
+    /// Per-domain SNI certificates in addition to the
+    /// `<cert_dir>/<domain>/{fullchain,privkey}.pem` layout. `domain`
+    /// may be a wildcard (`*.example.com`).
+    pub sni_certs: Vec<SniCertConfig>,
+    /// SNI name whose certificate is served when the client sends no
+    /// (or an unknown) server name. Defaults to `server.hostname`'s
+    /// certificate when loaded, else the first loaded certificate.
+    pub default_domain: Option<String>,
+}
+
+/// One explicit per-domain SNI certificate (see [`TlsConfig::sni_certs`]).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SniCertConfig {
+    pub domain: String,
+    pub cert_path: PathBuf,
+    pub key_path: PathBuf,
 }
 
 impl Default for TlsConfig {
@@ -127,6 +152,9 @@ impl Default for TlsConfig {
             cert_dir: "./certs".to_string(),
             domains: vec!["mail.example.com".to_string()],
             renew_before_days: 30,
+            https_enabled: false,
+            sni_certs: Vec::new(),
+            default_domain: None,
         }
     }
 }
@@ -139,6 +167,19 @@ pub struct GuardConfig {
     pub window_secs: u64,
     pub ban_duration_secs: u64,
     pub whitelist_cidrs: Vec<String>,
+    /// Publish bans to the host firewall via the nftables agent
+    /// (`deploy/mailox-fail2ban-agent.py`). Off by default: bans then
+    /// only gate the panel/API and engine guard checks. The agent is
+    /// the only component that touches nftables; mailox itself never
+    /// runs as root or shells out to `nft`.
+    pub firewall_enabled: bool,
+    /// nftables table the agent owns (`inet <table>`). The agent only
+    /// ever creates/replaces this table.
+    pub firewall_table: String,
+    /// Destination TCP ports banned IPs are dropped on. Mail ports by
+    /// default; add 80/443 only if you also want panel lockout (make
+    /// sure your own IP is in `whitelist_cidrs` first).
+    pub firewall_ports: Vec<u16>,
 }
 
 impl Default for GuardConfig {
@@ -149,6 +190,9 @@ impl Default for GuardConfig {
             window_secs: 600,
             ban_duration_secs: 3600,
             whitelist_cidrs: vec!["127.0.0.1/32".to_string(), "::1/128".to_string()],
+            firewall_enabled: false,
+            firewall_table: "mailox".to_string(),
+            firewall_ports: vec![25, 465, 587, 143, 993, 995, 4190],
         }
     }
 }
@@ -436,6 +480,219 @@ impl Default for MtaStsConfig {
     }
 }
 
+/// OAuth2/OIDC **provider** settings (mailox as the identity provider
+/// for other apps; see `docs/identity.md`). External-IdP login is
+/// [`IdentityConfig`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OAuth2Config {
+    /// File holding the Ed25519 ID-token signing seed (base64, mode
+    /// 0600, created on first boot when set). Without it a fresh key is
+    /// generated per restart and previously issued ID tokens stop
+    /// verifying against the published JWKS. Env:
+    /// `MAILOX_OIDC_SIGNING_KEY_PATH`.
+    pub signing_key_path: Option<PathBuf>,
+    pub access_token_ttl_secs: i64,
+    /// Refresh tokens rotate on every use; this bounds each token.
+    pub refresh_token_ttl_days: i64,
+}
+
+impl Default for OAuth2Config {
+    fn default() -> Self {
+        Self {
+            signing_key_path: None,
+            access_token_ttl_secs: 3600,
+            refresh_token_ttl_days: 30,
+        }
+    }
+}
+
+/// External identity provider login (LDAP/AD and/or OIDC, e.g.
+/// Keycloak). Both are off by default; local admin/mailbox passwords
+/// keep working either way. See `docs/identity.md`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IdentityConfig {
+    pub ldap: LdapConfig,
+    pub oidc: OidcLoginConfig,
+}
+
+/// LDAP/AD login: service-account search + user bind (or direct
+/// user-DN-template bind when `user_dn_template` is set).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LdapConfig {
+    pub enabled: bool,
+    /// `ldap://host:389` or `ldaps://host:636`. Plain `ldap://` sends
+    /// the bind password unencrypted — use it only on a trusted
+    /// network, or `ldaps://` with `ca_cert_path`.
+    pub url: String,
+    /// PEM CA bundle used to verify `ldaps://` servers. Required for
+    /// `ldaps://` (no public roots are bundled).
+    pub ca_cert_path: Option<PathBuf>,
+    /// Service account DN for the user search. Empty = anonymous search.
+    pub bind_dn: String,
+    /// Service account password (env `MAILOX_LDAP_BIND_PASSWORD`).
+    #[serde(skip_serializing)]
+    pub bind_password: Option<String>,
+    pub base_dn: String,
+    /// Search filter; `{username}` is replaced with the RFC 4515-escaped
+    /// login name.
+    pub user_filter: String,
+    /// Direct-bind mode: DN template with `{username}`, e.g.
+    /// `uid={username},ou=people,dc=example,dc=com`. When set, no
+    /// service search happens and attributes come from reading the
+    /// user's own entry after bind.
+    pub user_dn_template: Option<String>,
+    pub email_attribute: String,
+    pub name_attribute: String,
+    /// Attribute listing group DNs (AD: `memberOf`).
+    pub group_attribute: String,
+    /// Members of this group DN may log in as super-admin (their email
+    /// must also match an existing admin account).
+    pub admin_group_dn: Option<String>,
+    /// Create the mailbox on first successful login when missing.
+    pub auto_create_mailbox: bool,
+    /// Domains allowed for auto-created mailboxes / external login.
+    /// Empty = any hosted domain.
+    pub allowed_domains: Vec<String>,
+    pub timeout_secs: u64,
+}
+
+impl Default for LdapConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            url: "ldap://127.0.0.1:389".to_string(),
+            ca_cert_path: None,
+            bind_dn: String::new(),
+            bind_password: None,
+            base_dn: String::new(),
+            user_filter: "(|(mail={username})(uid={username})(sAMAccountName={username}))"
+                .to_string(),
+            user_dn_template: None,
+            email_attribute: "mail".to_string(),
+            name_attribute: "displayName".to_string(),
+            group_attribute: "memberOf".to_string(),
+            admin_group_dn: None,
+            auto_create_mailbox: false,
+            allowed_domains: Vec::new(),
+            timeout_secs: 10,
+        }
+    }
+}
+
+/// OIDC relying-party login (Keycloak, Authentik, Entra ID, …) using
+/// Authorization Code + PKCE against the issuer's discovery document.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OidcLoginConfig {
+    pub enabled: bool,
+    /// Issuer URL; discovery is fetched from
+    /// `<issuer>/.well-known/openid-configuration`. Must be HTTPS
+    /// (loopback HTTP allowed for local testing).
+    pub issuer: String,
+    pub client_id: String,
+    /// Client secret (env `MAILOX_OIDC_LOGIN_CLIENT_SECRET`).
+    #[serde(skip_serializing)]
+    pub client_secret: Option<String>,
+    /// Defaults to `<server.public_url>/api/v1/auth/oidc/callback`.
+    pub redirect_uri: Option<String>,
+    pub scopes: String,
+    pub email_claim: String,
+    pub name_claim: String,
+    /// Claim holding group names/DNs, when the IdP emits one.
+    pub groups_claim: Option<String>,
+    /// Members of this group may log in as super-admin (their email
+    /// must also match an existing admin account).
+    pub admin_group: Option<String>,
+    /// Emails allowed to log in as super-admin (must match an existing
+    /// admin account).
+    pub admin_emails: Vec<String>,
+    pub auto_create_mailbox: bool,
+    pub allowed_domains: Vec<String>,
+}
+
+impl Default for OidcLoginConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            issuer: String::new(),
+            client_id: String::new(),
+            client_secret: None,
+            redirect_uri: None,
+            scopes: "openid profile email".to_string(),
+            email_claim: "email".to_string(),
+            name_claim: "name".to_string(),
+            groups_claim: None,
+            admin_group: None,
+            admin_emails: Vec::new(),
+            auto_create_mailbox: false,
+            allowed_domains: Vec::new(),
+        }
+    }
+}
+
+/// Live-tail log viewer sources. Only files listed here can be read
+/// through the API (super-admin only, secrets redacted); there is no
+/// arbitrary-path access.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LogsConfig {
+    pub sources: BTreeMap<String, PathBuf>,
+    /// Hard cap on lines returned per request/stream burst.
+    pub max_tail_lines: usize,
+    /// SSE streams close after this many seconds (client reconnects).
+    pub stream_max_secs: u64,
+}
+
+impl Default for LogsConfig {
+    fn default() -> Self {
+        let sources = [
+            ("mailox", "/var/log/mailox/mailox.log"),
+            ("mxwire", "/var/log/mailox/mxwire.log"),
+            ("dovecrate", "/var/log/mailox/dovecrate.log"),
+            ("mxshield", "/var/log/mailox/mxshield.log"),
+            ("davbay", "/var/log/mailox/davbay.log"),
+            ("traefik", "/var/log/mailox/traefik.log"),
+        ]
+        .into_iter()
+        .map(|(name, path)| (name.to_string(), PathBuf::from(path)))
+        .collect();
+        Self {
+            sources,
+            max_tail_lines: 1000,
+            stream_max_secs: 3600,
+        }
+    }
+}
+
+/// IMAP sync-job (imapsync-style migration) settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncConfig {
+    /// Passphrase encrypting stored source-mailbox passwords
+    /// (env `MAILOX_SYNC_SECRET`). Without it, sync jobs cannot store
+    /// a source password: the password must be supplied on each run
+    /// and is kept only in memory for that run.
+    #[serde(skip_serializing)]
+    pub secret: Option<String>,
+    /// Destination IMAP uses implicit TLS (993-style) instead of plain.
+    pub dest_tls: bool,
+    /// Per-message size cap for imported mail (bytes).
+    pub max_message_bytes: usize,
+}
+
+impl Default for SyncConfig {
+    fn default() -> Self {
+        Self {
+            secret: None,
+            dest_tls: false,
+            max_message_bytes: 50 * 1024 * 1024,
+        }
+    }
+}
+
 impl MailoxConfig {
     /// Load configuration from a TOML file and apply `MAILOX_*` environment variable overrides.
     pub fn load_from_path(path: impl AsRef<Path>) -> Result<Self> {
@@ -658,6 +915,29 @@ impl MailoxConfig {
                 self.maintenance.backup_config_dir = Some(PathBuf::from(v));
             }
         }
+        if let Ok(v) = std::env::var("MAILOX_OIDC_SIGNING_KEY_PATH") {
+            if !v.is_empty() {
+                self.oauth2.signing_key_path = Some(PathBuf::from(v));
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_LDAP_BIND_PASSWORD") {
+            if !v.is_empty() {
+                self.identity.ldap.bind_password = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_OIDC_LOGIN_CLIENT_SECRET") {
+            if !v.is_empty() {
+                self.identity.oidc.client_secret = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_SYNC_SECRET") {
+            if !v.is_empty() {
+                self.sync.secret = Some(v);
+            }
+        }
+        if let Ok(v) = std::env::var("MAILOX_FIREWALL_ENABLED") {
+            self.guard.firewall_enabled = matches!(v.as_str(), "1" | "true" | "TRUE" | "yes");
+        }
         if let Ok(v) = std::env::var("MAILOX_UPDATE_CHECK_URL") {
             if !v.is_empty() {
                 self.maintenance.update_check_url = v;
@@ -686,6 +966,72 @@ impl MailoxConfig {
             return Err(MailoxError::Config(
                 "engines.spam.add_header_threshold must be less than reject_threshold".into(),
             ));
+        }
+        if self.guard.firewall_enabled {
+            let table_ok = !self.guard.firewall_table.is_empty()
+                && self.guard.firewall_table.len() <= 32
+                && self
+                    .guard
+                    .firewall_table
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+            if !table_ok {
+                return Err(MailoxError::Config(
+                    "guard.firewall_table must be 1-32 chars of [a-z0-9_]".into(),
+                ));
+            }
+            if self.guard.firewall_ports.is_empty() {
+                return Err(MailoxError::Config(
+                    "guard.firewall_ports must not be empty when firewall bans are enabled"
+                        .into(),
+                ));
+            }
+        }
+        for sni in &self.tls.sni_certs {
+            let domain = sni.domain.trim().trim_start_matches("*.");
+            if domain.is_empty() || !domain.contains('.') {
+                return Err(MailoxError::Config(format!(
+                    "tls.sni_certs domain '{}' is not a valid hostname",
+                    sni.domain
+                )));
+            }
+        }
+        if self.identity.ldap.enabled {
+            let url = self.identity.ldap.url.trim();
+            if !url.starts_with("ldap://") && !url.starts_with("ldaps://") {
+                return Err(MailoxError::Config(
+                    "identity.ldap.url must start with ldap:// or ldaps://".into(),
+                ));
+            }
+            if url.starts_with("ldaps://") && self.identity.ldap.ca_cert_path.is_none() {
+                return Err(MailoxError::Config(
+                    "identity.ldap.ca_cert_path is required for ldaps:// (no public roots are bundled)"
+                        .into(),
+                ));
+            }
+            if self.identity.ldap.user_dn_template.is_none()
+                && self.identity.ldap.base_dn.trim().is_empty()
+            {
+                return Err(MailoxError::Config(
+                    "identity.ldap.base_dn is required unless user_dn_template is set".into(),
+                ));
+            }
+        }
+        if self.identity.oidc.enabled {
+            let issuer = self.identity.oidc.issuer.trim();
+            let loopback_http = issuer.starts_with("http://127.0.0.1")
+                || issuer.starts_with("http://localhost")
+                || issuer.starts_with("http://[::1]");
+            if !issuer.starts_with("https://") && !loopback_http {
+                return Err(MailoxError::Config(
+                    "identity.oidc.issuer must be an https:// URL".into(),
+                ));
+            }
+            if self.identity.oidc.client_id.trim().is_empty() {
+                return Err(MailoxError::Config(
+                    "identity.oidc.client_id must not be empty".into(),
+                ));
+            }
         }
         if self.maintenance.quota_warn_percent == 0 || self.maintenance.quota_warn_percent > 100 {
             return Err(MailoxError::Config(

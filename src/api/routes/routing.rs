@@ -155,6 +155,7 @@ pub async fn create_transport(
             created_at: Utc::now(),
         })
         .await?;
+    state.export_spam_routing_contract().await;
     Ok((StatusCode::CREATED, Json(saved)))
 }
 
@@ -167,6 +168,7 @@ pub async fn delete_transport(
     if !state.repo.delete_transport(id).await? {
         return Err(MailoxError::NotFound("transport not found".into()).into());
     }
+    state.export_spam_routing_contract().await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -197,6 +199,7 @@ pub async fn create_relayhost(
             created_at: Utc::now(),
         })
         .await?;
+    state.export_spam_routing_contract().await;
     Ok((StatusCode::CREATED, Json(saved)))
 }
 
@@ -209,6 +212,7 @@ pub async fn delete_relayhost(
     if !state.repo.delete_relayhost(id).await? {
         return Err(MailoxError::NotFound("relayhost not found".into()).into());
     }
+    state.export_spam_routing_contract().await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -237,6 +241,7 @@ pub async fn create_fwdhost(
             created_at: Utc::now(),
         })
         .await?;
+    state.export_spam_routing_contract().await;
     Ok((StatusCode::CREATED, Json(saved)))
 }
 
@@ -249,6 +254,7 @@ pub async fn delete_fwdhost(
     if !state.repo.delete_forwarding_host(id).await? {
         return Err(MailoxError::NotFound("forwarding host not found".into()).into());
     }
+    state.export_spam_routing_contract().await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -277,6 +283,7 @@ pub async fn create_tls_policy(
             created_at: Utc::now(),
         })
         .await?;
+    state.export_spam_routing_contract().await;
     Ok((StatusCode::CREATED, Json(saved)))
 }
 
@@ -289,6 +296,7 @@ pub async fn delete_tls_policy(
     if !state.repo.delete_tls_policy(id).await? {
         return Err(MailoxError::NotFound("TLS policy not found".into()).into());
     }
+    state.export_spam_routing_contract().await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -319,6 +327,7 @@ pub async fn create_bcc_map(
             created_at: Utc::now(),
         })
         .await?;
+    state.export_spam_routing_contract().await;
     Ok((StatusCode::CREATED, Json(saved)))
 }
 
@@ -331,6 +340,7 @@ pub async fn delete_bcc_map(
     if !state.repo.delete_bcc_map(id).await? {
         return Err(MailoxError::NotFound("BCC map not found".into()).into());
     }
+    state.export_spam_routing_contract().await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -357,6 +367,7 @@ pub async fn create_recipient_map(
             created_at: Utc::now(),
         })
         .await?;
+    state.export_spam_routing_contract().await;
     Ok((StatusCode::CREATED, Json(saved)))
 }
 
@@ -369,6 +380,7 @@ pub async fn delete_recipient_map(
     if !state.repo.delete_recipient_map(id).await? {
         return Err(MailoxError::NotFound("recipient map not found".into()).into());
     }
+    state.export_spam_routing_contract().await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -415,6 +427,7 @@ pub async fn create_spam_policy(
             created_at: Utc::now(),
         })
         .await?;
+    state.export_spam_routing_contract().await;
     Ok((StatusCode::CREATED, Json(saved)))
 }
 
@@ -427,6 +440,7 @@ pub async fn delete_spam_policy(
     if !state.repo.delete_spam_policy(id).await? {
         return Err(MailoxError::NotFound("spam policy not found".into()).into());
     }
+    state.export_spam_routing_contract().await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -458,6 +472,7 @@ pub async fn upsert_ratelimit(
             created_at: Utc::now(),
         })
         .await?;
+    state.export_spam_routing_contract().await;
     Ok((StatusCode::CREATED, Json(saved)))
 }
 
@@ -470,6 +485,7 @@ pub async fn delete_ratelimit(
     if !state.repo.delete_ratelimit(&object).await? {
         return Err(MailoxError::NotFound("ratelimit rule not found".into()).into());
     }
+    state.export_spam_routing_contract().await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -498,5 +514,6 @@ pub async fn upsert_mta_sts(
             updated_at: Utc::now(),
         })
         .await?;
+    state.export_spam_routing_contract().await;
     Ok((StatusCode::CREATED, Json(saved)))
 }

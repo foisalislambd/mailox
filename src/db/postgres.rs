@@ -7,9 +7,11 @@ use crate::core::{
         validate_domain_name, validate_local_part, AdminRole, AdminUser, Alias, ApiKey,
         AppPassword, AuditLogEntry, BccMap, BccType, CreateAlias, CreateDomain, CreateDomainAlias,
         CreateMailbox, CreateSieveFilter, DkimAlgorithm, DkimKey, Domain, DomainAlias,
-        ForwardingHost, Mailbox, MailboxForwarding, MtaStsMode, MtaStsPolicy, OAuth2AuthCode,
+        ForwardingHost, Mailbox, MailboxForwarding, MailboxTemplate, MtaStsMode, MtaStsPolicy,
+        OAuth2AuthCode,
         OAuth2Client, OAuth2Token, QuarantineItem, RateLimitRule, RecipientMap, RelayHost, Session,
-        SieveFilter, SpamPolicy, SpamPolicyKind, TlsPolicy, TlsPolicyMode, TotpEnrollment,
+        SieveFilter, SpamPolicy, SpamPolicyKind, SpamSettings, SyncJob, TlsPolicy,
+        TlsPolicyMode, TotpEnrollment,
         TransportMap, UpdateAlias, UpdateDomain, UpdateDomainAlias, UpdateMailbox,
         UpdateSieveFilter, UpsertForwarding, UpsertVacation, VacationSettings, WebAuthnCredential,
     },
@@ -2131,4 +2133,205 @@ impl MailoxRepository for PgRepository {
             updated_at: row.get("updated_at"),
         })
     }
+
+    async fn list_spam_settings(&self) -> Result<Vec<SpamSettings>> {
+        let rows = sqlx::query("SELECT payload FROM spam_settings ORDER BY scope")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        rows.iter()
+            .map(|r| {
+                serde_json::from_value(r.get::<serde_json::Value, _>("payload"))
+                    .map_err(|e| MailoxError::Database(format!("spam_settings payload: {e}")))
+            })
+            .collect()
+    }
+
+    async fn get_spam_settings(&self, scope: &str) -> Result<Option<SpamSettings>> {
+        let key = scope.trim().to_ascii_lowercase();
+        let row = sqlx::query("SELECT payload FROM spam_settings WHERE scope = $1")
+            .bind(&key)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        row.map(|r| {
+            serde_json::from_value(r.get::<serde_json::Value, _>("payload"))
+                .map_err(|e| MailoxError::Database(format!("spam_settings payload: {e}")))
+        })
+        .transpose()
+    }
+
+    async fn upsert_spam_settings(&self, item: SpamSettings) -> Result<SpamSettings> {
+        item.validate()?;
+        let mut stored = item;
+        stored.scope = stored.scope.trim().to_ascii_lowercase();
+        let payload = serde_json::to_value(&stored)
+            .map_err(|e| MailoxError::Database(format!("spam_settings payload: {e}")))?;
+        sqlx::query(
+            "INSERT INTO spam_settings (scope, payload, updated_at) VALUES ($1, $2, NOW())
+             ON CONFLICT (scope) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()",
+        )
+        .bind(&stored.scope)
+        .bind(payload)
+        .execute(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(stored)
+    }
+
+    async fn delete_spam_settings(&self, scope: &str) -> Result<bool> {
+        let key = scope.trim().to_ascii_lowercase();
+        let res = sqlx::query("DELETE FROM spam_settings WHERE scope = $1")
+            .bind(&key)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn list_mailbox_templates(&self) -> Result<Vec<MailboxTemplate>> {
+        let rows = sqlx::query("SELECT payload FROM mailbox_templates ORDER BY name")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        rows.iter()
+            .map(|r| {
+                serde_json::from_value(r.get::<serde_json::Value, _>("payload"))
+                    .map_err(|e| MailoxError::Database(format!("mailbox_templates payload: {e}")))
+            })
+            .collect()
+    }
+
+    async fn get_mailbox_template(&self, id: Uuid) -> Result<Option<MailboxTemplate>> {
+        let row = sqlx::query("SELECT payload FROM mailbox_templates WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        row.map(|r| {
+            serde_json::from_value(r.get::<serde_json::Value, _>("payload"))
+                .map_err(|e| MailoxError::Database(format!("mailbox_templates payload: {e}")))
+        })
+        .transpose()
+    }
+
+    async fn save_mailbox_template(&self, item: MailboxTemplate) -> Result<MailboxTemplate> {
+        let payload = serde_json::to_value(&item)
+            .map_err(|e| MailoxError::Database(format!("mailbox_templates payload: {e}")))?;
+        sqlx::query(
+            "INSERT INTO mailbox_templates (id, name, payload, updated_at)
+             VALUES ($1, $2, $3, NOW())
+             ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name,
+                payload = EXCLUDED.payload, updated_at = NOW()",
+        )
+        .bind(item.id)
+        .bind(&item.name)
+        .bind(payload)
+        .execute(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(item)
+    }
+
+    async fn delete_mailbox_template(&self, id: Uuid) -> Result<bool> {
+        let res = sqlx::query("DELETE FROM mailbox_templates WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn list_sync_jobs(&self) -> Result<Vec<SyncJob>> {
+        let rows = sqlx::query("SELECT payload FROM sync_jobs ORDER BY mailbox")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        rows.iter()
+            .map(|r| sync_job_from_payload(r.get::<serde_json::Value, _>("payload")))
+            .collect()
+    }
+
+    async fn get_sync_job(&self, id: Uuid) -> Result<Option<SyncJob>> {
+        let row = sqlx::query("SELECT payload FROM sync_jobs WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        row.map(|r| sync_job_from_payload(r.get::<serde_json::Value, _>("payload")))
+            .transpose()
+    }
+
+    async fn save_sync_job(&self, item: SyncJob) -> Result<SyncJob> {
+        let payload = sync_job_to_payload(&item)?;
+        let status = serde_json::to_value(item.status)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_else(|| "idle".into());
+        sqlx::query(
+            "INSERT INTO sync_jobs (id, mailbox, status, payload, updated_at)
+             VALUES ($1, $2, $3, $4, NOW())
+             ON CONFLICT (id) DO UPDATE SET mailbox = EXCLUDED.mailbox,
+                status = EXCLUDED.status, payload = EXCLUDED.payload, updated_at = NOW()",
+        )
+        .bind(item.id)
+        .bind(&item.mailbox)
+        .bind(&status)
+        .bind(payload)
+        .execute(&self.pool)
+        .await
+        .map_err(map_db_err)?;
+        Ok(item)
+    }
+
+    async fn delete_sync_job(&self, id: Uuid) -> Result<bool> {
+        let res = sqlx::query("DELETE FROM sync_jobs WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db_err)?;
+        Ok(res.rows_affected() > 0)
+    }
+}
+
+/// Serialize a sync job for storage. The encrypted source password is
+/// `skip_serializing` on the model (so the API can never leak it), so
+/// storage re-attaches it explicitly under a storage-only key.
+fn sync_job_to_payload(item: &SyncJob) -> Result<serde_json::Value> {
+    let mut payload = serde_json::to_value(item)
+        .map_err(|e| MailoxError::Database(format!("sync_jobs payload: {e}")))?;
+    if let Some(obj) = payload.as_object_mut() {
+        if let Some(enc) = item.source_password_encrypted.as_ref() {
+            obj.insert(
+                "_source_password_encrypted".into(),
+                serde_json::Value::String(enc.clone()),
+            );
+        }
+        if let Some(enc) = item.dest_password_encrypted.as_ref() {
+            obj.insert(
+                "_dest_password_encrypted".into(),
+                serde_json::Value::String(enc.clone()),
+            );
+        }
+    }
+    Ok(payload)
+}
+
+fn sync_job_from_payload(mut payload: serde_json::Value) -> Result<SyncJob> {
+    let (encrypted, dest_encrypted) = match payload.as_object_mut() {
+        Some(obj) => (
+            obj.remove("_source_password_encrypted")
+                .and_then(|v| v.as_str().map(str::to_string)),
+            obj.remove("_dest_password_encrypted")
+                .and_then(|v| v.as_str().map(str::to_string)),
+        ),
+        None => (None, None),
+    };
+    let mut job: SyncJob = serde_json::from_value(payload)
+        .map_err(|e| MailoxError::Database(format!("sync_jobs payload: {e}")))?;
+    job.source_password_encrypted = encrypted;
+    job.has_stored_password = job.source_password_encrypted.is_some();
+    job.dest_password_encrypted = dest_encrypted;
+    job.has_stored_dest_password = job.dest_password_encrypted.is_some();
+    Ok(job)
 }

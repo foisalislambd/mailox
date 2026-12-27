@@ -1,10 +1,10 @@
 [package]
 name = "mailox"
-version = "0.2.19"
+version = "0.2.20"
 edition = "2021"
 rust-version = "1.88"
 description = "Unified Rust mail control plane, Admin API/UI, ACME TLS, Autodiscover, Watchdog, and Backup CLI (Mailcow alternative)"
-license = "MIT OR Apache-2.0"
+license = "Apache-2.0"
 authors = ["Foisal Islam <foisalislambd@users.noreply.github.com>"]
 repository = "https://github.com/foisalislambd/mailox"
 readme = "README.md"
@@ -62,7 +62,10 @@ clap = { version = "4.5", features = ["derive", "env"] }
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 getrandom = "0.4"
 flate2 = "1.1"
+futures-core = "0.3"
 hex = "0.4"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
 hmac = "0.12"
 http = "1"
 p256 = { version = "0.14", features = ["ecdsa"] }
@@ -78,7 +81,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.10"
 sha2 = { version = "0.10", features = ["oid"] }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "chrono", "uuid", "migrate", "macros"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "chrono", "uuid", "migrate", "macros", "json"] }
 tar = "0.4"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
@@ -89,6 +92,8 @@ tower-http = { version = "0.6", features = ["cors", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+webpki-roots = "1"
 
 [dev-dependencies]
 tempfile = "3"
+http-body-util = "0.1"

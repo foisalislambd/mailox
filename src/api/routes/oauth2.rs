@@ -1,22 +1,31 @@
 //! RFC 6749 OAuth2 Authorization Code + PKCE (RFC 7636) + OIDC Discovery/JWKS/UserInfo endpoints.
 //!
-//! `POST /oauth2/authorize` requires an authenticated identity (admin
-//! credential or mailbox-user session); the authorized username is taken
-//! from that credential, never trusted from the request body. Requested
-//! scopes must be a subset of the client's `allowed_scopes`. At the token
-//! endpoint, confidential clients (with a stored secret hash) must present
-//! a valid `client_secret`; only public clients (no secret hash) may rely
-//! on PKCE alone, and for them PKCE is mandatory.
+//! `POST /oauth2/authorize` (JSON, for the panel) and
+//! `GET /oauth2/authorize` (browser redirect flow for external apps)
+//! both require an authenticated identity (admin credential or
+//! mailbox-user session); the authorized username is taken from that
+//! credential, never trusted from the request. The GET flow redirects
+//! unauthenticated browsers to `/login?next=<authorize-url>` and, once
+//! signed in, back to the client's registered `redirect_uri` with
+//! `code` + `state` (or an RFC 6749 §4.1.2.1 error). Requested scopes
+//! must be a subset of the client's `allowed_scopes`. At the token
+//! endpoint (form-encoded per RFC 6749 §4.1.3, JSON also accepted),
+//! confidential clients must authenticate with `client_secret`
+//! (`client_secret_post` or `client_secret_basic`); only public
+//! clients may rely on PKCE alone, and for them PKCE is mandatory.
+//! Refresh tokens rotate: each use revokes the presented token.
 
 use crate::core::{
     models::{OAuth2AuthCode, OAuth2Client, OAuth2Token},
-    oauth2::{build_openid_configuration, make_id_token_claims, verify_pkce},
+    oauth2::{build_openid_configuration, make_id_token_claims, parse_form_body, verify_pkce},
     password::hash_token,
     MailoxError,
 };
 use axum::{
-    extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    body::Bytes,
+    extract::{Path, Query, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Redirect, Response},
     Json,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
@@ -26,8 +35,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::api::{
-    auth::{AuthenticatedAdmin, AuthenticatedIdentity},
+    auth::{resolve_identity_for_token, AuthenticatedAdmin, AuthenticatedIdentity},
     error::ApiResult,
+    middleware::{extract_cookie, SESSION_COOKIE_NAME},
     state::AppState,
 };
 
@@ -68,6 +78,8 @@ pub struct CreateOAuth2ClientResponse {
 
 #[derive(Debug, Deserialize)]
 pub struct AuthorizeRequest {
+    #[serde(default)]
+    pub response_type: Option<String>,
     pub client_id: String,
     pub redirect_uri: String,
     /// Optional and never trusted: if present it must match the
@@ -96,6 +108,7 @@ pub struct AuthorizeResponse {
 #[derive(Debug, Deserialize)]
 pub struct TokenRequest {
     pub grant_type: String,
+    #[serde(default)]
     pub client_id: String,
     pub client_secret: Option<String>,
     pub code: Option<String>,
@@ -115,9 +128,14 @@ pub struct TokenResponse {
     pub id_token: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Default)]
 pub struct RevokeRequest {
+    #[serde(default)]
     pub token: String,
+    #[serde(default)]
+    pub client_id: Option<String>,
+    #[serde(default)]
+    pub client_secret: Option<String>,
 }
 
 pub async fn openid_configuration(State(state): State<AppState>) -> Json<serde_json::Value> {
@@ -184,6 +202,114 @@ pub async fn authorize(
     State(state): State<AppState>,
     Json(payload): Json<AuthorizeRequest>,
 ) -> ApiResult<Json<AuthorizeResponse>> {
+    let issued = issue_auth_code(&identity, &state, payload).await?;
+    Ok(Json(issued))
+}
+
+/// Browser authorization flow: `GET /oauth2/authorize?...`.
+/// Unauthenticated browsers are sent to the panel login with a `next`
+/// return path; authenticated ones are redirected to the client's
+/// registered redirect URI with `code`/`state` or an error.
+pub async fn authorize_get(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(payload): Query<AuthorizeRequest>,
+) -> Response {
+    let identity = match extract_cookie(&headers, SESSION_COOKIE_NAME) {
+        Some(token) => resolve_identity_for_token(&state, Some(token), None)
+            .await
+            .ok(),
+        None => None,
+    };
+    let Some(identity) = identity else {
+        // Rebuild the authorize URL as the post-login return path.
+        let mut query = vec![
+            format!("response_type={}", payload.response_type.as_deref().unwrap_or("code")),
+            format!("client_id={}", percent_encode(&payload.client_id)),
+            format!("redirect_uri={}", percent_encode(&payload.redirect_uri)),
+            format!("scope={}", percent_encode(&payload.scope)),
+        ];
+        if let Some(challenge) = &payload.code_challenge {
+            query.push(format!("code_challenge={}", percent_encode(challenge)));
+        }
+        if let Some(method) = &payload.code_challenge_method {
+            query.push(format!("code_challenge_method={}", percent_encode(method)));
+        }
+        if let Some(nonce) = &payload.nonce {
+            query.push(format!("nonce={}", percent_encode(nonce)));
+        }
+        if let Some(state_param) = &payload.state {
+            query.push(format!("state={}", percent_encode(state_param)));
+        }
+        let next = format!("/oauth2/authorize?{}", query.join("&"));
+        return Redirect::to(&format!("/login?next={}", percent_encode(&next)))
+            .into_response();
+    };
+    let redirect_uri = payload.redirect_uri.clone();
+    let state_param = payload.state.clone();
+    // Only redirect errors to a redirect_uri registered for the client;
+    // anything else gets a plain error page (open-redirect guard).
+    let registered = state
+        .repo
+        .get_oauth2_client(&payload.client_id)
+        .await
+        .ok()
+        .flatten()
+        .filter(|c| c.active)
+        .is_some_and(|c| c.redirect_uris.contains(&redirect_uri));
+    match issue_auth_code(&identity, &state, payload).await {
+        Ok(issued) => {
+            let sep = if redirect_uri.contains('?') { "&" } else { "?" };
+            let mut target = format!("{redirect_uri}{sep}code={}", percent_encode(&issued.code));
+            if let Some(state_param) = state_param {
+                target.push_str(&format!("&state={}", percent_encode(&state_param)));
+            }
+            Redirect::to(&target).into_response()
+        }
+        Err(err) => {
+            if registered {
+                let sep = if redirect_uri.contains('?') { "&" } else { "?" };
+                let mut target = format!(
+                    "{redirect_uri}{sep}error=access_denied&error_description={}",
+                    percent_encode(&err.0.to_string())
+                );
+                if let Some(state_param) = state_param {
+                    target.push_str(&format!("&state={}", percent_encode(&state_param)));
+                }
+                Redirect::to(&target).into_response()
+            } else {
+                err.into_response()
+            }
+        }
+    }
+}
+
+fn percent_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+async fn issue_auth_code(
+    identity: &AuthenticatedIdentity,
+    state: &AppState,
+    payload: AuthorizeRequest,
+) -> ApiResult<AuthorizeResponse> {
+    if let Some(response_type) = payload.response_type.as_deref() {
+        if response_type != "code" {
+            return Err(MailoxError::Validation(format!(
+                "unsupported response_type '{response_type}' (only 'code')"
+            ))
+            .into());
+        }
+    }
     if identity.is_impersonated() {
         return Err(MailoxError::Forbidden(
             "OAuth2 grants cannot be authorized while viewing as a mailbox; return to admin first"
@@ -245,7 +371,7 @@ pub async fn authorize(
         .save_oauth2_auth_code(OAuth2AuthCode {
             code_hash: hash_token(&code),
             client_id: payload.client_id,
-            username: identity.username,
+            username: identity.username.clone(),
             redirect_uri: payload.redirect_uri.clone(),
             scope: scopes.join(" "),
             code_challenge: payload.code_challenge,
@@ -254,17 +380,35 @@ pub async fn authorize(
             expires_at: Utc::now() + Duration::minutes(5),
         })
         .await?;
-    Ok(Json(AuthorizeResponse {
+    Ok(AuthorizeResponse {
         code,
         redirect_uri: payload.redirect_uri,
         state: payload.state,
-    }))
+    })
 }
 
 pub async fn token(
     State(state): State<AppState>,
-    Json(payload): Json<TokenRequest>,
+    headers: HeaderMap,
+    body: Bytes,
 ) -> ApiResult<Json<TokenResponse>> {
+    let mut payload = parse_token_request(&headers, &body)?;
+    // client_secret_basic: Authorization: Basic base64(client_id:secret)
+    if let Some((basic_id, basic_secret)) = basic_client_auth(&headers) {
+        if payload.client_id.is_empty() {
+            payload.client_id = basic_id;
+        } else if payload.client_id != basic_id {
+            return Err(
+                MailoxError::Unauthorized("client_id does not match Basic auth".into()).into(),
+            );
+        }
+        if payload.client_secret.is_none() {
+            payload.client_secret = Some(basic_secret);
+        }
+    }
+    if payload.client_id.is_empty() {
+        return Err(MailoxError::Validation("client_id required".into()).into());
+    }
     let client = state
         .repo
         .get_oauth2_client(&payload.client_id)
@@ -352,6 +496,19 @@ pub async fn token(
                 )
                 .into());
             }
+            if existing.created_at
+                + Duration::days(state.config.oauth2.refresh_token_ttl_days.max(1))
+                < Utc::now()
+            {
+                return Err(MailoxError::Unauthorized("refresh_token expired".into()).into());
+            }
+            // Rotation: the presented refresh token dies here; the
+            // response carries its replacement. Reuse of a rotated
+            // token therefore fails like a revoked one.
+            let _ = state
+                .repo
+                .revoke_oauth2_token_by_hash(&hash_token(raw_rt))
+                .await;
             (existing.username, existing.scope, None)
         }
         other => {
@@ -363,7 +520,7 @@ pub async fn token(
 
     let access_token = random_token();
     let refresh_token = random_token();
-    let ttl = 3600i64;
+    let ttl = state.config.oauth2.access_token_ttl_secs.max(60);
     state
         .repo
         .save_oauth2_token(OAuth2Token {
@@ -421,20 +578,122 @@ pub async fn userinfo(
         .filter(|t| !t.revoked && t.expires_at > Utc::now())
         .ok_or_else(|| MailoxError::Unauthorized("invalid or expired access token".into()))?;
 
-    Ok(Json(serde_json::json!({
+    let scopes: Vec<&str> = token.scope.split_whitespace().collect();
+    let mut claims = serde_json::json!({
         "sub": token.username,
-        "email": token.username,
         "scope": token.scope,
-    })))
+    });
+    if scopes.contains(&"email") && token.username.contains('@') {
+        claims["email"] = serde_json::json!(token.username);
+        claims["email_verified"] = serde_json::json!(true);
+    }
+    if scopes.contains(&"profile") {
+        claims["preferred_username"] = serde_json::json!(token.username);
+        if let Ok(Some(mailbox)) = state.repo.get_mailbox(&token.username).await {
+            if !mailbox.display_name.is_empty() {
+                claims["name"] = serde_json::json!(mailbox.display_name);
+            }
+        }
+    }
+    Ok(Json(claims))
 }
 
 pub async fn revoke(
     State(state): State<AppState>,
-    Json(payload): Json<RevokeRequest>,
+    headers: HeaderMap,
+    body: Bytes,
 ) -> ApiResult<StatusCode> {
-    let _ = state
-        .repo
-        .revoke_oauth2_token_by_hash(&hash_token(&payload.token))
-        .await?;
+    let mut payload: RevokeRequest = if is_json(&headers) {
+        serde_json::from_slice(&body)
+            .map_err(|e| MailoxError::Validation(format!("invalid JSON body: {e}")))?
+    } else {
+        let mut req = RevokeRequest::default();
+        for (key, value) in parse_form_body(&body) {
+            match key.as_str() {
+                "token" => req.token = value,
+                "client_id" => req.client_id = Some(value),
+                "client_secret" => req.client_secret = Some(value),
+                _ => {}
+            }
+        }
+        req
+    };
+    if let Some((basic_id, basic_secret)) = basic_client_auth(&headers) {
+        payload.client_id.get_or_insert(basic_id);
+        payload.client_secret.get_or_insert(basic_secret);
+    }
+    // RFC 7009: confidential clients authenticate; unknown tokens still
+    // return 200 so revocation cannot be used as a token oracle.
+    if let Some(client_id) = payload.client_id.as_deref() {
+        if let Ok(Some(client)) = state.repo.get_oauth2_client(client_id).await {
+            if !client.client_secret_hash.trim().is_empty() {
+                let secret = payload.client_secret.as_deref().unwrap_or_default();
+                if !constant_time_eq(
+                    hash_token(secret).as_bytes(),
+                    client.client_secret_hash.as_bytes(),
+                ) {
+                    return Err(MailoxError::Unauthorized("invalid client_secret".into()).into());
+                }
+            }
+        }
+    }
+    if !payload.token.is_empty() {
+        let _ = state
+            .repo
+            .revoke_oauth2_token_by_hash(&hash_token(&payload.token))
+            .await?;
+    }
     Ok(StatusCode::OK)
+}
+
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("application/json"))
+}
+
+fn parse_token_request(headers: &HeaderMap, body: &[u8]) -> ApiResult<TokenRequest> {
+    if is_json(headers) {
+        return serde_json::from_slice(body)
+            .map_err(|e| MailoxError::Validation(format!("invalid JSON body: {e}")).into());
+    }
+    let mut req = TokenRequest {
+        grant_type: String::new(),
+        client_id: String::new(),
+        client_secret: None,
+        code: None,
+        redirect_uri: None,
+        code_verifier: None,
+        refresh_token: None,
+    };
+    for (key, value) in parse_form_body(body) {
+        match key.as_str() {
+            "grant_type" => req.grant_type = value,
+            "client_id" => req.client_id = value,
+            "client_secret" => req.client_secret = Some(value),
+            "code" => req.code = Some(value),
+            "redirect_uri" => req.redirect_uri = Some(value),
+            "code_verifier" => req.code_verifier = Some(value),
+            "refresh_token" => req.refresh_token = Some(value),
+            _ => {}
+        }
+    }
+    if req.grant_type.is_empty() {
+        return Err(MailoxError::Validation("grant_type required".into()).into());
+    }
+    Ok(req)
+}
+
+/// Decode `Authorization: Basic base64(client_id:client_secret)`.
+fn basic_client_auth(headers: &HeaderMap) -> Option<(String, String)> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let raw = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())?;
+    let encoded = raw.strip_prefix("Basic ").or_else(|| raw.strip_prefix("basic "))?;
+    let decoded = STANDARD.decode(encoded.trim()).ok()?;
+    let text = String::from_utf8(decoded).ok()?;
+    let (id, secret) = text.split_once(':')?;
+    Some((id.to_string(), secret.to_string()))
 }

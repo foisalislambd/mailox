@@ -170,6 +170,7 @@ mod tests {
             window_secs: 60,
             ban_duration_secs: 300,
             whitelist_cidrs: vec!["127.0.0.1/32".into()],
+            ..GuardConfig::default()
         };
         let guard = BruteForceGuard::new(cfg, Arc::new(InMemoryGuardStore::new())).unwrap();
 

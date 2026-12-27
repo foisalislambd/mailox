@@ -712,6 +712,164 @@ pub struct ServiceHealth {
     pub checked_at: DateTime<Utc>,
 }
 
+
+/// Per-mailbox (or per-domain, when `scope` is a domain) spam settings
+/// consumed by mxshield. `None` fields inherit: mailbox -> domain ->
+/// server defaults (`engines.spam`). The effective contract exported to
+/// the engines is documented in `docs/ENGINE-CONTRACT-SPAM-ROUTING.md`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpamSettings {
+    /// Mailbox address (`user@domain`) or bare domain.
+    pub scope: String,
+    /// Score at/above which mail is rejected (SMTP 5xx).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reject_threshold: Option<f32>,
+    /// Score at/above which mail is quarantined instead of delivered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quarantine_threshold: Option<f32>,
+    /// Score at/above which spam headers are added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub add_header_threshold: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub greylist_enabled: Option<bool>,
+    /// Train Bayes on this mailbox's Junk/INBOX moves (mxshield).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bayes_autolearn: Option<bool>,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl SpamSettings {
+    /// Validate threshold ordering (add-header <= quarantine <= reject)
+    /// for whichever fields are set, and sane score bounds.
+    pub fn validate(&self) -> crate::core::Result<()> {
+        for (name, value) in [
+            ("reject_threshold", self.reject_threshold),
+            ("quarantine_threshold", self.quarantine_threshold),
+            ("add_header_threshold", self.add_header_threshold),
+        ] {
+            if let Some(v) = value {
+                if !v.is_finite() || !(-100.0..=1000.0).contains(&v) {
+                    return Err(crate::core::MailoxError::Validation(format!(
+                        "{name} must be a finite score between -100 and 1000"
+                    )));
+                }
+            }
+        }
+        let ordered = [
+            self.add_header_threshold,
+            self.quarantine_threshold,
+            self.reject_threshold,
+        ];
+        let set: Vec<f32> = ordered.into_iter().flatten().collect();
+        if set.windows(2).any(|w| w[0] > w[1]) {
+            return Err(crate::core::MailoxError::Validation(
+                "spam thresholds must satisfy add_header <= quarantine <= reject".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// A reusable mailbox template (Mailcow mailbox-template parity):
+/// quota, spam settings, sieve filters, forwarding and vacation
+/// defaults applied when a mailbox is created from the template.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MailboxTemplate {
+    pub id: Uuid,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// 0 = inherit the domain default quota.
+    #[serde(default)]
+    pub quota_bytes: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spam: Option<TemplateSpamSettings>,
+    #[serde(default)]
+    pub sieve_filters: Vec<CreateSieveFilter>,
+    #[serde(default)]
+    pub forwarding_goto: Vec<String>,
+    #[serde(default)]
+    pub forwarding_keep_copy: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vacation: Option<UpsertVacation>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Spam defaults carried by a [`MailboxTemplate`] (no scope/timestamps).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TemplateSpamSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reject_threshold: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quarantine_threshold: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub add_header_threshold: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub greylist_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bayes_autolearn: Option<bool>,
+}
+
+/// Lifecycle of an IMAP sync job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncJobStatus {
+    Idle,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+/// An imapsync-style migration job: copy mail from a source IMAP
+/// account into a local mailbox. The source password is stored only
+/// encrypted (see `sync.secret`); the API never returns it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncJob {
+    pub id: Uuid,
+    /// Local destination mailbox.
+    pub mailbox: String,
+    pub source_host: String,
+    pub source_port: u16,
+    /// Implicit TLS (993-style) to the source.
+    pub source_tls: bool,
+    pub source_username: String,
+    /// Encrypted source password (never serialized to the API).
+    #[serde(skip_serializing, default)]
+    pub source_password_encrypted: Option<String>,
+    /// Whether a stored (encrypted) source password exists.
+    #[serde(default)]
+    pub has_stored_password: bool,
+    /// Encrypted destination mailbox password (never serialized).
+    /// Destination IMAP login needs the mailbox password (or an app
+    /// password); mailox never stores it in plaintext.
+    #[serde(skip_serializing, default)]
+    pub dest_password_encrypted: Option<String>,
+    #[serde(default)]
+    pub has_stored_dest_password: bool,
+    /// Folder names to skip (exact match, e.g. `Trash`, `Spam`).
+    #[serde(default)]
+    pub exclude_folders: Vec<String>,
+    /// Prefix prepended to imported folder names ("" = same names;
+    /// INBOX always maps to INBOX).
+    #[serde(default)]
+    pub dest_folder_prefix: String,
+    pub status: SyncJobStatus,
+    #[serde(default)]
+    pub last_run_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    pub folders_synced: u64,
+    #[serde(default)]
+    pub messages_copied: u64,
+    #[serde(default)]
+    pub messages_skipped: u64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
 /// Validate a domain name in lowercase ASCII form.
 pub fn validate_domain_name(domain: &str) -> crate::core::Result<String> {
     let normalized = domain.trim().to_ascii_lowercase();

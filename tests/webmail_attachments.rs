@@ -177,6 +177,8 @@ fn test_state(dovecrate_url: &str, live: bool) -> AppState {
         watchdog,
         metrics,
         autodiscover: AutodiscoverConfig::default(),
+        pending_oidc: Arc::new(RwLock::new(HashMap::new())),
+        sync_cancels: Arc::new(RwLock::new(HashMap::new())),
     }
 }
 

@@ -13,7 +13,9 @@ Mailox is a Rust mail suite: a control plane with an admin panel and webmail, pl
 | [Webmail, calendar, contacts](webmail-calendar-contacts.md) | Webmail, CalDAV/CardDAV, app passwords |
 | [Administration](administration.md) | Domains, mailboxes, aliases, sieve, vacation, forwarding, quarantine, queue, logs |
 | [Anti-spam](antispam.md) | mxshield scoring, Bayes learning, greylisting, ClamAV, quarantine |
-| [Security](security.md) | Admin accounts, TOTP, WebAuthn, app passwords, fail2ban, TLS, secrets |
+| [Security](security.md) | Admin accounts, TOTP, WebAuthn, app passwords, fail2ban + nftables firewall bans, log viewer, TLS, secrets |
+| [Identity](identity.md) | OAuth2/OIDC provider, external LDAP/AD + OIDC (Keycloak) login |
+| [Engine contract: spam + routing](ENGINE-CONTRACT-SPAM-ROUTING.md) | Per-user spam settings and routing maps contract for mxshield/mxwire |
 | [Backup and restore](backup-restore.md) | Verified backups, encryption, restore, retention |
 | [Upgrading](upgrading.md) | Update script, version pinning, rollback |
 | [Troubleshooting](troubleshooting.md) | Common errors and how to diagnose them |

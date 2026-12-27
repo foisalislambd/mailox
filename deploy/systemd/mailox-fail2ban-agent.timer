@@ -1,0 +1,11 @@
+[Unit]
+Description=Sync mailox fail2ban bans to nftables every 30 seconds
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=5s
+Unit=mailox-fail2ban-agent.service
+
+[Install]
+WantedBy=timers.target
