@@ -679,12 +679,14 @@ mod tests {
         };
         let report = create_backup_archive_with_options(&archive, &snapshot(), &options)
             .expect("backup must succeed despite one unreadable file");
-        assert!(report.manifest.files_sha256.contains_key("config/good.toml"));
+        assert!(report
+            .manifest
+            .files_sha256
+            .contains_key("config/good.toml"));
         assert!(!report
             .manifest
             .files_sha256
             .contains_key("config/root-owned.bak"));
         let _ = fs::set_permissions(&bad, fs::Permissions::from_mode(0o600));
     }
-
 }
