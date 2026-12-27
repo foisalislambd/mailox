@@ -20,6 +20,7 @@ async fn live_valkey_bruteforce_guard_and_ratelimit() {
         window_secs: 60,
         ban_duration_secs: 120,
         whitelist_cidrs: vec!["127.0.0.1/32".into()],
+        ..GuardConfig::default()
     };
     let guard = BruteForceGuard::new(cfg, store).unwrap();
     guard.ping().await.unwrap();
