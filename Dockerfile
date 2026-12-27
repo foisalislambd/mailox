@@ -26,7 +26,7 @@ FROM debian:bookworm-slim AS runtime
 LABEL org.opencontainers.image.title="mailox" \
       org.opencontainers.image.description="Mailox unified Rust mail control plane, Admin API/UI, JMAP/DAV Webmail, ACME TLS, and Watchdog" \
       org.opencontainers.image.source="https://github.com/foisalislambd/mailox" \
-      org.opencontainers.image.licenses="MIT OR Apache-2.0"
+      org.opencontainers.image.licenses="Apache-2.0"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl tini \

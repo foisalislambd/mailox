@@ -496,15 +496,31 @@ fn collect_dir_files(
     prefix: &str,
     out: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<()> {
-    let read_dir = fs::read_dir(dir)
-        .map_err(|e| MailoxError::Internal(format!("failed to read '{}': {e}", dir.display())))?;
+    let read_dir = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) => {
+            // One unreadable directory (e.g. a root-owned leftover in the
+            // config tree) must not fail the whole scheduled backup.
+            tracing::warn!(path = %dir.display(), error = %e, "backup: skipping unreadable directory");
+            return Ok(());
+        }
+    };
     for entry_res in read_dir {
-        let entry =
-            entry_res.map_err(|e| MailoxError::Internal(format!("failed to iterate dir: {e}")))?;
+        let entry = match entry_res {
+            Ok(e) => e,
+            Err(e) => {
+                tracing::warn!(dir = %dir.display(), error = %e, "backup: skipping unreadable directory entry");
+                continue;
+            }
+        };
         let path = entry.path();
-        let file_type = entry
-            .file_type()
-            .map_err(|e| MailoxError::Internal(format!("failed to stat file: {e}")))?;
+        let file_type = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "backup: skipping unstatable entry");
+                continue;
+            }
+        };
         if file_type.is_symlink() {
             // Never follow symlinks out of a backed-up tree.
             continue;
@@ -516,9 +532,14 @@ fn collect_dir_files(
                 .strip_prefix(root)
                 .map_err(|e| MailoxError::Internal(format!("strip_prefix failed: {e}")))?;
             let key = format!("{prefix}/{}", rel.to_string_lossy());
-            let bytes = fs::read(&path)
-                .map_err(|e| MailoxError::Internal(format!("failed to read file: {e}")))?;
-            out.insert(key, bytes);
+            match fs::read(&path) {
+                Ok(bytes) => {
+                    out.insert(key, bytes);
+                }
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "backup: skipping unreadable file");
+                }
+            }
         }
     }
     Ok(())
@@ -636,5 +657,36 @@ mod tests {
         assert_eq!(deleted, 3);
         assert!(tmp.path().join("unrelated.txt").exists());
         assert_eq!(prune_old_backups(tmp.path(), 0).expect("disabled"), 0);
+    }
+    #[test]
+    fn backup_skips_unreadable_files_instead_of_failing() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let src = tmp.path().join("config_src");
+        fs::create_dir_all(&src).expect("mkdir");
+        fs::write(src.join("good.toml"), b"CFG").expect("write good");
+        let bad = src.join("root-owned.bak");
+        fs::write(&bad, b"SECRET").expect("write bad");
+        fs::set_permissions(&bad, fs::Permissions::from_mode(0o000)).expect("chmod");
+        if fs::read(&bad).is_ok() {
+            // Running as root: permission bits do not block reads.
+            return;
+        }
+        let archive = tmp.path().join("mailox-backup-skip.tar.gz");
+        let options = BackupOptions {
+            extra_dirs: vec![("config".into(), src)],
+            passphrase: None,
+        };
+        let report = create_backup_archive_with_options(&archive, &snapshot(), &options)
+            .expect("backup must succeed despite one unreadable file");
+        assert!(report
+            .manifest
+            .files_sha256
+            .contains_key("config/good.toml"));
+        assert!(!report
+            .manifest
+            .files_sha256
+            .contains_key("config/root-owned.bak"));
+        let _ = fs::set_permissions(&bad, fs::Permissions::from_mode(0o600));
     }
 }
