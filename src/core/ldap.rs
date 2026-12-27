@@ -627,7 +627,7 @@ mod tests {
 
     #[test]
     fn filter_encoding_and_escaping() {
-        assert_eq!(escape_filter_value("a*b(c)\\d"), "a\\2ab\\28c\\5cd");
+        assert_eq!(escape_filter_value("a*b(c)\\d"), "a\\2ab\\28c\\29\\5cd");
         assert_eq!(escape_dn_value("a,b=c"), "a\\,b\\=c");
         let enc = encode_filter("(|(mail=a@b.c)(uid=a))").expect("filter");
         let (elem, _) = decode_one(&enc).expect("decode");
