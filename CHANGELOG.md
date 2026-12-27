@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.27 — mailbox create 502 fix (idempotent INBOX provisioning)
+
+- Creating a mailbox failed live with 502: dovecrate auto-creates
+  INBOX at account provisioning, then mailox re-created it over JMAP
+  and treated the duplicate as fatal. Duplicate-folder responses
+  (`alreadyExists`, and legacy `invalidArguments` + "already exists")
+  are now idempotent success. dovecrate 0.2.8 reports the correct
+  JMAP SetError type.
+
 ## 0.2.26 — UI cleanup: duplicates removed, only the new design
 
 - Dashboard: duplicate "Dashboard" heading, DNS-attention pill and
