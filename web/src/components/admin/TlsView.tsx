@@ -5,6 +5,7 @@ import { Lock, Plus, RefreshCw, Trash2,
 import { mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { TlsPolicyMode } from "../../types/api";
+import { useConfirm } from "../shared";
 
 const POLICY_MODES: TlsPolicyMode[] = [
   "none",
@@ -39,6 +40,7 @@ function InfoTip({ text, label = "More info", end = false }: { text: string; lab
 }
 
 export function TlsView({ store }: { store: MailoxStore }) {
+  const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   const [loadedDomains, setLoadedDomains] = useState<string[] | null>(null);
   const [destination, setDestination] = useState("");
@@ -92,7 +94,7 @@ export function TlsView({ store }: { store: MailoxStore }) {
   };
 
   const handleDeletePolicy = async (id: string, dest: string) => {
-    if (!window.confirm(`Delete TLS policy for ${dest}?`)) return;
+    if (!(await confirm({ title: `Delete TLS policy for ${dest}?`, confirmLabel: "Delete", danger: true }))) return;
     try {
       await mailoxApi.deleteTlsPolicy(id);
       store.setTlsPolicies((prev) => prev.filter((p) => p.id !== id));
@@ -174,7 +176,7 @@ export function TlsView({ store }: { store: MailoxStore }) {
           </thead>
           <tbody>
             {store.tlsPolicies.length === 0 ? (
-              <tr><td colSpan={5} className="py-10 text-center text-xs text-[var(--text-muted)]">No TLS policies yet.</td></tr>
+              <tr><td colSpan={5} className="py-6 text-center text-xs text-[var(--text-muted)]">No TLS policies yet.</td></tr>
             ) : (
               store.tlsPolicies.map((p) => (
                 <tr key={p.id}>

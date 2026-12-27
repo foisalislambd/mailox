@@ -15,6 +15,7 @@ import {
 } from "../../lib/adminEasy";
 import { ClientSetupPanel, EmptyState, FieldError, PasswordField, ShareSummary } from "./AdminEasy";
 import { MailboxFeatures } from "./MailboxFeatures";
+import { useConfirm } from "../shared";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -38,6 +39,7 @@ function InfoTip({ text, label = "More info" }: { text: string; label?: string }
 }
 
 export function MailboxesView({ store }: { store: MailoxStore }) {
+  const confirm = useConfirm();
   const [search, setSearch] = useState("");
   const [domainFilter, setDomainFilter] = useState("all");
   const [inspectedName, setInspectedName] = useState<string | null>(null);
@@ -140,7 +142,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
   };
 
   const handleDelete = async (username: string) => {
-    if (!window.confirm(`Delete mailbox ${username}? Its mail will no longer be accessible.`)) return;
+    if (!(await confirm({ title: `Delete mailbox ${username}?`, message: "Its mail will no longer be accessible.", confirmLabel: "Delete", danger: true }))) return;
     try {
       await mailoxApi.deleteMailbox(username);
       store.setMailboxes((prev) => prev.filter((m) => m.username !== username));
@@ -154,7 +156,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
 
   const handleLoginAs = async (username: string) => {
     if (impersonating) return;
-    if (!window.confirm(`Open webmail as ${username}? You can return to admin from the banner there.`)) return;
+    if (!(await confirm({ title: `Open webmail as ${username}?`, message: "You can return to admin from the banner there.", confirmLabel: "Open webmail" }))) return;
     setImpersonating(username);
     try {
       await impersonateMailbox(username);
@@ -201,7 +203,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
 
   const bulkDelete = async () => {
     if (selectedList.length === 0 || bulkBusy) return;
-    if (!window.confirm(`Delete ${selectedList.length} mailbox${selectedList.length === 1 ? "" : "es"}? Their mail will no longer be accessible.\n\n${selectedList.join("\n")}`)) return;
+    if (!(await confirm({ title: `Delete ${selectedList.length} mailbox${selectedList.length === 1 ? "" : "es"}?`, message: `Their mail will no longer be accessible: ${selectedList.join(", ")}`, confirmLabel: "Delete", danger: true }))) return;
     setBulkBusy(true);
     const done: string[] = [];
     const failed: string[] = [];
@@ -255,7 +257,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
   };
 
   const handleRevokeAppPassword = async (id: string, label: string) => {
-    if (!window.confirm(`Revoke app password “${label}”? Clients using it will stop working.`)) return;
+    if (!(await confirm({ title: `Revoke app password “${label}”?`, message: "Clients using it will stop working.", confirmLabel: "Revoke", danger: true }))) return;
     try {
       await mailoxApi.deleteAppPassword(id);
       store.setAppPasswords((prev) => prev.filter((ap) => ap.id !== id));

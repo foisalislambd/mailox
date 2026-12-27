@@ -5,6 +5,7 @@ import { Pause, Play, RefreshCw, RotateCcw, Search, Trash2, X,
 import { mailoxApi } from "../../lib/api";
 import { formatBytes, formatShortTime } from "../../lib/format";
 import type { MailoxStore } from "../../lib/useMailoxData";
+import { useConfirm } from "../shared";
 
 type QueueTab = "all" | "active" | "deferred" | "hold";
 
@@ -30,6 +31,7 @@ function InfoTip({ text, label = "More info", end = false }: { text: string; lab
 }
 
 export function QueueView({ store }: { store: MailoxStore }) {
+  const confirm = useConfirm();
   const [tab, setTab] = useState<QueueTab>("all");
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
@@ -50,7 +52,7 @@ export function QueueView({ store }: { store: MailoxStore }) {
 
   const handleFlush = async () => {
     if (busy) return;
-    if (!window.confirm("Flush the queue? Every non-held message is retried now.")) return;
+    if (!(await confirm({ title: "Flush the queue?", message: "Every non-held message is retried now.", confirmLabel: "Flush" }))) return;
     setBusy(true);
     try {
       const res = await mailoxApi.flushMailQueue();
@@ -110,7 +112,7 @@ export function QueueView({ store }: { store: MailoxStore }) {
 
   const handleDelete = async (id: string) => {
     if (rowBusy) return;
-    if (!window.confirm(`Delete queued message ${id}? It will not be delivered.`)) return;
+    if (!(await confirm({ title: `Delete queued message ${id}?`, message: "It will not be delivered.", confirmLabel: "Delete", danger: true }))) return;
     setRowBusy(id);
     try {
       await mailoxApi.deleteMailQueueItem(id);
@@ -184,7 +186,7 @@ export function QueueView({ store }: { store: MailoxStore }) {
 
       <div className="mx-card overflow-hidden">
         {filtered.length === 0 ? (
-          <div className="py-10 text-center text-xs text-[var(--text-muted)]">
+          <div className="py-6 text-center text-xs text-[var(--text-muted)]">
             {store.mailq.length === 0
               ? "Queue is empty."
               : search

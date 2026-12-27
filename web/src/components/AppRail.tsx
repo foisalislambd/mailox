@@ -12,7 +12,6 @@ import {
   Keyboard,
   Layers,
   LayoutDashboard,
-  ListChecks,
   Lock,
   LogOut,
   Mail,
@@ -41,22 +40,20 @@ interface AppRailProps {
   unreadCount: number;
   quarantineCount: number;
   /** Messages waiting in the mail queue (admin badge). */
-  queueCount?: number;
-  /** Admin setup checklist progress; null/complete hides the setup card. */
-  setupProgress?: { done: number; total: number } | null;
+  queueCount: number;
   dark: boolean;
   onToggleDark: () => void;
   onOpenPalette: () => void;
-  onOpenShortcuts?: () => void;
+  onOpenShortcuts: () => void;
   currentUser: CurrentUser | null;
   onSignOut: () => void;
   onApiKeySaved: () => void;
-  /** Desktop sidebar hidden (design ".mini"); controlled by App when given. */
-  collapsed?: boolean;
-  onToggleCollapsed?: () => void;
-  /** Mobile drawer; controlled by App so the admin header can open it too. */
-  mobileNavOpen?: boolean;
-  onMobileNavOpenChange?: (open: boolean) => void;
+  /** Desktop sidebar hidden; owned by App (admin header toggles it too). */
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
+  /** Mobile drawer; owned by App so the admin header can open it too. */
+  mobileNavOpen: boolean;
+  onMobileNavOpenChange: (open: boolean) => void;
 }
 
 interface NavItem {
@@ -69,19 +66,17 @@ interface NavItem {
 }
 
 /**
- * Unified app shell navigation (supplied aligned design): one 234px sidebar
- * on md+ (logo, grouped nav, setup card, profile footer), a bottom nav plus
- * a drawer with the full sidebar on mobile. Admins see the mail-server and
- * system groups; mailbox users — including an admin impersonating one — see
- * only the Workspace group.
+ * Unified app shell navigation: one 234px sidebar on md+ (logo, grouped
+ * nav, profile footer), a bottom nav plus a drawer with the full sidebar
+ * on mobile. Admins see the mail-server and system groups; mailbox users
+ * — including an admin impersonating one — see only the Workspace group.
  */
 export function AppRail({
   currentPath,
   onNavigate,
   unreadCount,
   quarantineCount,
-  queueCount = 0,
-  setupProgress = null,
+  queueCount,
   dark,
   onToggleDark,
   onOpenPalette,
@@ -89,31 +84,21 @@ export function AppRail({
   currentUser,
   onSignOut,
   onApiKeySaved,
-  collapsed: collapsedProp,
+  collapsed,
   onToggleCollapsed,
-  mobileNavOpen: mobileNavOpenProp,
+  mobileNavOpen: drawerOpen,
   onMobileNavOpenChange,
 }: AppRailProps) {
   const confirm = useConfirm();
   const [accountOpen, setAccountOpen] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState(getStoredApiKey());
-  const [collapsedState, setCollapsedState] = useState(false);
-  const [drawerState, setDrawerState] = useState(false);
   const accountTriggerRef = useRef<HTMLElement | null>(null);
   const accountPanelRef = useRef<HTMLDivElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
   const drawerTriggerRef = useRef<HTMLElement | null>(null);
 
-  const collapsed = collapsedProp ?? collapsedState;
-  const drawerOpen = mobileNavOpenProp ?? drawerState;
-  const toggleCollapsed = () => {
-    if (onToggleCollapsed) onToggleCollapsed();
-    else setCollapsedState((v) => !v);
-  };
-  const setDrawerOpen = (open: boolean) => {
-    if (onMobileNavOpenChange) onMobileNavOpenChange(open);
-    else setDrawerState(open);
-  };
+  const toggleCollapsed = onToggleCollapsed;
+  const setDrawerOpen = onMobileNavOpenChange;
   const closeDrawer = (restoreFocus: boolean) => {
     setDrawerOpen(false);
     if (restoreFocus) drawerTriggerRef.current?.focus();
@@ -206,9 +191,6 @@ export function AppRail({
       ? (currentUser.role ?? "admin").replace(/_/g, " ")
       : "mailbox user"
     : "";
-  const showSetup =
-    showAdmin && setupProgress !== null && setupProgress.done < setupProgress.total;
-
   const isActive = (path: string) =>
     currentPath === path || currentPath.startsWith(`${path}/`);
 
@@ -376,40 +358,6 @@ export function AppRail({
         ))}
       </nav>
 
-      {/* Setup card (admin, until the checklist is complete) */}
-      {showSetup && setupProgress && (
-        <button
-          type="button"
-          onClick={() => go("/admin/overview?setup=1", inDrawer)}
-          aria-label={`Finish setup, ${setupProgress.done} of ${setupProgress.total} done`}
-          className="mx-4 mb-[18px] shrink-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5 text-left text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-canvas)]"
-        >
-          <span className="flex items-center gap-2">
-            <ListChecks className="h-[18px] w-[18px] shrink-0 text-[var(--accent-text)]" aria-hidden="true" />
-            <span aria-hidden="true">Finish setup</span>
-            <span aria-hidden="true" className="ml-auto text-xs text-[var(--text-muted)] tabular-nums">
-              {setupProgress.done}/{setupProgress.total}
-            </span>
-          </span>
-          <span
-            role="progressbar"
-            aria-label="Setup progress"
-            aria-valuemin={0}
-            aria-valuemax={setupProgress.total}
-            aria-valuenow={setupProgress.done}
-            className="mt-3 block h-[5px] overflow-hidden rounded-full bg-[var(--bg-hover)]"
-          >
-            <span
-              aria-hidden="true"
-              className="block h-full rounded-full bg-[var(--accent)]"
-              style={{
-                width: `${Math.round((setupProgress.done / setupProgress.total) * 100)}%`,
-              }}
-            />
-          </span>
-        </button>
-      )}
-
       {/* Profile footer */}
       <button
         type="button"
@@ -453,39 +401,22 @@ export function AppRail({
     </>
   );
 
-  const bottomItems: NavItem[] = showAdmin
-    ? [
-        { label: "Dashboard", path: "/admin/overview", icon: LayoutDashboard },
-        { label: "Mailboxes", path: "/admin/mailboxes", icon: Mailbox },
-        {
-          label: "Webmail",
-          path: "/webmail",
-          icon: Mail,
-          badge: unreadCount,
-          badgeNoun: "unread",
-          badgeTone: "accent",
-        },
-        { label: "Calendar", path: "/calendar", icon: CalendarDays },
-      ]
-    : [
-        {
-          label: "Webmail",
-          path: "/webmail",
-          icon: Mail,
-          badge: unreadCount,
-          badgeNoun: "unread",
-          badgeTone: "accent",
-        },
-        { label: "Calendar", path: "/calendar", icon: CalendarDays },
-        { label: "Contacts", path: "/contacts", icon: ContactRound },
-      ];
+  // Bottom nav reuses the sidebar items (same labels/icons/badges).
+  const navByPath = new Map(groups.flatMap((g) => g.items).map((i) => [i.path, i]));
+  const bottomItems = (
+    showAdmin
+      ? ["/admin/overview", "/admin/mailboxes", "/webmail", "/calendar"]
+      : ["/webmail", "/calendar", "/contacts"]
+  )
+    .map((path) => navByPath.get(path))
+    .filter((i): i is NavItem => i !== undefined);
 
   const popoverRow =
     "mt-1 flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 text-[13px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]";
 
   return (
     <>
-      {/* Desktop sidebar (hidden entirely when collapsed, design ".mini") */}
+      {/* Desktop sidebar (hidden entirely when collapsed) */}
       <aside
         aria-label="Main navigation"
         className={`mx-no-print w-[208px] shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] select-none min-[1220px]:w-[234px] ${
@@ -504,7 +435,7 @@ export function AppRail({
           title="Show sidebar"
           aria-label="Show sidebar"
           aria-expanded={false}
-          className="mx-icon-btn mx-no-print fixed top-2.5 left-3 z-40 hidden border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-sm md:inline-flex"
+          className="mx-icon-btn mx-no-print fixed top-2.5 left-3 z-40 hidden border border-[var(--border-hairline)] bg-[var(--bg-surface)] md:inline-flex"
         >
           <PanelLeftOpen className="h-[18px] w-[18px]" aria-hidden="true" />
         </button>
@@ -592,12 +523,12 @@ export function AppRail({
         >
           <div
             aria-hidden="true"
-            className="mx-fade absolute inset-0 bg-gray-900/60 backdrop-blur-[2px]"
+            className="mx-fade mx-overlay absolute inset-0"
             onClick={() => closeDrawer(true)}
           />
           <aside
             ref={drawerRef}
-            className="mx-drawer absolute inset-y-0 left-0 flex w-[245px] max-w-[85vw] flex-col bg-[var(--bg-surface)] pl-[env(safe-area-inset-left)] shadow-xl select-none"
+            className="mx-drawer absolute inset-y-0 left-0 flex w-[245px] max-w-[85vw] flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-[env(safe-area-inset-left)] select-none"
           >
             {renderSidebar(true)}
           </aside>
@@ -641,6 +572,7 @@ export function AppRail({
               </p>
             )}
 
+            {showAdmin && (
             <div className="border-b border-[var(--border-hairline)] py-2.5">
               <label
                 htmlFor="rail-api-key"
@@ -692,6 +624,7 @@ export function AppRail({
                 Stored only in this browser. Leave empty and save to clear.
               </p>
             </div>
+            )}
 
             <button
               type="button"
@@ -705,7 +638,10 @@ export function AppRail({
               <Command className="h-4 w-4" aria-hidden="true" />
               Search
               <kbd className="ml-auto rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[11px]">
-                Ctrl K
+                {typeof navigator !== "undefined" &&
+                /Mac|iPhone|iPad/.test(navigator.platform)
+                  ? "⌘ K"
+                  : "Ctrl K"}
               </kbd>
             </button>
 
@@ -723,22 +659,20 @@ export function AppRail({
               {dark ? "Light mode" : "Dark mode"}
             </button>
 
-            {onOpenShortcuts && (
-              <button
-                type="button"
-                onClick={() => {
-                  setAccountOpen(false);
-                  onOpenShortcuts();
-                }}
-                className={popoverRow}
-              >
-                <Keyboard className="h-4 w-4" aria-hidden="true" />
-                Keyboard shortcuts
-                <kbd className="ml-auto rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[11px]">
-                  ?
-                </kbd>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                setAccountOpen(false);
+                onOpenShortcuts();
+              }}
+              className={popoverRow}
+            >
+              <Keyboard className="h-4 w-4" aria-hidden="true" />
+              Keyboard shortcuts
+              <kbd className="ml-auto rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[11px]">
+                ?
+              </kbd>
+            </button>
 
             <button
               type="button"

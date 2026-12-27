@@ -28,6 +28,7 @@ import {
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { DnsRecordsResponse } from "../../types/api";
 import { CopyButton, FieldError, PasswordField, ShareSummary } from "./AdminEasy";
+import { useConfirm } from "../shared";
 
 const STEPS = [
   { label: "Domain", icon: Globe },
@@ -47,6 +48,7 @@ export function SetupWizard({
   onClose: () => void;
   initialStep?: number;
 }) {
+  const confirm = useConfirm();
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
 
@@ -210,8 +212,7 @@ export function SetupWizard({
   const testTarget = createdEmail ?? (testEmail || null);
   const loginAsCreated = async () => {
     if (!testTarget || busy) return;
-    if (!window.confirm(`Open webmail as ${testTarget}? You can return to admin from the banner there.`))
-      return;
+    if (!(await confirm({ title: `Open webmail as ${testTarget}?`, message: "You can return to admin from the banner there.", confirmLabel: "Open webmail" }))) return;
     setBusy(true);
     try {
       await impersonateMailbox(testTarget);

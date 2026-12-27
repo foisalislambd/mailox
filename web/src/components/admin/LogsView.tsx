@@ -108,7 +108,7 @@ export function LogsView({ store }: { store: MailoxStore }) {
 
       <div className="mx-card overflow-hidden font-mono text-[11.5px]">
         {combined.length === 0 ? (
-          <div className="py-10 text-center font-sans text-xs text-[var(--text-muted)]">
+          <div className="py-6 text-center font-sans text-xs text-[var(--text-muted)]">
             {store.auditLogs.length === 0 && store.unifiedLogs.length === 0 ? "No log entries yet." : "No log entries match your filter."}
           </div>
         ) : (

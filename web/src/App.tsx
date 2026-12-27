@@ -13,7 +13,11 @@ import { MailoxLogo } from "./components/MailoxLogo";
 import { AppRail } from "./components/AppRail";
 import { CommandPalette } from "./components/CommandPalette";
 import { LoginScreen } from "./components/LoginScreen";
-import { AdminLayout, type AdminSection } from "./components/admin/AdminLayout";
+import {
+  AdminLayout,
+  SECTION_TITLES,
+  type AdminSection,
+} from "./components/admin/AdminLayout";
 import {
   ConfirmProvider,
   ImpersonationBanner,
@@ -74,11 +78,6 @@ const AccessView = lazy(() =>
 const SystemView = lazy(() =>
   import("./components/admin/SystemView").then((m) => ({ default: m.SystemView }))
 );
-
-/** Skeleton shown while a route chunk loads; keeps the shell layout stable. */
-function RouteFallback() {
-  return <PageSkeleton />;
-}
 
 /** A stale chunk after a redeploy must not white-screen the panel. */
 class RouteErrorBoundary extends Component<
@@ -278,22 +277,9 @@ export default function App() {
     const section = path.startsWith("/admin/")
       ? path.replace("/admin/", "").split("/")[0]
       : null;
-    const sectionTitles: Record<string, string> = {
-      overview: "Dashboard",
-      queue: "Mail queue",
-      quarantine: "Quarantine",
-      logs: "Logs",
-      domains: "Domains",
-      dns: "DNS records",
-      mailboxes: "Mailboxes",
-      aliases: "Aliases",
-      routing: "Routing",
-      antispam: "Spam filter",
-      tls: "TLS",
-      access: "Settings",
-      system: "Backups & system",
-    };
-    const label = titles[path] ?? (section ? sectionTitles[section] ?? section : null);
+    const label =
+      titles[path] ??
+      (section ? SECTION_TITLES[section as AdminSection] ?? section : null);
     const viewingAs =
       store.currentUser && isImpersonating(store.currentUser)
         ? `Viewing as ${store.currentUser.username} · `
@@ -469,29 +455,10 @@ export default function App() {
 
   const unreadCount = store.messages.filter((m) => m.folder === "inbox" && m.unread).length;
   const quarantineCount = store.quarantine.filter((q) => !q.released).length;
-  // Sidebar setup card mirrors the Overview checklist (domain, DNS, mailbox);
-  // hidden while loading, for mailbox/impersonated users, and once complete.
-  const dnsLoaded = Object.keys(store.dnsChecks).length > 0;
-  const missingDnsCount = Object.values(store.dnsChecks).reduce(
-    (sum, checks) => sum + checks.filter((c) => c.status !== "verified").length,
-    0
-  );
-  const setupProgress =
-    !store.loading && isAdminUser(store.currentUser) && !isImpersonating(store.currentUser)
-      ? {
-          done: [
-            store.domains.length > 0,
-            dnsLoaded && store.domains.length > 0 && missingDnsCount === 0,
-            store.mailboxes.length > 0,
-          ].filter(Boolean).length,
-          total: 3,
-        }
-      : null;
-
   const renderWorkspace = () => {
     if (path.startsWith("/webmail")) {
       return (
-        <Suspense fallback={<RouteFallback />}>
+        <Suspense fallback={<PageSkeleton />}>
         <WebmailWorkspace
           store={store}
           composeDraftTo={composeDraftTo}
@@ -503,14 +470,14 @@ export default function App() {
     }
     if (path === "/calendar") {
       return (
-        <Suspense fallback={<RouteFallback />}>
+        <Suspense fallback={<PageSkeleton />}>
           <CalendarWorkspace store={store} />
         </Suspense>
       );
     }
     if (path === "/contacts") {
       return (
-        <Suspense fallback={<RouteFallback />}>
+        <Suspense fallback={<PageSkeleton />}>
         <ContactsWorkspace
           store={store}
           onSendEmail={(email) => {
@@ -526,10 +493,8 @@ export default function App() {
     return (
       <AdminLayout
         section={section}
-        onNavigate={navigate}
         onOpenPalette={() => setPaletteOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
-        onSignOut={() => void handleSignOut()}
         store={store}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
@@ -537,7 +502,7 @@ export default function App() {
         dark={dark}
         onToggleDark={() => setDark((d) => !d)}
       >
-        <Suspense fallback={<RouteFallback />}>
+        <Suspense fallback={<PageSkeleton />}>
         {section === "overview" && <OverviewView store={store} onNavigate={navigate} />}
         {section === "queue" && <QueueView store={store} />}
         {section === "quarantine" && <QuarantineView store={store} />}
@@ -570,7 +535,6 @@ export default function App() {
         unreadCount={unreadCount}
         quarantineCount={quarantineCount}
         queueCount={store.mailq.length}
-        setupProgress={setupProgress}
         collapsed={sidebarCollapsed}
         onToggleCollapsed={() => setSidebarCollapsed((v) => !v)}
         mobileNavOpen={mobileNavOpen}

@@ -5,6 +5,7 @@ import { CheckCircle2, Copy, Check, Mail, RefreshCw, Search, ShieldAlert, Trash2
 import { mailoxApi } from "../../lib/api";
 import { formatBytes, formatShortTime } from "../../lib/format";
 import type { MailoxStore } from "../../lib/useMailoxData";
+import { useConfirm } from "../shared";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -28,6 +29,7 @@ function InfoTip({ text, label = "More info", end = false }: { text: string; lab
 }
 
 export function QuarantineView({ store }: { store: MailoxStore }) {
+  const confirm = useConfirm();
   const [selectedId, setSelectedId] = useState<string>("");
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
@@ -51,7 +53,7 @@ export function QuarantineView({ store }: { store: MailoxStore }) {
 
   const handleRelease = async (id: string) => {
     if (busy) return;
-    if (!window.confirm("Release this message? It will be delivered to the recipient.")) return;
+    if (!(await confirm({ title: "Release this message?", message: "It will be delivered to the recipient.", confirmLabel: "Release" }))) return;
     setBusy(true);
     try {
       await mailoxApi.releaseQuarantine(id);
@@ -66,7 +68,7 @@ export function QuarantineView({ store }: { store: MailoxStore }) {
 
   const handleDelete = async (id: string) => {
     if (busy) return;
-    if (!window.confirm("Permanently delete this quarantined message?")) return;
+    if (!(await confirm({ title: "Permanently delete this quarantined message?", confirmLabel: "Delete", danger: true }))) return;
     setBusy(true);
     try {
       await mailoxApi.deleteQuarantine(id);
@@ -142,7 +144,7 @@ export function QuarantineView({ store }: { store: MailoxStore }) {
 
         <div className="max-h-80 divide-y divide-[var(--border-hairline)] overflow-y-auto lg:max-h-none lg:flex-1">
           {filtered.length === 0 ? (
-            <div className="py-10 text-center text-xs text-[var(--text-muted)]">
+            <div className="py-6 text-center text-xs text-[var(--text-muted)]">
               {store.quarantine.length === 0 ? "Quarantine is empty." : "No held messages match your search."}
             </div>
           ) : (

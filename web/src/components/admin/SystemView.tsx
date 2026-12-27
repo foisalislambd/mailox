@@ -6,6 +6,7 @@ import { mailoxApi } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { BackupListItem, OperatorSettings, PrometheusSummary, UpdateStatus } from "../../types/api";
+import { useConfirm } from "../shared";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -29,6 +30,7 @@ function InfoTip({ text, label = "More info", end = false }: { text: string; lab
 }
 
 export function SystemView({ store }: { store: MailoxStore }) {
+  const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   const [metrics, setMetrics] = useState<PrometheusSummary | null>(null);
   const [metricsError, setMetricsError] = useState<string | null>(null);
@@ -116,7 +118,7 @@ export function SystemView({ store }: { store: MailoxStore }) {
 
   const handleRestore = async (name: string) => {
     if (busy) return;
-    if (!window.confirm(`Restore backup ${name}? Existing domains/mailboxes are kept.`)) return;
+    if (!(await confirm({ title: `Restore backup ${name}?`, message: "Existing domains/mailboxes are kept.", confirmLabel: "Restore" }))) return;
     setBusy(true);
     try {
       await mailoxApi.restoreBackup(name);
@@ -179,7 +181,7 @@ export function SystemView({ store }: { store: MailoxStore }) {
         </div>
 
         {store.services.length === 0 ? (
-          <div className="py-10 text-center text-xs text-[var(--text-muted)]">
+          <div className="py-6 text-center text-xs text-[var(--text-muted)]">
             {store.loading ? "Loading health data…" : "No health data yet. Try Re-check."}
           </div>
         ) : (

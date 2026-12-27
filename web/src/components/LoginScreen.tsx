@@ -1,7 +1,16 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ArrowRight, Eye, EyeOff, Info, KeyRound, Loader2, TriangleAlert } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Eye,
+  EyeOff,
+  Info,
+  KeyRound,
+  Loader2,
+  TriangleAlert,
+} from "lucide-react";
 import { MailoxLogo } from "./MailoxLogo";
-import { mailoxApi, setStoredApiKey } from "../lib/api";
+import { isTotpRequiredError, mailoxApi, setStoredApiKey } from "../lib/api";
 import { isAdminUser, type CurrentUser } from "../types/api";
 
 const REMEMBER_KEY = "mailox_remember_email";
@@ -18,6 +27,10 @@ function rememberedEmail(): string {
 function plainLoginError(err: unknown): string {
   const raw = err instanceof Error ? err.message : "";
   const status = (err as { status?: number } | null)?.status;
+  if (isTotpRequiredError(err)) {
+    // Normally handled by switching to the 2FA step, never shown.
+    return "Enter your 2FA code to finish signing in.";
+  }
   if (/totp|2fa|two-factor|authenticator|one-time/i.test(raw)) {
     return "That 2FA code didn't work. Wait for a fresh code in your authenticator app and try again.";
   }
@@ -60,21 +73,31 @@ function InfoTip({ label, text, end = false }: { label: string; text: string; en
 }
 
 export function LoginScreen({ onSuccess }: LoginScreenProps) {
+  // Two-step sign-in: "credentials" (email + password only, no 2FA
+  // field) first; the separate "totp" screen appears only when the
+  // server answers totp_required after the password verifies.
+  const [step, setStep] = useState<"credentials" | "totp">("credentials");
   const [username, setUsername] = useState(rememberedEmail);
   const [rememberEmail, setRememberEmail] = useState(() => rememberedEmail() !== "");
+  // The password stays in memory only while on the 2FA step, because
+  // the server re-verifies password + code together (no partial
+  // session is issued at step 1). It is never stored, and Back clears
+  // it (email is kept for convenience).
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [totp, setTotp] = useState("");
   const [showApiKey, setShowApiKey] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState<null | "password" | "apiKey">(null);
+  const [submitting, setSubmitting] = useState<null | "password" | "totp" | "apiKey">(null);
   const [capsLock, setCapsLock] = useState(false);
   const [showApiKeyValue, setShowApiKeyValue] = useState(false);
   const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const totpRef = useRef<HTMLInputElement>(null);
   const apiKeyRef = useRef<HTMLInputElement>(null);
+  const inFlightRef = useRef(false);
+  const focusPasswordOnReturnRef = useRef(false);
 
   // Autofocus only with a fine pointer: on touch it pops the keyboard and
   // scrolls the form before the user has seen the screen.
@@ -89,6 +112,17 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
   useEffect(() => {
     if (showApiKey) apiKeyRef.current?.focus();
   }, [showApiKey]);
+
+  // Focus management across steps: code input on entering the 2FA
+  // step; password field when returning via Back.
+  useEffect(() => {
+    if (step === "totp") {
+      totpRef.current?.focus();
+    } else if (focusPasswordOnReturnRef.current) {
+      focusPasswordOnReturnRef.current = false;
+      passwordRef.current?.focus();
+    }
+  }, [step]);
 
   const edit = (fn: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement>) => {
     fn(e.target.value);
@@ -113,43 +147,96 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (totp && totp.length !== 6) {
-      setError("2FA code must be 6 digits, or leave it empty.");
-      totpRef.current?.focus();
-      return;
+  /** One login attempt; step 1 sends no code, step 2 sends it. Throws on failure. */
+  const attemptLogin = async (totpCode?: string) => {
+    const login = await mailoxApi.login({
+      username: username.trim(),
+      password,
+      ...(totpCode ? { totp_code: totpCode } : {}),
+    });
+    // Prefer the full identity from /auth/me; fall back to the login body.
+    let user: CurrentUser;
+    try {
+      user = await mailoxApi.me();
+    } catch {
+      user = {
+        username: login.username,
+        is_admin: login.is_admin,
+        role: login.role,
+        allowed_domains: [],
+        read_only: false,
+        expires_at: login.expires_at,
+      };
     }
+    persistRememberedEmail();
+    setPassword("");
+    setTotp("");
+    finish(user);
+  };
+
+  const handleCredentialsSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setError(null);
     setSubmitting("password");
     try {
-      const login = await mailoxApi.login({
-        username: username.trim(),
-        password,
-        ...(totp.trim() ? { totp_code: totp.trim() } : {}),
-      });
-      // Prefer the full identity from /auth/me; fall back to the login body.
-      let user: CurrentUser;
-      try {
-        user = await mailoxApi.me();
-      } catch {
-        user = {
-          username: login.username,
-          is_admin: login.is_admin,
-          role: login.role,
-          allowed_domains: [],
-          read_only: false,
-          expires_at: login.expires_at,
-        };
-      }
-      persistRememberedEmail();
-      finish(user);
+      await attemptLogin();
     } catch (err) {
-      setError(plainLoginError(err));
-      passwordRef.current?.select();
+      if (isTotpRequiredError(err)) {
+        // Password verified, 2FA enabled: move to the 2FA screen.
+        setTotp("");
+        setError(null);
+        setStep("totp");
+      } else {
+        setError(plainLoginError(err));
+        passwordRef.current?.select();
+      }
     } finally {
+      inFlightRef.current = false;
       setSubmitting(null);
     }
+  };
+
+  const submitTotp = async (code: string) => {
+    if (inFlightRef.current || code.length !== 6) return;
+    inFlightRef.current = true;
+    setError(null);
+    setSubmitting("totp");
+    try {
+      await attemptLogin(code);
+    } catch (err) {
+      // Wrong code (or any other failure): stay on the 2FA step,
+      // clear the code so a fresh one can be typed straight away.
+      setError(plainLoginError(err));
+      setTotp("");
+      requestAnimationFrame(() => totpRef.current?.focus());
+    } finally {
+      inFlightRef.current = false;
+      setSubmitting(null);
+    }
+  };
+
+  const handleTotpSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (totp.length !== 6) {
+      setError("Enter the 6-digit code from your authenticator app.");
+      totpRef.current?.focus();
+      return;
+    }
+    void submitTotp(totp);
+  };
+
+  const handleBackToCredentials = () => {
+    if (inFlightRef.current) return;
+    // Secure + usable: keep the email, clear code and password.
+    setTotp("");
+    setPassword("");
+    setShowPassword(false);
+    setCapsLock(false);
+    setError(null);
+    focusPasswordOnReturnRef.current = true;
+    setStep("credentials");
   };
 
   const handleApiKeySignIn = async (e?: React.FormEvent) => {
@@ -195,9 +282,18 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
       <div className="mx-pop w-full max-w-[390px]">
         <div className="mb-[18px]">
           <h1 className="text-[1.75rem] leading-[1.3] font-[660] tracking-[-0.045em] text-[var(--text-primary)]">
-            Sign in
+            {step === "totp" ? "Two-factor authentication" : "Sign in"}
           </h1>
-          <p className="mt-1 truncate font-mono text-xs text-[var(--text-muted)]">{hostname}</p>
+          {step === "totp" ? (
+            <p className="mt-1 text-sm break-words text-[var(--text-muted)]">
+              Enter the code for{" "}
+              <span className="font-medium break-all text-[var(--text-secondary)]">
+                {username.trim()}
+              </span>
+            </p>
+          ) : (
+            <p className="mt-1 truncate font-mono text-xs text-[var(--text-muted)]">{hostname}</p>
+          )}
         </div>
 
         {error && (
@@ -211,7 +307,9 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-[18px]">
+        {step === "credentials" ? (
+        <>
+        <form onSubmit={handleCredentialsSubmit} className="space-y-[18px]">
           <div>
             <label htmlFor="login-username" className="mx-label">
               Email / username
@@ -283,42 +381,6 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                 Caps Lock is on
               </p>
             )}
-          </div>
-
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label htmlFor="login-totp" className="text-xs font-medium text-[var(--text-secondary)]">
-                2FA code <span className="font-normal text-[var(--text-muted)]">(if enabled)</span>
-              </label>
-              <InfoTip
-                end
-                label="About the 2FA code"
-                text="6-digit code from your authenticator app. Leave empty if 2FA is off."
-              />
-            </div>
-            <input
-              ref={totpRef}
-              id="login-totp"
-              name="totp"
-              type="text"
-              inputMode="numeric"
-              pattern="[0-9]*"
-              autoComplete="one-time-code"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              enterKeyHint="go"
-              maxLength={6}
-              aria-invalid={totp.length > 0 && totp.length !== 6 ? true : undefined}
-              value={totp}
-              disabled={busy}
-              onChange={(e) => {
-                setTotp(e.target.value.replace(/\D/g, "").slice(0, 6));
-                if (error) setError(null);
-              }}
-              placeholder="000000"
-              className="mx-input font-mono text-base tracking-[0.3em] sm:text-sm"
-            />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
@@ -434,6 +496,83 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
             {showApiKey ? "Hide API key" : "Use API key"}
           </button>
         </div>
+        </>
+        ) : (
+        <form onSubmit={handleTotpSubmit} className="mx-fade space-y-[18px]">
+          <div>
+            <label htmlFor="login-totp" className="mx-label">
+              6-digit code
+            </label>
+            <input
+              ref={totpRef}
+              id="login-totp"
+              name="totp"
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              autoComplete="one-time-code"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="go"
+              autoFocus
+              maxLength={6}
+              required
+              aria-invalid={error ? true : undefined}
+              aria-describedby={
+                [error ? "login-error" : null, "login-totp-hint"].filter(Boolean).join(" ")
+              }
+              value={totp}
+              disabled={busy}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/\D/g, "").slice(0, 6);
+                setTotp(digits);
+                if (error) setError(null);
+                // Auto-verify as soon as the full code is in (typed or pasted).
+                if (digits.length === 6) void submitTotp(digits);
+              }}
+              placeholder="000000"
+              className="mx-input text-center font-mono text-lg tracking-[0.35em]"
+            />
+            <p id="login-totp-hint" className="mt-1.5 text-xs text-[var(--text-muted)]">
+              From your authenticator app. It refreshes every 30 seconds.
+            </p>
+          </div>
+
+          <button
+            type="submit"
+            disabled={busy || totp.length !== 6}
+            aria-busy={submitting === "totp"}
+            className="mx-btn mx-btn-primary group w-full"
+          >
+            {submitting === "totp" ? (
+              <>
+                <Loader2 aria-hidden className="h-4 w-4 animate-spin motion-reduce:animate-none" />
+                Verifying…
+              </>
+            ) : (
+              <>
+                Verify
+                <ArrowRight aria-hidden className="h-4 w-4 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleBackToCredentials}
+            disabled={busy}
+            className="mx-btn mx-btn-outline w-full"
+          >
+            <ArrowLeft aria-hidden className="h-4 w-4 text-[var(--text-secondary)]" />
+            Back to sign in
+          </button>
+
+          <p className="text-center text-xs text-[var(--text-muted)]">
+            Lost your authenticator? Ask your admin to reset 2FA for your account.
+          </p>
+        </form>
+        )}
       </div>
       </main>
     </div>

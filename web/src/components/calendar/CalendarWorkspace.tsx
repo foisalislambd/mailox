@@ -28,6 +28,7 @@ import {
   type WhoAmI,
 } from "../../lib/jmapDav";
 import type { MailoxStore } from "../../lib/useMailoxData";
+import { useConfirm } from "../shared";
 
 type ViewMode = "month" | "week" | "day";
 
@@ -262,6 +263,7 @@ function useDialog(open: boolean, onClose: () => void) {
 }
 
 export function CalendarWorkspace({ store }: { store: MailoxStore }) {
+  const confirm = useConfirm();
   const notify = store.notify;
   const today = useMemo(() => new Date(), []);
   const [who, setWho] = useState<WhoAmI | null>(null);
@@ -446,7 +448,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
   };
 
   const deleteEvent = async (event: DavEvent) => {
-    if (!window.confirm(`Delete event “${event.title}”?`)) return;
+    if (!(await confirm({ title: `Delete event “${event.title}”?`, confirmLabel: "Delete", danger: true }))) return;
     try {
       await davRequest("DELETE", event.href);
       setSelectedEvent(null);
@@ -463,10 +465,10 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
     setShowMore(Boolean(location.trim() || notes.trim()));
     setNewOpen(true);
   };
-  const closeNewEvent = () => {
+  const closeNewEvent = async () => {
     if (
       (title.trim() || location.trim() || notes.trim()) &&
-      !window.confirm("Discard this event?")
+      !(await confirm({ title: "Discard this event?", confirmLabel: "Discard", danger: true }))
     )
       return;
     setNewOpen(false);

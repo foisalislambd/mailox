@@ -5,6 +5,7 @@ import { Check, Copy, KeyRound, Pencil, Plus, ShieldCheck, Trash2,
 import { ensureCsrfToken, getStoredApiKey, mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { AdminRole, ApiKeyInfo } from "../../types/api";
+import { useConfirm } from "../shared";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -89,6 +90,7 @@ interface TotpEnrollment {
 }
 
 export function AccessView({ store }: { store: MailoxStore }) {
+  const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
 
   // Admin form (create / edit via upsert; password always required by API)
@@ -275,9 +277,9 @@ export function AccessView({ store }: { store: MailoxStore }) {
     });
   };
 
-  const handleDeleteTotp = () => {
+  const handleDeleteTotp = async () => {
     if (!totpUsername.trim()) return;
-    if (!window.confirm(`Remove TOTP 2FA for ${totpUsername.trim()}?`)) return;
+    if (!(await confirm({ title: `Remove TOTP 2FA for ${totpUsername.trim()}?`, confirmLabel: "Remove", danger: true }))) return;
     void run("Failed to remove TOTP", async () => {
       await directRequest<void>("/api/v1/auth/2fa/totp", "DELETE", { username: totpUsername.trim() });
       setEnrollment(null);
@@ -340,7 +342,7 @@ export function AccessView({ store }: { store: MailoxStore }) {
           </thead>
           <tbody>
             {store.admins.length === 0 ? (
-              <tr><td colSpan={5} className="py-10 text-center text-xs text-[var(--text-muted)]">No admin users returned by the API.</td></tr>
+              <tr><td colSpan={5} className="py-6 text-center text-xs text-[var(--text-muted)]">No admin users returned by the API.</td></tr>
             ) : (
               store.admins.map((a) => (
                 <tr key={a.username}>
@@ -360,8 +362,8 @@ export function AccessView({ store }: { store: MailoxStore }) {
                       type="button"
                       title="Delete admin" aria-label={`Delete admin ${a.username}`}
                       className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500"
-                      onClick={() => {
-                        if (!window.confirm(`Delete admin ${a.username}?`)) return;
+                      onClick={async () => {
+                        if (!(await confirm({ title: `Delete admin ${a.username}?`, confirmLabel: "Delete", danger: true }))) return;
                         void run("Failed to delete admin", async () => {
                           await mailoxApi.deleteDomainAdmin(a.username);
                           store.setAdmins((prev) => prev.filter((x) => x.username !== a.username));
@@ -451,7 +453,7 @@ export function AccessView({ store }: { store: MailoxStore }) {
           </form>
           <div className="divide-y divide-[var(--border-hairline)] text-xs">
             {store.oauthClients.length === 0 ? (
-              <div className="py-8 text-center text-[var(--text-muted)]">No OAuth clients yet.</div>
+              <div className="py-6 text-center text-xs text-[var(--text-muted)]">No OAuth clients yet.</div>
             ) : (
               store.oauthClients.map((c) => (
                 <div key={c.client_id} className="flex items-start justify-between gap-3 px-3.5 py-3">
@@ -472,8 +474,8 @@ export function AccessView({ store }: { store: MailoxStore }) {
                     type="button"
                     title="Delete OAuth client" aria-label={`Delete OAuth client ${c.name}`}
                     className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500"
-                    onClick={() => {
-                      if (!window.confirm(`Delete OAuth client ${c.name}?`)) return;
+                    onClick={async () => {
+                      if (!(await confirm({ title: `Delete OAuth client ${c.name}?`, confirmLabel: "Delete", danger: true }))) return;
                       void run("Failed to delete OAuth client", async () => {
                         await mailoxApi.deleteOAuth2Client(c.client_id);
                         store.setOauthClients((prev) => prev.filter((x) => x.client_id !== c.client_id));
@@ -513,7 +515,7 @@ export function AccessView({ store }: { store: MailoxStore }) {
           </form>
           <div className="divide-y divide-[var(--border-hairline)] text-xs">
             {store.appPasswords.length === 0 ? (
-              <div className="py-8 text-center text-[var(--text-muted)]">No app passwords yet.</div>
+              <div className="py-6 text-center text-xs text-[var(--text-muted)]">No app passwords yet.</div>
             ) : (
               store.appPasswords.map((ap) => (
                 <div key={ap.id} className="flex items-center justify-between gap-3 px-3.5 py-3">
@@ -531,8 +533,8 @@ export function AccessView({ store }: { store: MailoxStore }) {
                       type="button"
                       title="Revoke app password" aria-label={`Revoke app password ${ap.label} for ${ap.mailbox_username}`}
                       className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500"
-                      onClick={() => {
-                        if (!window.confirm(`Revoke app password “${ap.label}” for ${ap.mailbox_username}?`)) return;
+                      onClick={async () => {
+                        if (!(await confirm({ title: `Revoke app password “${ap.label}” for ${ap.mailbox_username}?`, confirmLabel: "Revoke", danger: true }))) return;
                         void run("Failed to revoke app password", async () => {
                           await mailoxApi.deleteAppPassword(ap.id);
                           store.setAppPasswords((prev) => prev.filter((x) => x.id !== ap.id));
@@ -589,10 +591,10 @@ export function AccessView({ store }: { store: MailoxStore }) {
                   </span>
                 </span>
                 <span className="flex gap-2">
-                  <button type="button" disabled={busy} onClick={() => { if (k.active && !window.confirm(`Revoke API key “${k.label}”? Clients using it will stop working.`)) return; void run("Failed to update API key", async () => { await mailoxApi.setApiKeyActive(k.id, !k.active); await loadApiKeys(); store.notify(k.active ? `Revoked API key “${k.label}”` : `Reactivated API key “${k.label}”`, "info"); }); }} className="mx-btn mx-btn-outline min-h-10 px-2.5 py-1.5 text-xs">
+                  <button type="button" disabled={busy} onClick={async () => { if (k.active && !(await confirm({ title: `Revoke API key “${k.label}”?`, message: "Clients using it will stop working.", confirmLabel: "Revoke", danger: true }))) return; void run("Failed to update API key", async () => { await mailoxApi.setApiKeyActive(k.id, !k.active); await loadApiKeys(); store.notify(k.active ? `Revoked API key “${k.label}”` : `Reactivated API key “${k.label}”`, "info"); }); }} className="mx-btn mx-btn-outline min-h-10 px-2.5 py-1.5 text-xs">
                     {k.active ? "Revoke" : "Reactivate"}
                   </button>
-                  <button type="button" disabled={busy} onClick={() => { if (!window.confirm(`Delete API key “${k.label}” permanently?`)) return; void run("Failed to delete API key", async () => { await mailoxApi.deleteApiKey(k.id); await loadApiKeys(); store.notify(`Deleted API key “${k.label}”`, "info"); }); }} className="inline-flex items-center gap-1 mx-btn mx-btn-outline min-h-10 px-2.5 py-1.5 text-xs hover:bg-error-500/10 hover:text-error-500">
+                  <button type="button" disabled={busy} onClick={async () => { if (!(await confirm({ title: `Delete API key “${k.label}” permanently?`, confirmLabel: "Delete", danger: true }))) return; void run("Failed to delete API key", async () => { await mailoxApi.deleteApiKey(k.id); await loadApiKeys(); store.notify(`Deleted API key “${k.label}”`, "info"); }); }} className="inline-flex items-center gap-1 mx-btn mx-btn-outline min-h-10 px-2.5 py-1.5 text-xs hover:bg-error-500/10 hover:text-error-500">
                     <Trash2 className="h-3.5 w-3.5" /> Delete
                   </button>
                 </span>

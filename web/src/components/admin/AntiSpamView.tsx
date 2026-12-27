@@ -5,6 +5,7 @@ import { Plus, RefreshCw, ShieldCheck, Trash2,
 import { ensureCsrfToken, getStoredApiKey, mailoxApi } from "../../lib/api";
 import { formatShortTime } from "../../lib/format";
 import type { MailoxStore } from "../../lib/useMailoxData";
+import { useConfirm } from "../shared";
 
 interface SpamPolicy {
   id: string;
@@ -69,6 +70,7 @@ async function policiesRequest<T>(path: string, method: "GET" | "POST" | "DELETE
 }
 
 export function AntiSpamView({ store }: { store: MailoxStore }) {
+  const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   const [banIp, setBanIp] = useState("");
   const [banReason, setBanReason] = useState("");
@@ -126,7 +128,7 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
   };
 
   const handleUnban = async (ip: string) => {
-    if (!window.confirm(`Unban IP ${ip}?`)) return;
+    if (!(await confirm({ title: `Unban IP ${ip}?`, confirmLabel: "Unban" }))) return;
     try {
       await mailoxApi.deleteBan(ip);
       store.setBans((prev) => prev.filter((b) => b.ip !== ip));
@@ -158,7 +160,7 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
   };
 
   const handleDeletePolicy = async (id: string, value: string) => {
-    if (!window.confirm(`Delete spam policy for ${value}?`)) return;
+    if (!(await confirm({ title: `Delete spam policy for ${value}?`, confirmLabel: "Delete", danger: true }))) return;
     try {
       await policiesRequest<void>(`/api/v1/policies/${encodeURIComponent(id)}`, "DELETE");
       setPolicies((prev) => prev.filter((p) => p.id !== id));
@@ -220,7 +222,7 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
               {policiesLoading && policies.length === 0 ? (
                 <tr><td colSpan={5} className="px-4 py-4"><span role="status" aria-label="Loading sender policies" className="mx-skeleton block h-10 w-full" /></td></tr>
               ) : policies.length === 0 ? (
-                <tr><td colSpan={5} className="py-10 text-center text-xs text-[var(--text-muted)]">No sender policies yet.</td></tr>
+                <tr><td colSpan={5} className="py-6 text-center text-xs text-[var(--text-muted)]">No sender policies yet.</td></tr>
               ) : (
                 policies.map((p) => (
                   <tr key={p.id}>
@@ -278,7 +280,7 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
           </thead>
           <tbody>
             {store.bans.length === 0 ? (
-              <tr><td colSpan={6} className="py-10 text-center text-xs text-[var(--text-muted)]">No active IP bans.</td></tr>
+              <tr><td colSpan={6} className="py-6 text-center text-xs text-[var(--text-muted)]">No active IP bans.</td></tr>
             ) : (
               store.bans.map((b) => (
                 <tr key={`${b.ip}-${b.service}`}>

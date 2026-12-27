@@ -5,6 +5,7 @@ import { Globe, Pencil, Plus, Trash2, X,
 import { mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { Domain, DomainAlias } from "../../types/api";
+import { useConfirm } from "../shared";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -33,6 +34,7 @@ const labelCls = "mx-label";
 /** Domain edit form + domain-alias (alias domain) management for the
  *  selected domain. All wired to the real API. */
 export function DomainFeatures({ domain, store }: { domain: Domain; store: MailoxStore }) {
+  const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [description, setDescription] = useState(domain.description);
@@ -165,7 +167,7 @@ export function DomainFeatures({ domain, store }: { domain: Domain; store: Mailo
 
   const removeAlias = async (a: DomainAlias) => {
     if (rowBusy) return;
-    if (!window.confirm(`Delete domain alias ${a.alias_domain}? Mail to it will stop routing.`)) return;
+    if (!(await confirm({ title: `Delete domain alias ${a.alias_domain}?`, message: "Mail to it will stop routing.", confirmLabel: "Delete", danger: true }))) return;
     setRowBusy(a.alias_domain);
     try {
       await mailoxApi.deleteDomainAlias(a.alias_domain);

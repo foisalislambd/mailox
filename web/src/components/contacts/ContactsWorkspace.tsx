@@ -32,6 +32,7 @@ import {
   type WhoAmI,
 } from "../../lib/jmapDav";
 import type { MailoxStore } from "../../lib/useMailoxData";
+import { useConfirm } from "../shared";
 
 interface ContactsWorkspaceProps {
   store: MailoxStore;
@@ -130,6 +131,7 @@ function useDialog(open: boolean, onClose: () => void) {
 }
 
 export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps) {
+  const confirm = useConfirm();
   const notify = store.notify;
   const [who, setWho] = useState<WhoAmI | null>(null);
   const [books, setBooks] = useState<DavCollection[]>([]);
@@ -257,7 +259,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
     if (
       email.trim() &&
       contacts.some((c) => c.email.toLowerCase() === email.trim().toLowerCase()) &&
-      !window.confirm(`${email.trim()} is already in contacts. Add anyway?`)
+      !(await confirm({ title: "Already in contacts", message: `${email.trim()} is already in contacts.`, confirmLabel: "Add anyway" }))
     )
       return;
     setFormError(null);
@@ -335,7 +337,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
     if (
       quickParsed.email &&
       contacts.some((c) => c.email.toLowerCase() === quickParsed.email.toLowerCase()) &&
-      !window.confirm(`${quickParsed.email} is already in contacts. Add anyway?`)
+      !(await confirm({ title: "Already in contacts", message: `${quickParsed.email} is already in contacts.`, confirmLabel: "Add anyway" }))
     )
       return;
     setQuickSaving(true);
@@ -419,7 +421,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
   };
 
   const deleteContact = async (contact: DavContact) => {
-    if (!window.confirm(`Delete contact “${contact.name}”?`)) return;
+    if (!(await confirm({ title: `Delete contact “${contact.name}”?`, confirmLabel: "Delete", danger: true }))) return;
     try {
       await davRequest("DELETE", contact.href);
       setMobileDetail(false);
@@ -430,10 +432,10 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
     }
   };
 
-  const closeAdd = () => {
+  const closeAdd = async () => {
     if (
       (name.trim() || email.trim() || phone.trim() || organization.trim() || notes.trim()) &&
-      !window.confirm("Discard this contact?")
+      !(await confirm({ title: "Discard this contact?", confirmLabel: "Discard", danger: true }))
     )
       return;
     setAddOpen(false);
