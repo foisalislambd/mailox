@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.19 — clean UI, two-step login
+
+- Old design structure removed completely: only the new aligned design
+  remains (no ZenPanel/Outfit/JetBrains Mono remnants, dead CSS tokens
+  and classes removed, duplicate sidebar setup card / header sign-out /
+  breadcrumb removed, `window.confirm` replaced everywhere by the shared
+  confirm dialog, useless text and spacing trimmed on every page).
+- Two-step sign-in: the login page asks only email + password. After
+  clicking Sign in, accounts with 2FA enabled get a separate 2FA code
+  screen; accounts without 2FA go straight in. The server signals
+  `totp_required` only after the password verifies and does not count
+  that step as a failed attempt.
+- All features kept: role separation (mailbox users see only Webmail,
+  Calendar, Contacts), login-as-user, setup wizard, DNS records,
+  webmail attachments, command palette.
+
 ## 0.2.18 — aligned panel design
 
 - New panel design (supplied design, implemented on the real app):

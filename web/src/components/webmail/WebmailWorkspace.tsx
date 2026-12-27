@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { avatarColorClass, formatBytes, getInitials } from "../../lib/format";
+import { useConfirm } from "../shared";
 import {
   attachmentDownloadUrl,
   davListCollections,
@@ -215,6 +216,7 @@ export function WebmailWorkspace({
   onClearComposeDraftTo,
   composeTrigger = 0,
 }: WebmailWorkspaceProps) {
+  const confirm = useConfirm();
   const notify = store.notify;
   const [who, setWho] = useState<WhoAmI | null>(null);
   const [mailboxes, setMailboxes] = useState<JmapMailbox[]>([]);
@@ -666,7 +668,7 @@ export function WebmailWorkspace({
 
   const deleteForever = async () => {
     if (!selected) return;
-    if (!window.confirm(`Permanently delete “${selected.subject}”? This cannot be undone.`)) return;
+    if (!(await confirm({ title: `Permanently delete “${selected.subject}”?`, message: "This cannot be undone.", confirmLabel: "Delete", danger: true }))) return;
     try {
       await jmapDestroyEmail(selected.id);
       afterRemoval(selected.id);
@@ -842,7 +844,7 @@ export function WebmailWorkspace({
   const sendCompose = async () => {
     if (!compose || sending) return;
     if (!validateAddresses()) return;
-    if (!compose.subject.trim() && !window.confirm("Send without a subject?")) return;
+    if (!compose.subject.trim() && !(await confirm({ title: "Send without a subject?", confirmLabel: "Send anyway" }))) return;
     const data = compose;
     const files = attachments;
     let uploaded: UploadedAttachment[] = [];
@@ -926,11 +928,11 @@ export function WebmailWorkspace({
     setAttachments([]);
   };
 
-  const discardCompose = () => {
+  const discardCompose = async () => {
     if (
       compose &&
       composeHasContent(compose) &&
-      !window.confirm("Discard this message? The saved draft on this device will be deleted.")
+      !(await confirm({ title: "Discard this message?", message: "The saved draft on this device will be deleted.", confirmLabel: "Discard", danger: true }))
     )
       return;
     clearStoredDraft();

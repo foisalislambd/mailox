@@ -65,7 +65,7 @@ export function EmptyState({
   onAction?: () => void;
 }) {
   return (
-    <div className="flex flex-col items-center px-4 py-10 text-center">
+    <div className="flex flex-col items-center px-4 py-6 text-center">
       {icon && <span className="mb-2 text-[var(--text-muted)]">{icon}</span>}
       <p className="text-[13px] font-medium text-[var(--text-primary)]">{title}</p>
       {hint && <p className="mt-1 max-w-sm text-xs text-[var(--text-muted)]">{hint}</p>}

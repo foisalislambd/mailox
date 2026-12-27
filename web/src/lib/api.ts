@@ -43,6 +43,27 @@ import type {
 
 const STORAGE_KEY = "mailox_api_key";
 
+/** Error thrown by `mailoxApi.login` (and other API calls). */
+export interface LoginError extends Error {
+  status?: number;
+  /**
+   * Machine-readable error code when the server sends one. For login,
+   * `"totp_required"` (HTTP 401) means the password verified but the
+   * account has 2FA enabled and no code was sent yet — show the 2FA
+   * step, do not treat it as a failed sign-in.
+   */
+  code?: string;
+}
+
+/** True when a login error is the two-step "now ask for the 2FA code" signal. */
+export function isTotpRequiredError(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { code?: unknown }).code === "totp_required"
+  );
+}
+
 let cachedCsrfToken: string | null = null;
 
 export function getStoredApiKey(): string {
@@ -127,11 +148,17 @@ async function apiRequest<T>(
     }
   }
   if (!res.ok) {
-    const errJson = (data ?? {}) as { error?: string; message?: string };
+    const errJson = (data ?? {}) as { error?: string; message?: string; code?: string };
     const plain = text.trim();
     const msg = errJson.error ?? errJson.message ?? (plain.length <= 200 ? plain : "");
-    const err = new Error(msg || `HTTP ${res.status}`) as Error & { status: number };
+    const err = new Error(msg || `HTTP ${res.status}`) as LoginError;
     err.status = res.status;
+    // Structured code when present; the login endpoint signals the 2FA
+    // step as error "unauthorized: totp_required" (MailoxError Display
+    // prefix), normalized to the same code here.
+    if (errJson.code) err.code = errJson.code;
+    else if (msg === "totp_required" || msg.endsWith(": totp_required"))
+      err.code = "totp_required";
     throw err;
   }
   return data as T;

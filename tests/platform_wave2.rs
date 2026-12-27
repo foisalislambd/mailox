@@ -11,11 +11,12 @@ use axum::{
     extract::ConnectInfo,
     http::{Request, StatusCode},
 };
+use chrono::Utc;
 use mailox::api::{build_router, AppState};
 use mailox::autodiscover::AutodiscoverConfig;
 use mailox::core::{
     config::GuardConfig, engines::EngineRegistry, models::CreateDomain, oauth2::OidcKeyMaterial,
-    MailoxConfig,
+    totp::compute_totp, MailoxConfig,
 };
 use mailox::db::InMemoryRepository;
 use mailox::guard::{BruteForceGuard, InMemoryGuardStore};
@@ -376,6 +377,133 @@ async fn panel_login_ban_blocks_after_failures() {
     // Fourth attempt: banned before password check.
     let resp = app.oneshot(login_req()).await.unwrap();
     assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn two_step_login_totp_required_is_not_a_guard_failure() {
+    let app = build_router(test_state());
+    // Mailbox + verified TOTP enrollment for alice.
+    for (uri, body) in [
+        ("/api/v1/domains", json!({ "domain": "example.com" })),
+        (
+            "/api/v1/mailboxes",
+            json!({
+                "local_part": "alice",
+                "domain": "example.com",
+                "display_name": "Alice",
+                "password": "alice-password-123"
+            }),
+        ),
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(api_req("POST", uri, Some(body)))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED, "setup POST {uri}");
+    }
+    let enroll = app
+        .clone()
+        .oneshot(api_req(
+            "POST",
+            "/api/v1/auth/2fa/totp/enroll",
+            Some(json!({ "username": "alice@example.com" })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(enroll.status(), StatusCode::CREATED);
+    let secret = read_json(enroll).await["secret_base32"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let code_now = |offset: i64| {
+        compute_totp(&secret, (Utc::now().timestamp() + offset).max(0) as u64).unwrap()
+    };
+    let verify = app
+        .clone()
+        .oneshot(api_req(
+            "POST",
+            "/api/v1/auth/2fa/totp/verify",
+            Some(json!({ "username": "alice@example.com", "code": code_now(0) })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(read_json(verify).await["verified"], true);
+
+    let peer: SocketAddr = "198.51.100.24:12345".parse().unwrap();
+    let login_req = |peer: SocketAddr, totp_code: Option<String>| {
+        let mut body = json!({
+            "username": "alice@example.com",
+            "password": "alice-password-123"
+        });
+        if let Some(code) = totp_code {
+            body["totp_code"] = json!(code);
+        }
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/api/v1/auth/login")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        req.extensions_mut().insert(ConnectInfo(peer));
+        req
+    };
+
+    // Step 1 (correct password, no code): totp_required signal, and
+    // repeating it past the guard threshold (3) never bans the IP.
+    for _ in 0..5 {
+        let resp = app.clone().oneshot(login_req(peer, None)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            read_json(resp).await["error"],
+            "unauthorized: totp_required"
+        );
+    }
+    // Empty code is also step 1, not a failure.
+    let resp = app
+        .clone()
+        .oneshot(login_req(peer, Some(String::new())))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        read_json(resp).await["error"],
+        "unauthorized: totp_required"
+    );
+
+    // Wrong codes DO record guard failures: 3 wrong -> banned next.
+    let valid: Vec<String> = [-30, 0, 30].iter().map(|o| code_now(*o)).collect();
+    let wrong = ["000000", "111111", "222222", "333333"]
+        .iter()
+        .find(|c| !valid.iter().any(|v| v == *c))
+        .unwrap()
+        .to_string();
+    for _ in 0..3 {
+        let resp = app
+            .clone()
+            .oneshot(login_req(peer, Some(wrong.clone())))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            read_json(resp).await["error"],
+            "unauthorized: invalid TOTP code"
+        );
+    }
+    let resp = app
+        .clone()
+        .oneshot(login_req(peer, Some(code_now(0))))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // From a clean IP, password + valid code signs straight in.
+    let clean_peer: SocketAddr = "198.51.100.25:12345".parse().unwrap();
+    let resp = app
+        .oneshot(login_req(clean_peer, Some(code_now(0))))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
 }
 
 #[tokio::test]

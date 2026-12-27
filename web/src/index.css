@@ -7,33 +7,10 @@
    palette: Inter, blue #1755d1 text / #2867ed primary, 1px borders,
    near-zero shadow, 8px controls, 13px cards, 15px dialogs, 6px badges. */
 @theme inline {
-  --default-border-width: 1px;
   --font-sans: "Inter", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --color-brand-50: #ebf2ff;
-  --color-brand-100: #dce9ff;
-  --color-brand-200: #bdd9ff;
-  --color-brand-300: #87baff;
-  --color-brand-400: #387aff;
-  --color-brand-500: #2867ed;
-  --color-brand-600: #195de7;
-  --color-brand-700: #1755d1;
-  --color-brand-800: #12439f;
-  --color-brand-950: #0c2a66;
-  --color-gray-50: #f7f9fc;
-  --color-gray-100: #edf1f7;
-  --color-gray-200: #e2e6ed;
-  --color-gray-300: #c0c6d1;
-  --color-gray-400: #8a97ab;
-  --color-gray-500: #5f6c81;
-  --color-gray-600: #4a5568;
-  --color-gray-700: #34415a;
-  --color-gray-800: #1c2739;
-  --color-gray-900: #141d30;
-  --color-success-50: #e9f8f1;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --color-success-500: #15b97b;
   --color-success-600: #056a4a;
-  --color-error-50: #fff0f0;
   --color-error-500: #bd3742;
 }
 
@@ -43,7 +20,6 @@
   --bg-surface: #ffffff; /* aligned --paper */
   --bg-subtle: #edf1f7; /* aligned --track */
   --bg-hover: #edf1f7; /* aligned --track (nav/list hover) */
-  --bg-rail: #ffffff; /* sidebar is paper in the aligned design */
   --border-hairline: #e2e6ed; /* aligned --line */
   /* color-mix(in srgb, --line, --sub 26%): aligned input border */
   --border-strong: #c0c6d1;
@@ -68,7 +44,6 @@
   --bg-surface: #151e2e; /* aligned dark --paper */
   --bg-subtle: #2d3b52; /* aligned dark --track */
   --bg-hover: #2d3b52;
-  --bg-rail: #151e2e;
   --border-hairline: #2b3647; /* aligned dark --line */
   /* color-mix(in srgb, --line, --sub 26%) in dark */
   --border-strong: #525d6e;
@@ -198,7 +173,7 @@
 
   code,
   pre {
-    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-variant-numeric: tabular-nums;
   }
 
@@ -208,16 +183,11 @@
       outline: 2px solid Highlight;
     }
     .mx-card,
-    .mx-stat,
     .mx-btn-outline,
     .mx-input {
       border: 1px solid ButtonText;
     }
   }
-}
-
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
 }
 
 /* Skip link */
@@ -228,7 +198,7 @@
   z-index: 100;
   transform: translateY(-200%);
   border-radius: 8px;
-  background: #2867ed;
+  background: var(--accent);
   padding: 0.5rem 0.875rem;
   font-size: 0.875rem;
   font-weight: 600;
@@ -269,13 +239,12 @@
     pointer-events: none;
   }
   .mx-btn-primary {
-    background: #2867ed;
+    background: var(--accent);
     border-color: #2260df;
     color: #fff;
-    box-shadow: none;
   }
   .mx-btn-primary:hover:not(:disabled) {
-    background: #1655d5;
+    background: var(--accent-hover);
   }
   .mx-btn-outline {
     /* color-mix(in srgb, --line, --sub 10%): aligned button border */
@@ -393,6 +362,10 @@
     visibility: visible;
     transform: translate(-50%, 0);
     transition: opacity 0.15s ease, transform 0.15s ease;
+  }
+  .mx-tip:hover .mx-tip-bubble-end,
+  .mx-tip:focus-within .mx-tip-bubble-end {
+    transform: translateY(0);
   }
 
   /* Overlays: aligned dialog shell (flat scrim, 15px radius, 1px border,
@@ -539,11 +512,6 @@
 svg.lucide { stroke-width: 1.8; }
 
 /* Aligned admin primitives */
-.mx-page-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem; margin-bottom:1.5625rem; }
-.mx-page-title { font-size:1.75rem; font-weight:660; letter-spacing:-.045em; line-height:1.3; color:var(--text-primary); }
-.mx-stat { border:1px solid var(--border-hairline); border-radius:13px; background:var(--bg-surface); padding:18px 19px; box-shadow:0 1px 2px rgba(21,31,55,.02); }
-/* dark card surface = --bg-surface everywhere (no per-class override) */
-.mx-tip:hover .mx-tip-bubble-end, .mx-tip:focus-within .mx-tip-bubble-end { transform: translateY(0); }
 .mx-badge { display:inline-flex; align-items:center; gap:.375rem; border-radius:6px; padding:3px 8px; font-size:.75rem; font-weight:540; line-height:1.35; white-space:nowrap; }
 .mx-table { width:100%; border-collapse:collapse; font-size:.875rem; }
 .mx-table th { font-size:.8125rem; font-weight:520; color:var(--text-secondary); background:var(--bg-canvas); text-align:left; white-space:nowrap; }
@@ -553,10 +521,10 @@ svg.lucide { stroke-width: 1.8; }
 .mx-table tbody tr:hover { background:var(--bg-canvas); }
 
 /* Semantic text colors: aligned --bad / --good in both themes. */
+/* Light values come from @theme (--color-error-500 / --color-success-600);
+   only the dark overrides live here. */
 @layer utilities {
-  .text-error-500 { color: #bd3742; }
   .dark .text-error-500 { color: #ffa3a8; }
-  .text-success-600 { color: #056a4a; }
   .dark .text-success-600 { color: #64e2b0; }
 }
 

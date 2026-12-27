@@ -5,6 +5,7 @@ import { mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import { destinationsError, emailError } from "../../lib/adminEasy";
 import { EmptyState, FieldError } from "./AdminEasy";
+import { useConfirm } from "../shared";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -28,6 +29,7 @@ function InfoTip({ text, label = "More info" }: { text: string; label?: string }
 }
 
 export function AliasesView({ store }: { store: MailoxStore }) {
+  const confirm = useConfirm();
   const [open, setOpen] = useState(false);
   const [address, setAddress] = useState("");
   const [gotoRaw, setGotoRaw] = useState("");
@@ -117,7 +119,7 @@ export function AliasesView({ store }: { store: MailoxStore }) {
   };
 
   const handleDelete = async (id: string, addr: string) => {
-    if (!window.confirm(`Delete alias ${addr}?`)) return;
+    if (!(await confirm({ title: `Delete alias ${addr}?`, confirmLabel: "Delete", danger: true }))) return;
     try {
       await mailoxApi.deleteAlias(id);
       store.setAliases((prev) => prev.filter((a) => a.id !== id));

@@ -3,6 +3,7 @@ import { Check, Copy, Filter, Forward, Hourglass, Plane, Trash2,
   Info,
 } from "lucide-react";
 import { mailoxApi } from "../../lib/api";
+import { useConfirm } from "../shared";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type {
   Mailbox,
@@ -57,6 +58,7 @@ function toLocalInput(iso?: string | null): string {
  * pushed to dovecrate (ManageSieve) or only stored.
  */
 export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: MailoxStore }) {
+  const confirm = useConfirm();
   const email = mailbox.username;
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -197,7 +199,7 @@ export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: M
   };
 
   const removeForwarding = async () => {
-    if (!window.confirm(`Remove forwarding for ${email}?`)) return;
+    if (!(await confirm({ title: `Remove forwarding for ${email}?`, confirmLabel: "Remove", danger: true }))) return;
     try {
       await mailoxApi.deleteForwarding(email);
       setForwarding(null);
@@ -237,7 +239,7 @@ export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: M
   };
 
   const removeVacation = async () => {
-    if (!window.confirm(`Remove vacation/auto-reply for ${email}?`)) return;
+    if (!(await confirm({ title: `Remove vacation/auto-reply for ${email}?`, confirmLabel: "Remove", danger: true }))) return;
     try {
       const res = await mailoxApi.deleteVacation(email);
       setVacation(null);
@@ -315,7 +317,7 @@ export function MailboxFeatures({ mailbox, store }: { mailbox: Mailbox; store: M
 
   const removeFilter = async (f: SieveFilter) => {
     if (rowBusy) return;
-    if (!window.confirm(`Delete filter “${f.name}”?`)) return;
+    if (!(await confirm({ title: `Delete filter “${f.name}”?`, confirmLabel: "Delete", danger: true }))) return;
     setRowBusy(f.id);
     try {
       const sync = await mailoxApi.deleteSieveFilter(email, f.id);

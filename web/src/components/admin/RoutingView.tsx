@@ -5,6 +5,7 @@ import { Plus, Search, Trash2, X,
 import { mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { BccType } from "../../types/api";
+import { useConfirm } from "../shared";
 
 type RoutingTab = "transports" | "relays" | "fwdhosts" | "bcc" | "rewrites" | "ratelimits";
 
@@ -45,12 +46,13 @@ function ActiveBadge({ active }: { active: boolean }) {
 function EmptyRow({ colSpan, text }: { colSpan: number; text: string }) {
   return (
     <tr>
-      <td colSpan={colSpan} className="py-10 text-center text-xs text-[var(--text-muted)]">{text}</td>
+      <td colSpan={colSpan} className="py-6 text-center text-xs text-[var(--text-muted)]">{text}</td>
     </tr>
   );
 }
 
 export function RoutingView({ store }: { store: MailoxStore }) {
+  const confirm = useConfirm();
   const [tab, setTab] = useState<RoutingTab>("transports");
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
@@ -103,7 +105,8 @@ export function RoutingView({ store }: { store: MailoxStore }) {
     }
   };
 
-  const confirmDelete = (what: string) => window.confirm(`Delete ${what}?`);
+  const confirmDelete = (what: string) =>
+    confirm({ title: `Delete ${what}?`, confirmLabel: "Delete", danger: true });
 
   return (
     <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3">
@@ -175,7 +178,7 @@ export function RoutingView({ store }: { store: MailoxStore }) {
                     <td className="hidden font-mono text-[var(--text-muted)] lg:table-cell">{tr.username ?? "—"}</td>
                     <td><ActiveBadge active={tr.active} /></td>
                     <td className="text-right">
-                      <button type="button" title="Delete transport map" aria-label={`Delete transport map for ${tr.destination}`} className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500" onClick={() => { if (confirmDelete(`transport map for ${tr.destination}`)) void run("Failed to delete transport map", async () => { await mailoxApi.deleteTransport(tr.id); store.setTransports((prev) => prev.filter((x) => x.id !== tr.id)); store.notify(`Deleted transport map for ${tr.destination}`, "info"); }); }}>
+                      <button type="button" title="Delete transport map" aria-label={`Delete transport map for ${tr.destination}`} className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500" onClick={async () => { if (await confirmDelete(`transport map for ${tr.destination}`)) void run("Failed to delete transport map", async () => { await mailoxApi.deleteTransport(tr.id); store.setTransports((prev) => prev.filter((x) => x.id !== tr.id)); store.notify(`Deleted transport map for ${tr.destination}`, "info"); }); }}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </td>
@@ -229,7 +232,7 @@ export function RoutingView({ store }: { store: MailoxStore }) {
                     <td className="hidden font-mono text-[var(--text-secondary)] lg:table-cell">{rh.username ?? "—"}</td>
                     <td><ActiveBadge active={rh.active} /></td>
                     <td className="text-right">
-                      <button type="button" title="Delete relay host" aria-label={`Delete relay host ${rh.hostname}`} className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500" onClick={() => { if (confirmDelete(`relay host ${rh.hostname}`)) void run("Failed to delete relay host", async () => { await mailoxApi.deleteRelayhost(rh.id); store.setRelayhosts((prev) => prev.filter((x) => x.id !== rh.id)); store.notify(`Deleted relay host ${rh.hostname}`, "info"); }); }}>
+                      <button type="button" title="Delete relay host" aria-label={`Delete relay host ${rh.hostname}`} className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500" onClick={async () => { if (await confirmDelete(`relay host ${rh.hostname}`)) void run("Failed to delete relay host", async () => { await mailoxApi.deleteRelayhost(rh.id); store.setRelayhosts((prev) => prev.filter((x) => x.id !== rh.id)); store.notify(`Deleted relay host ${rh.hostname}`, "info"); }); }}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </td>
@@ -284,7 +287,7 @@ export function RoutingView({ store }: { store: MailoxStore }) {
                     <td className="text-[var(--text-secondary)]">{fh.keep_spam_filter ? "Kept" : "Bypassed"}</td>
                     <td><ActiveBadge active={fh.active} /></td>
                     <td className="text-right">
-                      <button type="button" title="Delete forwarding host" aria-label={`Delete forwarding host ${fh.host}`} className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500" onClick={() => { if (confirmDelete(`forwarding host ${fh.host}`)) void run("Failed to delete forwarding host", async () => { await mailoxApi.deleteFwdhost(fh.id); store.setFwdhosts((prev) => prev.filter((x) => x.id !== fh.id)); store.notify(`Deleted forwarding host ${fh.host}`, "info"); }); }}>
+                      <button type="button" title="Delete forwarding host" aria-label={`Delete forwarding host ${fh.host}`} className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500" onClick={async () => { if (await confirmDelete(`forwarding host ${fh.host}`)) void run("Failed to delete forwarding host", async () => { await mailoxApi.deleteFwdhost(fh.id); store.setFwdhosts((prev) => prev.filter((x) => x.id !== fh.id)); store.notify(`Deleted forwarding host ${fh.host}`, "info"); }); }}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </td>
@@ -342,7 +345,7 @@ export function RoutingView({ store }: { store: MailoxStore }) {
                     <td className="hidden font-mono text-[var(--text-muted)] lg:table-cell">{b.domain}</td>
                     <td><ActiveBadge active={b.active} /></td>
                     <td className="text-right">
-                      <button type="button" title="Delete BCC map" aria-label={`Delete BCC map for ${b.local_dest}`} className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500" onClick={() => { if (confirmDelete(`BCC map for ${b.local_dest}`)) void run("Failed to delete BCC map", async () => { await mailoxApi.deleteBccMap(b.id); store.setBccMaps((prev) => prev.filter((x) => x.id !== b.id)); store.notify(`Deleted BCC map for ${b.local_dest}`, "info"); }); }}>
+                      <button type="button" title="Delete BCC map" aria-label={`Delete BCC map for ${b.local_dest}`} className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500" onClick={async () => { if (await confirmDelete(`BCC map for ${b.local_dest}`)) void run("Failed to delete BCC map", async () => { await mailoxApi.deleteBccMap(b.id); store.setBccMaps((prev) => prev.filter((x) => x.id !== b.id)); store.notify(`Deleted BCC map for ${b.local_dest}`, "info"); }); }}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </td>
@@ -391,7 +394,7 @@ export function RoutingView({ store }: { store: MailoxStore }) {
                     <td className="font-mono text-[var(--text-secondary)]">→ {r.target_address}</td>
                     <td><ActiveBadge active={r.active} /></td>
                     <td className="text-right">
-                      <button type="button" title="Delete recipient map" aria-label={`Delete recipient map ${r.source_pattern}`} className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500" onClick={() => { if (confirmDelete(`recipient map ${r.source_pattern}`)) void run("Failed to delete recipient map", async () => { await mailoxApi.deleteRecipientMap(r.id); store.setRecipientMaps((prev) => prev.filter((x) => x.id !== r.id)); store.notify(`Deleted recipient map ${r.source_pattern}`, "info"); }); }}>
+                      <button type="button" title="Delete recipient map" aria-label={`Delete recipient map ${r.source_pattern}`} className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500" onClick={async () => { if (await confirmDelete(`recipient map ${r.source_pattern}`)) void run("Failed to delete recipient map", async () => { await mailoxApi.deleteRecipientMap(r.id); store.setRecipientMaps((prev) => prev.filter((x) => x.id !== r.id)); store.notify(`Deleted recipient map ${r.source_pattern}`, "info"); }); }}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </td>
@@ -447,7 +450,7 @@ export function RoutingView({ store }: { store: MailoxStore }) {
                     <td className="font-mono">{rl.max_messages} msgs</td>
                     <td className="font-mono text-[var(--text-muted)]">{rl.timeframe_secs}s</td>
                     <td className="text-right">
-                      <button type="button" title="Delete rate limit" aria-label={`Delete rate limit for ${rl.object}`} className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500" onClick={() => { if (confirmDelete(`rate limit for ${rl.object}`)) void run("Failed to delete rate limit", async () => { await mailoxApi.deleteRatelimit(rl.object); store.setRatelimits((prev) => prev.filter((x) => x.object !== rl.object)); store.notify(`Deleted rate limit for ${rl.object}`, "info"); }); }}>
+                      <button type="button" title="Delete rate limit" aria-label={`Delete rate limit for ${rl.object}`} className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500" onClick={async () => { if (await confirmDelete(`rate limit for ${rl.object}`)) void run("Failed to delete rate limit", async () => { await mailoxApi.deleteRatelimit(rl.object); store.setRatelimits((prev) => prev.filter((x) => x.object !== rl.object)); store.notify(`Deleted rate limit for ${rl.object}`, "info"); }); }}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </td>

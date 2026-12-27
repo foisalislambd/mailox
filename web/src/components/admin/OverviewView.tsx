@@ -530,7 +530,7 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
               ))}
             </div>
           ) : activityMax === 0 ? (
-            <div className="flex flex-1 flex-col items-center justify-center px-4 py-10 text-center text-[13px] text-[var(--text-muted)]">
+            <div className="flex flex-1 flex-col items-center justify-center px-4 py-6 text-center text-[13px] text-[var(--text-muted)]">
               <Inbox className="mb-2 h-5 w-5 opacity-50" />
               No admin activity in the last 14 days.
             </div>
@@ -589,7 +589,7 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
               <span className="mx-skeleton mx-auto block h-[130px] w-[130px] rounded-full" />
             </div>
           ) : store.mailboxes.length === 0 ? (
-            <div className="px-2 py-10 text-center text-[13px] text-[var(--text-muted)]">
+            <div className="px-2 py-6 text-center text-[13px] text-[var(--text-muted)]">
               <Mail className="mx-auto mb-2 h-5 w-5 opacity-50" />
               No mailboxes yet — storage appears once one is created.
             </div>
@@ -759,7 +759,7 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
                 ))}
               </div>
             ) : (
-              <div className="px-4 py-8 text-center text-[13px] text-[var(--text-muted)]">
+              <div className="px-4 py-6 text-center text-[13px] text-[var(--text-muted)]">
                 <Mail className="mx-auto mb-2 h-5 w-5 opacity-50" />
                 No activity yet.
               </div>

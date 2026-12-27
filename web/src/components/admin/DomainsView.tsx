@@ -22,6 +22,7 @@ import { domainError } from "../../lib/adminEasy";
 import { CopyButton, EmptyState } from "./AdminEasy";
 import { DomainFeatures } from "./DomainFeatures";
 import { SetupWizard } from "./SetupWizard";
+import { useConfirm } from "../shared";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -45,6 +46,7 @@ function InfoTip({ text, label = "More info" }: { text: string; label?: string }
 }
 
 export function DomainsView({ store }: { store: MailoxStore }) {
+  const confirm = useConfirm();
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<"name" | "mailboxes" | "dns">("name");
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -154,7 +156,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
 
   const handleRotateDkim = async () => {
     if (!selectedDomain || busy) return;
-    if (!window.confirm(`Rotate DKIM key for ${selectedDomain.domain}? The old key is deactivated; publish the new DNS record afterwards.`)) return;
+    if (!(await confirm({ title: `Rotate DKIM key for ${selectedDomain.domain}?`, message: "The old key is deactivated; publish the new DNS record afterwards.", confirmLabel: "Rotate", danger: true }))) return;
     setBusy(true);
     try {
       const res = await mailoxApi.rotateDkimKey(
@@ -175,7 +177,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
   };
 
   const handleDeleteDomain = async (dom: string) => {
-    if (!window.confirm(`Delete domain ${dom}? Its mailboxes and aliases may stop working.`)) return;
+    if (!(await confirm({ title: `Delete domain ${dom}?`, message: "Its mailboxes and aliases may stop working.", confirmLabel: "Delete", danger: true }))) return;
     try {
       await mailoxApi.deleteDomain(dom);
       store.setDomains((prev) => prev.filter((d) => d.domain !== dom));
@@ -329,10 +331,8 @@ export function DomainsView({ store }: { store: MailoxStore }) {
           <div className="flex flex-1 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
             <EmptyState
               icon={<Globe className="h-7 w-7" />}
-              title="No domain yet"
-              hint="Guided setup takes you through domain, DNS, mailbox and a test mail."
-              actionLabel="Start guided setup"
-              onAction={() => setWizardOpen(true)}
+              title={store.domains.length === 0 ? "No domain yet" : "No domains match"}
+              hint={store.domains.length === 0 ? "Start guided setup from the list." : "Clear the search to see all domains."}
             />
           </div>
         ) : (

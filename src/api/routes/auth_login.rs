@@ -57,23 +57,46 @@ fn unauthorized(msg: &str) -> crate::api::error::ApiError {
     MailoxError::Unauthorized(msg.into()).into()
 }
 
+/// Outcome of the second login step, checked only after the password
+/// has already verified.
+///
+/// Two-step contract for `POST /api/v1/auth/login`:
+/// - No 2FA enrolled (or a valid code): login proceeds as before.
+/// - 2FA enrolled but no code sent (step 1 of the two-step UI):
+///   `401 {"error":"totp_required","status":401}`. This is NOT an auth
+///   failure — the password was correct — so it must not record a
+///   guard failure or count toward a ban.
+/// - 2FA enrolled and a wrong code sent: `401` with
+///   `"invalid TOTP code"`, and the caller records a guard failure.
+enum TotpOutcome {
+    /// No verified enrollment, or the supplied code is valid.
+    Ok,
+    /// Verified enrollment, but no (or an empty) code was supplied.
+    Required,
+    /// Verified enrollment and a non-empty code that did not verify.
+    Invalid,
+}
+
 async fn check_totp(
     state: &AppState,
     username: &str,
     code: Option<&str>,
-) -> Result<(), crate::api::error::ApiError> {
+) -> Result<TotpOutcome, crate::api::error::ApiError> {
     if let Some(enrollment) = state.repo.get_totp(username).await? {
         if enrollment.verified {
+            let Some(code) = code.map(str::trim).filter(|c| !c.is_empty()) else {
+                return Ok(TotpOutcome::Required);
+            };
             let now = Utc::now().timestamp().max(0) as u64;
-            let ok = code.is_some_and(|c| {
-                verify_totp(&enrollment.secret_base32, c, now, 1).unwrap_or(false)
+            let ok = verify_totp(&enrollment.secret_base32, code, now, 1).unwrap_or(false);
+            return Ok(if ok {
+                TotpOutcome::Ok
+            } else {
+                TotpOutcome::Invalid
             });
-            if !ok {
-                return Err(unauthorized("valid TOTP code required"));
-            }
         }
     }
-    Ok(())
+    Ok(TotpOutcome::Ok)
 }
 
 pub async fn login(
@@ -133,9 +156,16 @@ pub async fn login(
         return Err(unauthorized("invalid username or password"));
     };
 
-    if let Err(err) = check_totp(&state, &username, payload.totp_code.as_deref()).await {
-        record_failure(state.clone(), ip).await;
-        return Err(err);
+    match check_totp(&state, &username, payload.totp_code.as_deref()).await? {
+        TotpOutcome::Ok => {}
+        // Step 1 of two-step login: password verified, code not yet
+        // asked for. Signal the client to show the 2FA screen; never
+        // record a guard/auth failure for this.
+        TotpOutcome::Required => return Err(unauthorized("totp_required")),
+        TotpOutcome::Invalid => {
+            record_failure(state.clone(), ip).await;
+            return Err(unauthorized("invalid TOTP code"));
+        }
     }
     if let Some(ip) = ip {
         let _ = state.guard.record_success(ip).await;

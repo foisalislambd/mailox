@@ -1,9 +1,7 @@
 import { useEffect, useRef } from "react";
 import {
-  ChevronRight,
   Keyboard,
   Loader2,
-  LogOut,
   Menu,
   Moon,
   PanelLeft,
@@ -30,23 +28,21 @@ export type AdminSection =
 
 interface AdminLayoutProps {
   section: AdminSection;
-  onNavigate: (path: string) => void;
   onOpenPalette: () => void;
-  onOpenShortcuts?: () => void;
-  onSignOut?: () => void;
+  onOpenShortcuts: () => void;
   store: MailoxStore;
   children: React.ReactNode;
-  /** Shell state owned by App: desktop sidebar visibility (design ".mini"). */
-  sidebarCollapsed?: boolean;
-  onToggleSidebar?: () => void;
+  /** Shell state owned by App: desktop sidebar visibility. */
+  sidebarCollapsed: boolean;
+  onToggleSidebar: () => void;
   /** Opens the AppRail mobile drawer (full sidebar) from the header. */
-  onOpenMobileNav?: () => void;
-  dark?: boolean;
-  onToggleDark?: () => void;
+  onOpenMobileNav: () => void;
+  dark: boolean;
+  onToggleDark: () => void;
 }
 
-/** Breadcrumb titles use the supplied design's labels. */
-const SECTION_TITLES: Record<AdminSection, string> = {
+/** Section titles: header heading here, document.title in App. */
+export const SECTION_TITLES: Record<AdminSection, string> = {
   overview: "Dashboard",
   queue: "Mail queue",
   quarantine: "Quarantine",
@@ -63,18 +59,17 @@ const SECTION_TITLES: Record<AdminSection, string> = {
 };
 
 /**
- * Admin chrome: header (breadcrumb, search, theme, shortcuts, API status,
- * sign out) + content. Navigation lives in the unified AppRail sidebar —
- * this layout no longer renders its own sidebar or drawer.
+ * Admin chrome: header (section title, search, API status dot, theme,
+ * shortcuts) + content. Navigation, account and sign-out live in the
+ * unified AppRail sidebar — no second nav, breadcrumb or sign-out here.
  */
 export function AdminLayout({
   section,
   onOpenPalette,
   onOpenShortcuts,
-  onSignOut,
   store,
   children,
-  sidebarCollapsed = false,
+  sidebarCollapsed,
   onToggleSidebar,
   onOpenMobileNav,
   dark,
@@ -113,43 +108,29 @@ export function AdminLayout({
         <header className="mx-no-print flex h-14 shrink-0 items-center gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 sm:px-5 md:h-[66px] lg:px-6">
           <div className="flex min-w-0 items-center gap-1.5">
             {/* Mobile: open the AppRail drawer. Desktop: hide/show sidebar. */}
-            {onOpenMobileNav && (
-              <button
-                type="button"
-                onClick={onOpenMobileNav}
-                aria-label="Open navigation"
-                aria-haspopup="dialog"
-                className="mx-icon-btn -ml-1 shrink-0 md:hidden"
-              >
-                <Menu className="h-5 w-5" aria-hidden="true" />
-              </button>
-            )}
-            {onToggleSidebar && (
-              <button
-                type="button"
-                onClick={onToggleSidebar}
-                title={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
-                aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
-                aria-expanded={!sidebarCollapsed}
-                className="mx-icon-btn -ml-1 hidden shrink-0 md:inline-flex"
-              >
-                <PanelLeft className="h-[18px] w-[18px]" aria-hidden="true" />
-              </button>
-            )}
-            <span
-              aria-hidden="true"
-              className="hidden text-sm text-[var(--text-muted)] sm:inline"
+            <button
+              type="button"
+              onClick={onOpenMobileNav}
+              aria-label="Open navigation"
+              aria-haspopup="dialog"
+              className="mx-icon-btn -ml-1 shrink-0 md:hidden"
             >
-              Administration
-            </span>
-            <ChevronRight
-              className="hidden h-4 w-4 shrink-0 text-[var(--text-muted)] sm:block"
-              aria-hidden="true"
-            />
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              title={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+              aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+              aria-expanded={!sidebarCollapsed}
+              className="mx-icon-btn -ml-1 hidden shrink-0 md:inline-flex"
+            >
+              <PanelLeft className="h-[18px] w-[18px]" aria-hidden="true" />
+            </button>
             <h1 className="truncate text-sm font-semibold text-[var(--text-primary)]">
               {SECTION_TITLES[section]}
             </h1>
-            <span className="ml-1 flex shrink-0 items-center xl:hidden" title={statusText}>
+            <span className="ml-1 flex shrink-0 items-center" title={statusText}>
               {statusDot}
               <span className="sr-only" role="status">
                 {statusText}
@@ -177,14 +158,6 @@ export function AdminLayout({
           </button>
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2.5">
-            <div
-              role="status"
-              className="hidden items-center gap-2 rounded-lg bg-[var(--bg-canvas)] px-2.5 py-2 text-xs font-medium text-[var(--text-secondary)] xl:flex"
-            >
-              {statusDot}
-              <span className="truncate">{statusText}</span>
-            </div>
-
             <button
               type="button"
               onClick={onOpenPalette}
@@ -195,48 +168,31 @@ export function AdminLayout({
               <Search className="h-4 w-4" aria-hidden="true" />
             </button>
 
-            {onToggleDark && (
-              <button
-                type="button"
-                onClick={onToggleDark}
-                title={dark ? "Light mode" : "Dark mode"}
-                aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
-                aria-pressed={dark}
-                className="mx-icon-btn border border-[var(--border-hairline)]"
-              >
-                {dark ? (
-                  <Sun className="h-4 w-4" aria-hidden="true" />
-                ) : (
-                  <Moon className="h-4 w-4" aria-hidden="true" />
-                )}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={onToggleDark}
+              title={dark ? "Light mode" : "Dark mode"}
+              aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
+              aria-pressed={dark}
+              className="mx-icon-btn border border-[var(--border-hairline)]"
+            >
+              {dark ? (
+                <Sun className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Moon className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
 
-            {onOpenShortcuts && (
-              <button
-                type="button"
-                onClick={onOpenShortcuts}
-                title="Keyboard shortcuts (?)"
-                aria-label="Keyboard shortcuts"
-                aria-keyshortcuts="?"
-                className="mx-icon-btn hidden border border-[var(--border-hairline)] sm:inline-flex"
-              >
-                <Keyboard className="h-4 w-4" aria-hidden="true" />
-              </button>
-            )}
-
-            {onSignOut && (
-              <button
-                type="button"
-                onClick={onSignOut}
-                title={store.currentUser ? `Sign out (${store.currentUser.username})` : "Sign out"}
-                aria-label="Sign out"
-                className="mx-btn mx-btn-outline px-2.5 sm:px-3.5"
-              >
-                <LogOut className="h-4 w-4 text-[var(--text-secondary)]" aria-hidden="true" />
-                <span className="hidden sm:inline">Sign out</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={onOpenShortcuts}
+              title="Keyboard shortcuts (?)"
+              aria-label="Keyboard shortcuts"
+              aria-keyshortcuts="?"
+              className="mx-icon-btn hidden border border-[var(--border-hairline)] sm:inline-flex"
+            >
+              <Keyboard className="h-4 w-4" aria-hidden="true" />
+            </button>
           </div>
         </header>
 
