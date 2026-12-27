@@ -35,3 +35,10 @@ base_url = "https://mail.example.com"
 [tls]
 cert_path = "/etc/mailox/certs/fullchain.pem"
 key_path = "/etc/mailox/certs/privkey.pem"
+[activesync]
+# Exchange ActiveSync basic mail sync, served on the [jmap] HTTP
+# listener; Traefik routes only /Microsoft-Server-ActiveSync to it
+# publicly (see deploy/install.sh dynamic.yml). public_url is
+# advertised by Autodiscover; install.sh substitutes the hostname.
+enabled = true
+public_url = "https://mail.example.com"
