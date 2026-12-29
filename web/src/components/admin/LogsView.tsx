@@ -14,6 +14,7 @@ import {
 import { getStoredApiKey, mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { LogSourceInfo, UnifiedLogEntry } from "../../types/api";
+import { SectionSkeleton } from "../shared";
 
 type Level = "ERROR" | "WARN" | "INFO" | "DEBUG" | "—";
 type StreamStatus = "connecting" | "live" | "error" | "idle";
@@ -365,7 +366,7 @@ export function LogsView({ store }: { store: MailoxStore }) {
         : "bg-rose-500";
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3">
+    <div className="w-full min-w-0 space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 text-xs font-medium">
           {(
@@ -492,21 +493,38 @@ export function LogsView({ store }: { store: MailoxStore }) {
             </div>
           )}
 
-          <p aria-live="polite" className="text-xs text-[var(--text-muted)]">
-            {filtered.length} of {lines.length} {lines.length === 1 ? "line" : "lines"}
-            {paused && pending > 0 ? ` · ${pending} held while paused` : ""}
-          </p>
+          {(filtered.length !== lines.length || (paused && pending > 0)) && (
+            <p aria-live="polite" className="text-xs text-[var(--text-muted)]">
+              {filtered.length} of {lines.length} {lines.length === 1 ? "line" : "lines"}
+              {paused && pending > 0 ? ` · ${pending} held while paused` : ""}
+            </p>
+          )}
 
           <div className="mx-card overflow-hidden font-mono text-[11.5px]">
             <div ref={scrollRef} className="mx-scroll h-[58dvh] min-h-64 overflow-auto">
               {filtered.length === 0 ? (
+                lines.length === 0 && status === "connecting" ? (
+                  <div className="p-4 font-sans">
+                    <SectionSkeleton rows={5} label="Connecting to the log stream" />
+                  </div>
+                ) : (
                 <div className="px-4 py-10 text-center font-sans text-xs text-[var(--text-muted)]">
-                  {lines.length === 0
-                    ? status === "connecting"
-                      ? "Connecting to the log stream…"
-                      : "No log lines yet. New lines appear here as services write them."
-                    : "No log lines match your filter."}
+                  {lines.length === 0 ? (
+                    "No log lines yet."
+                  ) : (
+                    <>
+                      <span className="block">No log lines match.</span>
+                      <button
+                        type="button"
+                        onClick={() => { setSearch(""); setLevel("All"); }}
+                        className="mx-btn mx-btn-outline mt-3"
+                      >
+                        Clear search & filters
+                      </button>
+                    </>
+                  )}
                 </div>
+                )
               ) : (
                 <div className="divide-y divide-[var(--border-hairline)]">
                   {filtered.map((log) => (
@@ -607,7 +625,7 @@ function AuditLogs({
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter audit…"
+            placeholder="Search audit…"
             aria-label="Filter audit logs"
             className="mx-input min-h-10 pr-10 pl-8 font-mono text-xs"
           />
@@ -633,18 +651,32 @@ function AuditLogs({
         </button>
       </div>
 
-      <p aria-live="polite" className="text-xs text-[var(--text-muted)]">
-        {combined.length} {combined.length === 1 ? "entry" : "entries"}
-        {combined.length > visible.length ? ` · showing first ${visible.length}` : ""}
-      </p>
+      {combined.length > visible.length && (
+        <p aria-live="polite" className="text-xs text-[var(--text-muted)]">
+          Showing first {visible.length} of {combined.length} entries
+        </p>
+      )}
 
       <div className="mx-card overflow-hidden font-mono text-[11.5px]">
         {combined.length === 0 ? (
-          <div className="py-6 text-center font-sans text-xs text-[var(--text-muted)]">
-            {store.auditLogs.length === 0 && store.unifiedLogs.length === 0
-              ? "No audit entries yet."
-              : "No audit entries match your filter."}
+          (store.loading || busy) && store.auditLogs.length === 0 && store.unifiedLogs.length === 0 ? (
+            <div className="p-4 font-sans">
+              <SectionSkeleton rows={4} label="Loading audit entries" />
+            </div>
+          ) : (
+          <div className="px-4 py-6 text-center font-sans text-xs text-[var(--text-muted)]">
+            {store.auditLogs.length === 0 && store.unifiedLogs.length === 0 ? (
+              "No audit entries yet."
+            ) : (
+              <>
+                <span className="block">No audit entries match.</span>
+                <button type="button" onClick={() => setSearch("")} className="mx-btn mx-btn-outline mt-3">
+                  Clear search
+                </button>
+              </>
+            )}
           </div>
+          )
         ) : (
           <div className="divide-y divide-[var(--border-hairline)]">
             {visible.map((log) => (

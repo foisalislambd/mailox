@@ -28,7 +28,7 @@ import {
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { DnsRecordsResponse } from "../../types/api";
 import { CopyButton, FieldError, PasswordField, ShareSummary } from "./AdminEasy";
-import { useConfirm } from "../shared";
+import { SectionSkeleton, useConfirm } from "../shared";
 
 const STEPS = [
   { label: "Domain", icon: Globe },
@@ -285,7 +285,7 @@ export function SetupWizard({
           {step === 0 && (
             <div className="space-y-3">
               <p className="text-[13px] text-[var(--text-secondary)]">
-                Which domain will receive mail? Example: <span className="font-mono">example.com</span>
+                Which domain will receive mail?
               </p>
               {store.domains.length > 0 && (
                 <label className="block">
@@ -350,20 +350,16 @@ export function SetupWizard({
           {step === 1 && (
             <div className="space-y-3">
               <p className="text-[13px] text-[var(--text-secondary)]">
-                Add these records where you manage DNS for{" "}
+                Publish these records for{" "}
                 <span className="font-mono font-semibold text-[var(--text-primary)]">{domain}</span>,
-                then re-check. DNS changes can take a while to appear.
+                then re-check.
               </p>
               {dnsError ? (
                 <div role="alert" className="rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2.5 text-rose-800 dark:text-rose-200">
                   Could not check DNS: {dnsError}
                 </div>
               ) : dnsLoading && !dns ? (
-                <div role="status" className="space-y-2" aria-label="Checking DNS">
-                  {[0, 1, 2].map((i) => (
-                    <span key={i} className="mx-skeleton block h-10 w-full" />
-                  ))}
-                </div>
+                <SectionSkeleton rows={3} label="Checking DNS" />
               ) : dns ? (
                 <>
                   <p aria-live="polite" className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
@@ -396,7 +392,13 @@ export function SetupWizard({
                                   : "bg-amber-500/12 text-amber-700 dark:text-amber-300"
                             }`}
                           >
-                            {rec.status === "ok" ? "Found" : rec.status}
+                            {rec.status === "ok"
+                              ? "Found"
+                              : rec.status === "missing"
+                                ? "Missing"
+                                : rec.status === "mismatch"
+                                  ? "Different value"
+                                  : "Could not check"}
                           </span>
                           {rec.required && rec.status !== "ok" && (
                             <span className="text-[11px] font-medium text-rose-700 dark:text-rose-300">Required</span>
@@ -458,7 +460,6 @@ export function SetupWizard({
                   <p className="text-[13px] text-[var(--text-secondary)]">
                     Create the first mailbox on{" "}
                     <span className="font-mono font-semibold text-[var(--text-primary)]">{domain}</span>.
-                    A strong password is generated for you.
                   </p>
                   <div>
                     <label className="mx-label" htmlFor="wizard-local">
@@ -526,8 +527,7 @@ export function SetupWizard({
                 <span className="font-mono font-semibold text-[var(--text-primary)]">
                   {testTarget ?? `someone@${domain}`}
                 </span>{" "}
-                from any other account (e.g. your personal Gmail), then open the mailbox to confirm it
-                arrived. Also send one reply out to check sending.
+                from another account, then open the mailbox and reply.
               </p>
               {dnsRequiredMissing > 0 && (
                 <p className="flex items-start gap-1.5 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2.5 text-amber-800 dark:text-amber-200">
@@ -570,7 +570,7 @@ export function SetupWizard({
               </div>
               <p className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
                 <Mail className="h-3.5 w-3.5" />
-                No test mail after a few minutes? Check the Queue and Quarantine pages.
+                Not arrived? Check Queue and Quarantine.
               </p>
               <div className="flex justify-between gap-2 pt-1">
                 <button type="button" onClick={() => setStep(2)} className="mx-btn mx-btn-outline">

@@ -22,7 +22,7 @@ import { domainError } from "../../lib/adminEasy";
 import { CopyButton, EmptyState } from "./AdminEasy";
 import { DomainFeatures } from "./DomainFeatures";
 import { SetupWizard } from "./SetupWizard";
-import { useConfirm } from "../shared";
+import { SectionSkeleton, useConfirm } from "../shared";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -79,7 +79,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
   const [createNote, setCreateNote] = useState<string | null>(null);
 
   const dnsPending = (domain: string) =>
-    store.dnsChecks[domain]?.filter((c) => c.status !== "verified").length ?? 0;
+    store.dnsChecks[domain]?.filter((c) => c.required && c.status !== "verified").length ?? 0;
 
   const filteredDomains = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -238,7 +238,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
   const labelCls = "mx-label";
 
   return (
-    <div className="mx-auto flex w-full min-w-0 max-w-[1320px] flex-col gap-4 lg:h-full lg:flex-row">
+    <div className="flex w-full min-w-0 flex-col gap-4 lg:h-full lg:flex-row">
       <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-xl lg:w-[300px] border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
         <div className="border-b border-[var(--border-hairline)] p-3">
           <div className="flex items-center justify-between">
@@ -276,11 +276,12 @@ export function DomainsView({ store }: { store: MailoxStore }) {
 
         <div className="max-h-72 divide-y divide-[var(--border-hairline)] overflow-y-auto lg:max-h-none lg:flex-1">
           {filteredDomains.length === 0 ? (
-            store.domains.length === 0 ? (
+            store.loading && store.domains.length === 0 ? (
+              <div className="p-3"><SectionSkeleton rows={4} label="Loading domains" /></div>
+            ) : store.domains.length === 0 ? (
               <EmptyState
                 icon={<Globe className="h-7 w-7" />}
                 title="No domains yet"
-                hint="Guided setup adds the domain, checks DNS and creates a mailbox."
                 actionLabel="Start guided setup"
                 onAction={() => setWizardOpen(true)}
               />
@@ -328,13 +329,20 @@ export function DomainsView({ store }: { store: MailoxStore }) {
 
       <section className="flex min-w-0 flex-1 flex-col gap-4 lg:overflow-y-auto">
         {!selectedDomain ? (
+          store.loading && store.domains.length === 0 ? (
+            <div className="flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+              <SectionSkeleton rows={5} label="Loading domain" />
+            </div>
+          ) : (
           <div className="flex flex-1 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
             <EmptyState
               icon={<Globe className="h-7 w-7" />}
-              title={store.domains.length === 0 ? "No domain yet" : "No domains match"}
-              hint={store.domains.length === 0 ? "Start guided setup from the list." : "Clear the search to see all domains."}
+              title={store.domains.length === 0 ? "No domains yet" : "No domains match"}
+              actionLabel={store.domains.length === 0 ? "Start guided setup" : "Clear filter"}
+              onAction={store.domains.length === 0 ? () => setWizardOpen(true) : () => setSearch("")}
             />
           </div>
+          )
         ) : (
           <>
             <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
@@ -382,8 +390,8 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                 </div>
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
-                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[var(--text-secondary)]">Backup mail server (MX): {selectedDomain.backup_mx ? "on" : "off"}</span>
-                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[var(--text-secondary)]">Forward all mail elsewhere: {selectedDomain.relay_all_recipients ? "on" : "off"}</span>
+                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[var(--text-secondary)]">Backup MX: {selectedDomain.backup_mx ? "on" : "off"}</span>
+                <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[var(--text-secondary)]">Relay all recipients: {selectedDomain.relay_all_recipients ? "on" : "off"}</span>
               </div>
               <DomainFeatures key={selectedDomain.domain} domain={selectedDomain} store={store} />
             </div>
@@ -392,7 +400,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
             <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
               <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border-hairline)] px-4 py-2.5">
                 <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
-                  <KeyRound className="h-4 w-4 text-[var(--accent)]" /> DKIM Keys
+                  <KeyRound className="h-4 w-4 text-[var(--accent)]" /> DKIM keys
                   <InfoTip label="About DKIM keys" text="Generate a key, then publish its TXT record in DNS. Rotating deactivates the old key — update DNS after." />
                 </h3>
                 <div className="flex w-full flex-wrap items-center gap-2 text-xs sm:w-auto">
@@ -415,10 +423,10 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                   <button type="button" onClick={() => void loadDkim(selectedDomain.domain)} className="inline-flex min-h-10 items-center font-semibold underline">Retry</button>
                 </div>
               ) : dkimLoading ? (
-                <div role="status" className="space-y-2 px-4 py-4"><span className="mx-skeleton block h-4 w-56 max-w-full" /><span className="mx-skeleton block h-10 w-full" /><span className="sr-only">Loading DKIM keys…</span></div>
+                <div className="px-4 py-4"><SectionSkeleton rows={2} label="Loading DKIM keys" /></div>
               ) : dkimKeys.length === 0 ? (
                 <div className="px-4 py-6 text-center text-xs text-[var(--text-muted)]">
-                  No DKIM keys for {selectedDomain.domain} yet. Generate one, then publish its TXT record.
+                  No DKIM keys yet.
                 </div>
               ) : (
                 <div className="divide-y divide-[var(--border-hairline)]">
@@ -450,7 +458,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-[1px] sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label="Add domain" onClick={() => setModalOpen(false)}>
           <div className="mx-pop max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-sm sm:max-h-[90vh] sm:rounded-xl sm:pb-4" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">Add Domain <span className="font-normal text-[var(--text-muted)]">· Step {step} of 3</span></h2>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">Add domain <span className="font-normal text-[var(--text-muted)]">· Step {step} of 3</span></h2>
               <button type="button" onClick={() => setModalOpen(false)} aria-label="Close" className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)]"><X className="h-4 w-4" /></button>
             </div>
 
@@ -465,7 +473,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                 </div>
                 <div>
                   <label className={labelCls} htmlFor="new-domain-desc">Description</label>
-                  <input id="new-domain-desc" placeholder="Optional description" value={newDesc} onChange={(e) => setNewDesc(e.target.value)} className={`${inputCls} font-sans`} />
+                  <input id="new-domain-desc" placeholder="Description (optional)" value={newDesc} onChange={(e) => setNewDesc(e.target.value)} className={`${inputCls} font-sans`} />
                 </div>
                 <div className="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2">
                   <div>
@@ -487,8 +495,8 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                 </div>
                 <div className="space-y-1.5 text-[var(--text-secondary)]">
                   <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={newActive} onChange={(e) => setNewActive(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Active</label>
-                  <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={newBackupMx} onChange={(e) => setNewBackupMx(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Backup mail server (MX)<InfoTip label="About backup MX" text="Accept mail for this domain when the main server is down, and deliver it later." /></label>
-                  <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={newRelayAll} onChange={(e) => setNewRelayAll(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Forward all mail elsewhere<InfoTip label="About relay all" text="Relay every recipient of this domain to another server instead of local mailboxes." /></label>
+                  <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={newBackupMx} onChange={(e) => setNewBackupMx(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Backup MX<InfoTip label="About backup MX" text="Accept mail for this domain when the main server is down, and deliver it later." /></label>
+                  <label className="flex min-h-10 items-center gap-2"><input type="checkbox" checked={newRelayAll} onChange={(e) => setNewRelayAll(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Relay all recipients<InfoTip label="About relay all" text="Relay every recipient of this domain to another server instead of local mailboxes." /></label>
                 </div>
                 <div className="flex justify-end pt-2">
                   <button type="button" disabled={!domainValid} onClick={() => setStep(2)} className="mx-btn mx-btn-primary">Next</button>
@@ -513,7 +521,7 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                 <div className="flex justify-between pt-2">
                   <button type="button" onClick={() => setStep(1)} className="mx-btn mx-btn-outline">Back</button>
                   <button type="button" onClick={() => void handleCreateDomain()} disabled={busy} className="mx-btn mx-btn-primary">
-                    {busy ? "Creating…" : "Create Domain"}
+                    {busy ? "Creating…" : "Create domain"}
                   </button>
                 </div>
               </div>
@@ -524,8 +532,8 @@ export function DomainsView({ store }: { store: MailoxStore }) {
                 <div className="flex items-start gap-2 rounded-lg bg-emerald-100 p-3 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
                   <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
-                    <span className="font-mono font-semibold">{createdDomain}</span> created. Next,
-                    publish its DNS records at your DNS provider and verify them.
+                    <span className="font-mono font-semibold">{createdDomain}</span> created. Publish
+                    its DNS records, then verify them.
                     {createNote && <span className="mt-1 block">{createNote}</span>}
                   </span>
                 </div>

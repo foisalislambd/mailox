@@ -32,7 +32,7 @@ import {
 import { MailoxLogo } from "./MailoxLogo";
 import { getStoredApiKey, setStoredApiKey } from "../lib/api";
 import { isAdminUser, type CurrentUser } from "../types/api";
-import { isImpersonating, useConfirm } from "./shared";
+import { Skeleton, isImpersonating, useConfirm } from "./shared";
 
 interface AppRailProps {
   currentPath: string;
@@ -188,8 +188,10 @@ export function AppRail({
       .join("") || "?";
   const roleLabel = currentUser
     ? showAdmin
-      ? (currentUser.role ?? "admin").replace(/_/g, " ")
-      : "mailbox user"
+      ? (currentUser.role ?? "admin")
+          .replace(/_/g, " ")
+          .replace(/^\w/, (c) => c.toUpperCase())
+      : "Mailbox"
     : "";
   const isActive = (path: string) =>
     currentPath === path || currentPath.startsWith(`${path}/`);
@@ -275,14 +277,14 @@ export function AppRail({
   const renderSidebar = (inDrawer: boolean) => (
     <>
       {/* Brand */}
-      <div className="flex h-14 shrink-0 items-center gap-1 border-b border-[var(--border-hairline)] pr-2 pl-5 md:h-[66px]">
+      <div className="flex h-12 shrink-0 items-center gap-1 border-b border-[var(--border-hairline)] pr-2 pl-5 md:h-[52px]">
         <button
           type="button"
           onClick={() => go(showAdmin ? "/admin/overview" : "/webmail", inDrawer)}
           aria-label="Mailox home"
-          className="flex min-w-0 items-center gap-2.5 rounded-lg py-1 pr-2 text-[26px] font-bold tracking-[-0.055em] text-[var(--text-primary)]"
+          className="flex min-w-0 items-center gap-2.5 rounded-lg py-1 pr-2 text-[22px] font-bold tracking-[-0.055em] text-[var(--text-primary)]"
         >
-          <MailoxLogo size={30} decorative />
+          <MailoxLogo size={26} decorative />
           <span aria-hidden="true">mailox</span>
         </button>
         {inDrawer ? (
@@ -332,7 +334,7 @@ export function AppRail({
                         : item.label
                     }
                     aria-current={active ? "page" : undefined}
-                    className={`flex h-[34px] w-full items-center gap-3 rounded-lg px-3 text-sm ${
+                    className={`flex ${inDrawer ? "h-10" : "h-[34px]"} w-full items-center gap-3 rounded-lg px-3 text-sm ${
                       active
                         ? "bg-[var(--accent-soft)] font-semibold text-[var(--accent-text)]"
                         : "font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:bg-[var(--bg-hover)]"
@@ -388,14 +390,21 @@ export function AppRail({
         >
           {initials}
         </span>
-        <span aria-hidden="true" className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium text-[var(--text-primary)]">
-            {username || "Not signed in"}
+        {currentUser ? (
+          <span aria-hidden="true" className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium text-[var(--text-primary)]">
+              {username}
+            </span>
+            <span className="block truncate text-xs text-[var(--text-secondary)]">
+              {roleLabel}
+            </span>
           </span>
-          <span className="block truncate text-xs text-[var(--text-secondary)]">
-            {roleLabel}
+        ) : (
+          <span aria-hidden="true" className="min-w-0 flex-1 space-y-1.5">
+            <Skeleton className="h-3.5 w-28 max-w-full" />
+            <Skeleton className="h-3 w-16 max-w-full" />
           </span>
-        </span>
+        )}
         <ChevronsUpDown className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
       </button>
     </>
@@ -558,17 +567,18 @@ export function AppRail({
                 <div className="truncate text-sm font-semibold text-[var(--text-primary)]">
                   {username || "Not signed in"}
                 </div>
-                <div className="truncate font-mono text-xs text-[var(--text-secondary)]">
-                  {roleLabel ? `${roleLabel} · ` : ""}
-                  {window.location.hostname}
-                </div>
+                {roleLabel && (
+                  <div className="truncate text-xs text-[var(--text-secondary)]">
+                    {roleLabel}
+                  </div>
+                )}
               </div>
             </div>
 
             {impersonating && (
               <p className="mt-2.5 flex items-center gap-1.5 rounded-lg bg-amber-400/20 px-2.5 py-2 text-xs font-medium text-amber-800 dark:text-amber-200">
                 <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                Viewing as this user — use “Back to admin” in the amber banner to return.
+                Viewing as this user. Use “Back to admin” to return.
               </p>
             )}
 
@@ -579,7 +589,7 @@ export function AppRail({
                 className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]"
               >
                 <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                Admin API key (optional)
+                Admin API key
               </label>
               <form
                 className="flex gap-1.5"
@@ -621,7 +631,7 @@ export function AppRail({
                 </button>
               </form>
               <p id="rail-api-key-hint" className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-                Stored only in this browser. Leave empty and save to clear.
+                Stored in this browser only. Empty + Save clears it.
               </p>
             </div>
             )}

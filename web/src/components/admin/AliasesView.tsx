@@ -5,7 +5,7 @@ import { mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import { destinationsError, emailError } from "../../lib/adminEasy";
 import { EmptyState, FieldError } from "./AdminEasy";
-import { useConfirm } from "../shared";
+import { SectionSkeleton, useConfirm } from "../shared";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -179,7 +179,6 @@ export function AliasesView({ store }: { store: MailoxStore }) {
         <EmptyState
           icon={<Route className="h-7 w-7" />}
           title="No aliases yet"
-          hint="Add a domain first, then aliases can forward its mail."
           actionLabel="Add a domain"
           onAction={() => window.location.assign("/admin/domains")}
         />
@@ -187,7 +186,6 @@ export function AliasesView({ store }: { store: MailoxStore }) {
         <EmptyState
           icon={<Route className="h-7 w-7" />}
           title="No aliases yet"
-          hint="An alias forwards mail from one address to one or more mailboxes — no extra login needed."
           actionLabel="Add alias"
           onAction={() => { setTouched(false); setOpen(true); }}
         />
@@ -195,14 +193,13 @@ export function AliasesView({ store }: { store: MailoxStore }) {
     ) : (
       <EmptyState
         title="No aliases match"
-        hint="Try a different search or filter."
         actionLabel="Clear search & filters"
         onAction={() => { setSearch(""); setTypeFilter("all"); }}
       />
     );
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3 sm:space-y-4">
+    <div className="w-full min-w-0 space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center text-sm font-semibold text-[var(--text-primary)]">
           Aliases ({store.aliases.length})
@@ -217,8 +214,8 @@ export function AliasesView({ store }: { store: MailoxStore }) {
         </div>
         <select aria-label="Filter aliases by type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as typeof typeFilter)} className="min-h-10 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25">
           <option value="all">All types</option>
-          <option value="forward">Forward (one mailbox)</option>
-          <option value="group">Group (several)</option>
+          <option value="forward">Forward</option>
+          <option value="group">Group</option>
           <option value="catch-all">Catch-all</option>
           <option value="inactive">Inactive</option>
         </select>
@@ -235,12 +232,18 @@ export function AliasesView({ store }: { store: MailoxStore }) {
           className="mx-btn mx-btn-primary w-full sm:w-auto"
         >
           <Plus className="h-3.5 w-3.5" />
-          Add Alias
+          Add alias
         </button>
       </div>
 
-      {/* Mobile: stacked cards, no horizontal scroll */}
-      <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] md:hidden">
+      {store.loading && store.aliases.length === 0 ? (
+        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+          <SectionSkeleton rows={5} label="Loading aliases" />
+        </div>
+      ) : (
+      <>
+      {/* Stacked cards below lg, no horizontal scroll */}
+      <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] lg:hidden">
         {visibleAliases.length === 0 ? (
           emptyState
         ) : (
@@ -281,7 +284,7 @@ export function AliasesView({ store }: { store: MailoxStore }) {
         )}
       </div>
 
-      <div className="hidden overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] md:block">
+      <div className="hidden overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] lg:block">
         <div className="overflow-x-auto">
             <table className="w-full min-w-[680px] text-left text-xs">
           <thead>
@@ -339,16 +342,19 @@ export function AliasesView({ store }: { store: MailoxStore }) {
             </div>
       </div>
 
+      </>
+      )}
+
       {open && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/35 backdrop-blur-[1px] sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label="New alias" onClick={() => setOpen(false)}>
           <form onSubmit={handleCreate} onClick={(e) => e.stopPropagation()} className="mx-pop max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-sm sm:max-h-[90vh] sm:rounded-xl sm:pb-4">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">New Alias</h2>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">New alias</h2>
               <button type="button" onClick={() => setOpen(false)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]" aria-label="Close"><X className="h-4 w-4" /></button>
             </div>
             <div className="space-y-3 text-xs">
-              <div><label className="mx-label" htmlFor="alias-address">Address people write to</label><input id="alias-address" required autoFocus autoCapitalize="none" spellCheck={false} placeholder={exampleDomain ? `sales@${exampleDomain} or @${exampleDomain} (catch-all)` : "sales@example.com"} value={address} onChange={(e) => setAddress(e.target.value)} onBlur={() => setTouched(true)} aria-invalid={touched && !!addressError(address)} aria-describedby="alias-address-error" className="mx-input font-mono" autoComplete="off" />{touched && <FieldError id="alias-address-error" message={addressError(address)} />}</div>
-              <div><label className="mx-label" htmlFor="alias-goto">Forward mail to (comma-separated)</label><input id="alias-goto" required autoCapitalize="none" spellCheck={false} placeholder={store.mailboxes[0]?.username ?? "user@example.com"} value={gotoRaw} onChange={(e) => setGotoRaw(e.target.value)} onBlur={() => setTouched(true)} aria-invalid={touched && !!destinationsError(gotoRaw)} aria-describedby="alias-goto-error" className="mx-input font-mono" autoComplete="off" list="alias-mailboxes" /><datalist id="alias-mailboxes">{store.mailboxes.map((m) => <option key={m.username} value={m.username} />)}</datalist>{touched && <FieldError id="alias-goto-error" message={destinationsError(gotoRaw)} />}</div>
+              <div><label className="mx-label" htmlFor="alias-address">Alias address</label><input id="alias-address" required autoFocus autoCapitalize="none" spellCheck={false} placeholder={exampleDomain ? `sales@${exampleDomain} or @${exampleDomain} (catch-all)` : "sales@example.com"} value={address} onChange={(e) => setAddress(e.target.value)} onBlur={() => setTouched(true)} aria-invalid={touched && !!addressError(address)} aria-describedby="alias-address-error" className="mx-input font-mono" autoComplete="off" />{touched && <FieldError id="alias-address-error" message={addressError(address)} />}</div>
+              <div><label className="mx-label" htmlFor="alias-goto">Forward to</label><input id="alias-goto" required autoCapitalize="none" spellCheck={false} placeholder={store.mailboxes[0]?.username ?? "user@example.com"} value={gotoRaw} onChange={(e) => setGotoRaw(e.target.value)} onBlur={() => setTouched(true)} aria-invalid={touched && !!destinationsError(gotoRaw)} aria-describedby="alias-goto-error" className="mx-input font-mono" autoComplete="off" list="alias-mailboxes" /><datalist id="alias-mailboxes">{store.mailboxes.map((m) => <option key={m.username} value={m.username} />)}</datalist>{touched && <FieldError id="alias-goto-error" message={destinationsError(gotoRaw)} />}</div>
               <label className="block"><span className="mx-label">Domain</span><select value={domain} onChange={(e) => setDomain(e.target.value)} className="mx-input font-mono">
                 {store.domains.map((d) => <option key={d.domain} value={d.domain}>{d.domain}</option>)}
               </select></label>
@@ -377,7 +383,7 @@ export function AliasesView({ store }: { store: MailoxStore }) {
               <button type="button" onClick={() => setEditing(null)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]" aria-label="Close"><X className="h-4 w-4" /></button>
             </div>
             <div className="space-y-3 text-xs">
-              <div><label className="mx-label" htmlFor="alias-edit-goto">Forward mail to (comma-separated)</label><input id="alias-edit-goto" required autoFocus autoCapitalize="none" spellCheck={false} placeholder="user@example.com" value={editGoto} onChange={(e) => setEditGoto(e.target.value)} onBlur={() => setTouched(true)} aria-invalid={touched && !!destinationsError(editGoto)} aria-describedby="alias-edit-goto-error" className="mx-input font-mono" autoComplete="off" list="alias-mailboxes" />{touched && <FieldError id="alias-edit-goto-error" message={destinationsError(editGoto)} />}</div>
+              <div><label className="mx-label" htmlFor="alias-edit-goto">Forward to</label><input id="alias-edit-goto" required autoFocus autoCapitalize="none" spellCheck={false} placeholder="user@example.com" value={editGoto} onChange={(e) => setEditGoto(e.target.value)} onBlur={() => setTouched(true)} aria-invalid={touched && !!destinationsError(editGoto)} aria-describedby="alias-edit-goto-error" className="mx-input font-mono" autoComplete="off" list="alias-mailboxes" />{touched && <FieldError id="alias-edit-goto-error" message={destinationsError(editGoto)} />}</div>
               <label className="flex min-h-10 items-center gap-2 text-[var(--text-secondary)]">
                 <input type="checkbox" checked={editActive} onChange={(e) => setEditActive(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" />
                 Active

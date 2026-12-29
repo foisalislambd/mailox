@@ -5,7 +5,7 @@ import { Lock, Plus, RefreshCw, Trash2,
 import { mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { TlsPolicyMode } from "../../types/api";
-import { useConfirm } from "../shared";
+import { SectionSkeleton, useConfirm } from "../shared";
 
 const POLICY_MODES: TlsPolicyMode[] = [
   "none",
@@ -105,7 +105,7 @@ export function TlsView({ store }: { store: MailoxStore }) {
   };
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3">
+    <div className="w-full min-w-0 space-y-3 sm:space-y-4">
       <section className="mx-card p-3.5 sm:p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
@@ -121,7 +121,7 @@ export function TlsView({ store }: { store: MailoxStore }) {
           </div>
           <button type="button" onClick={() => void handleReload()} disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto">
             <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
-            Reload Certificates
+            Reload certificates
           </button>
         </div>
         {loadedDomains !== null && (
@@ -132,7 +132,7 @@ export function TlsView({ store }: { store: MailoxStore }) {
               </span>
             ) : (
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[var(--text-secondary)]">Loaded at last reload:</span>
+                <span className="text-[var(--text-secondary)]">Loaded:</span>
                 {loadedDomains.map((d) => (
                   <span key={d} className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-primary)]">{d}</span>
                 ))}
@@ -145,7 +145,7 @@ export function TlsView({ store }: { store: MailoxStore }) {
       <section className="mx-card overflow-hidden">
         <div className="border-b border-[var(--border-hairline)] px-3.5 py-3">
           <h3 className="flex items-center text-sm font-semibold text-[var(--text-primary)]">
-            Outbound Policies ({store.tlsPolicies.length})
+            Outbound policies ({store.tlsPolicies.length})
             <InfoTip label="About TLS policies" text="Per-destination policy for outbound SMTP (encrypt, DANE, verify, …). Editing isn’t available yet — delete and recreate to change one." />
           </h3>
         </div>
@@ -160,11 +160,11 @@ export function TlsView({ store }: { store: MailoxStore }) {
             Active
           </label>
           <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto">
-            <Plus className="h-3.5 w-3.5" /> Add Policy
+            <Plus className="h-3.5 w-3.5" /> Add policy
           </button>
         </form>
         <div className="overflow-x-auto">
-            <table className="mx-table w-full min-w-[680px] text-xs">
+            <table className="mx-table w-full text-xs">
           <thead>
             <tr className="bg-[var(--bg-canvas)]">
               <th>Destination</th>
@@ -175,7 +175,9 @@ export function TlsView({ store }: { store: MailoxStore }) {
             </tr>
           </thead>
           <tbody>
-            {store.tlsPolicies.length === 0 ? (
+            {store.loading && store.tlsPolicies.length === 0 ? (
+              <tr><td colSpan={5} className="px-4 py-4"><SectionSkeleton rows={3} label="Loading TLS policies" /></td></tr>
+            ) : store.tlsPolicies.length === 0 ? (
               <tr><td colSpan={5} className="py-6 text-center text-xs text-[var(--text-muted)]">No TLS policies yet.</td></tr>
             ) : (
               store.tlsPolicies.map((p) => (

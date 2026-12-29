@@ -394,6 +394,8 @@ export interface DnsRecordCheck {
   value: string;
   priority?: number;
   status: "verified" | "missing" | "warning";
+  /** Required for mail vs optional/recommended. */
+  required?: boolean;
   detail: string;
 }
 

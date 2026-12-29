@@ -5,7 +5,7 @@ import { Pause, Play, RefreshCw, RotateCcw, Search, Trash2, X,
 import { mailoxApi } from "../../lib/api";
 import { formatBytes, formatShortTime } from "../../lib/format";
 import type { MailoxStore } from "../../lib/useMailoxData";
-import { useConfirm } from "../shared";
+import { SectionSkeleton, useConfirm } from "../shared";
 
 type QueueTab = "all" | "active" | "deferred" | "hold";
 
@@ -152,7 +152,7 @@ export function QueueView({ store }: { store: MailoxStore }) {
   );
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3">
+    <div className="w-full min-w-0 space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex w-full items-center gap-1 sm:w-auto">
         <div className="flex flex-1 items-center overflow-x-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 text-xs font-medium sm:flex-none">
@@ -177,26 +177,37 @@ export function QueueView({ store }: { store: MailoxStore }) {
             <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
             Refresh
           </button>
-          <button type="button" onClick={() => void handleFlush()} disabled={busy} className="mx-btn mx-btn-primary flex-1 sm:flex-none">
-            <RefreshCw className="h-3.5 w-3.5" />
+          <button type="button" onClick={() => void handleFlush()} disabled={busy || store.mailq.length === 0} className="mx-btn mx-btn-primary flex-1 sm:flex-none">
+            <RotateCcw className="h-3.5 w-3.5" />
             Flush
           </button>
         </div>
       </div>
 
       <div className="mx-card overflow-hidden">
-        {filtered.length === 0 ? (
-          <div className="py-6 text-center text-xs text-[var(--text-muted)]">
-            {store.mailq.length === 0
-              ? "Queue is empty."
-              : search
-                ? "No queued messages match your search."
-                : `No ${tab} messages.`}
+        {store.loading && store.mailq.length === 0 ? (
+          <div className="p-4"><SectionSkeleton rows={4} label="Loading queue" /></div>
+        ) : filtered.length === 0 ? (
+          <div className="px-4 py-6 text-center text-xs text-[var(--text-muted)]">
+            {store.mailq.length === 0 ? (
+              "Queue is empty."
+            ) : (
+              <>
+                <span className="block">{search ? "No queued messages match." : `No ${tab} messages.`}</span>
+                <button
+                  type="button"
+                  onClick={() => { setSearch(""); setTab("all"); }}
+                  className="mx-btn mx-btn-outline mt-3"
+                >
+                  {search ? "Clear search" : "Show all"}
+                </button>
+              </>
+            )}
           </div>
         ) : (
           <>
             {/* Mobile: stacked cards, no horizontal scroll */}
-            <ul className="divide-y divide-[var(--border-hairline)] md:hidden">
+            <ul className="divide-y divide-[var(--border-hairline)] lg:hidden">
               {visible.map((q) => {
                 const st = q.queue_state ?? "deferred";
                 return (
@@ -213,7 +224,7 @@ export function QueueView({ store }: { store: MailoxStore }) {
                       <span className="text-[var(--text-primary)]"> → {q.recipients.join(", ")}</span>
                     </div>
                     <div className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
-                      {q.attempts} tries · {formatBytes(q.size_bytes)}
+                      {q.attempts} attempts · {formatBytes(q.size_bytes)}
                       {q.next_attempt_at && <> · Next {formatShortTime(q.next_attempt_at)}</>}
                     </div>
                     {q.last_error && (
@@ -224,7 +235,7 @@ export function QueueView({ store }: { store: MailoxStore }) {
               })}
             </ul>
 
-            <div className="hidden overflow-x-auto md:block">
+            <div className="hidden overflow-x-auto lg:block">
               <table className="mx-table w-full min-w-[680px] text-xs">
                 <thead>
                   <tr className="bg-[var(--bg-canvas)]">
@@ -248,7 +259,7 @@ export function QueueView({ store }: { store: MailoxStore }) {
                           <div className="text-[var(--text-primary)]">→ {q.recipients.join(", ")}</div>
                         </td>
                         <td className="whitespace-nowrap font-mono text-[11px] text-[var(--text-secondary)]">
-                          <div>{q.attempts} tries · {formatBytes(q.size_bytes)}</div>
+                          <div>{q.attempts} attempts · {formatBytes(q.size_bytes)}</div>
                           {q.next_attempt_at && <div className="text-[11px] text-[var(--text-muted)]">Next: {formatShortTime(q.next_attempt_at)}</div>}
                         </td>
                         <td className="max-w-[340px] font-mono text-[11px] break-all text-[var(--text-secondary)]">{q.last_error ?? "—"}</td>

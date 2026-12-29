@@ -1,7 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
-  Building2,
   Copy,
   Info,
   Loader2,
@@ -32,7 +31,7 @@ import {
   type WhoAmI,
 } from "../../lib/jmapDav";
 import type { MailoxStore } from "../../lib/useMailoxData";
-import { useConfirm } from "../shared";
+import { ListSkeleton, Skeleton, useConfirm } from "../shared";
 
 interface ContactsWorkspaceProps {
   store: MailoxStore;
@@ -500,12 +499,28 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
 
   if (loading) {
     return (
-      <div
-        role="status"
-        className="flex h-full items-center justify-center gap-2 text-sm text-[var(--text-secondary)]"
-      >
-        <Loader2 aria-hidden className="h-4 w-4 animate-spin motion-reduce:animate-none" />{" "}
-        Loading contacts…
+      <div role="status" aria-busy="true" aria-label="Loading contacts" className="flex h-full w-full overflow-hidden bg-[var(--bg-canvas)]">
+        <span className="sr-only">Loading contacts…</span>
+        <div className="flex w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] md:w-[19rem]">
+          <div aria-hidden="true" className="space-y-2 border-b border-[var(--border-hairline)] p-2.5">
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+          <ListSkeleton rows={8} label="Loading contacts" />
+        </div>
+        <div aria-hidden="true" className="hidden min-w-0 flex-1 p-4 md:block">
+          <div className="flex items-center gap-3">
+            <Skeleton className="h-12 w-12 rounded-full" />
+            <div className="space-y-2">
+              <Skeleton className="h-4 w-40" />
+              <Skeleton className="h-3.5 w-56 max-w-full" />
+            </div>
+          </div>
+          <div className="mt-6 space-y-2">
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+        </div>
       </div>
     );
   }
@@ -541,7 +556,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
         className={`${mobileDetail ? "hidden md:flex" : "flex"} w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] md:w-[19rem]`}
         aria-label="Contacts"
       >
-        <div className="space-y-2 border-b border-[var(--border-hairline)] p-2.5">
+        <div className="space-y-1.5 border-b border-[var(--border-hairline)] px-2.5 py-2">
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
@@ -556,7 +571,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                     setSearch("");
                   }
                 }}
-                placeholder="Search name, email, phone…"
+                placeholder="Search contacts"
                 aria-label="Search contacts"
                 autoCapitalize="none"
                 autoCorrect="off"
@@ -593,6 +608,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                 setAddOpen(true);
               }}
               disabled={books.length === 0}
+              aria-label="Add contact"
               title={books.length === 0 ? "Create an address book first" : "Add contact (n)"}
               className="flex min-h-10 shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-3 text-[13px] font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50 md:text-xs"
             >
@@ -618,7 +634,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                 placeholder={
                   books.length === 0
                     ? "Create an address book first"
-                    : 'Quick add — "Name email phone"'
+                    : 'Quick add: name, email, phone'
                 }
                 aria-label="Quick add contact: name, email and phone in one line"
                 autoComplete="off"
@@ -645,10 +661,9 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                   <span className="font-medium text-[var(--text-secondary)]">{quickParsed.name}</span>
                   {quickParsed.email ? ` · ${quickParsed.email}` : ""}
                   {quickParsed.phone ? ` · ${quickParsed.phone}` : ""}
-                  {" — Enter to add"}
                 </>
               ) : (
-                "Type a name, plus email or phone if you have it."
+                "Type a name, plus email or phone."
               )}
             </p>
           )}
@@ -733,15 +748,6 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                   <Plus aria-hidden className="h-3.5 w-3.5" /> Add contact
                 </button>
               )}
-              {!search && group === "All" && books.length > 0 && (
-                <button
-                  onClick={() => importInputRef.current?.click()}
-                  disabled={importing !== null}
-                  className="flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
-                >
-                  <Upload aria-hidden className="h-3.5 w-3.5" /> Import .vcf
-                </button>
-              )}
             </div>
             {needsDefaultBook && (
               <button
@@ -750,7 +756,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                 className="flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-[var(--border-hairline)] px-3 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
               >
                 {creatingDefault && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
-                Create my address book
+                Create address book
               </button>
             )}
           </div>
@@ -886,9 +892,6 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
               {contacts.length} contact{contacts.length === 1 ? "" : "s"}
             </p>
           </div>
-          <p className="text-[11px] text-[var(--text-muted)]">
-            Import a .vcf export from Google or Apple Contacts.
-          </p>
         </div>
       </section>
 
@@ -904,7 +907,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
             </p>
           </div>
         ) : (
-          <div className="mx-auto w-full max-w-xl p-3 sm:p-4">
+          <div className="w-full p-3 sm:p-4">
             <button
               onClick={() => setMobileDetail(false)}
               className="-ml-2 mb-2 flex min-h-10 items-center gap-1 rounded-lg px-2 text-sm font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none md:hidden"
@@ -989,12 +992,6 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                   )}
                 </div>
               )}
-              {selected.organization && (
-                <div className="flex items-center gap-3">
-                  <Building2 className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
-                  <span className="min-w-0 break-words text-[var(--text-primary)]">{selected.organization}</span>
-                </div>
-              )}
               {selected.categories.length > 0 && (
                 <div className="flex items-center gap-3">
                   <User className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
@@ -1066,7 +1063,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                 data-autofocus
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Full name"
+               
                 required
                 autoComplete="name"
                 enterKeyHint="next"
@@ -1123,7 +1120,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                 <input
                   value={organization}
                   onChange={(e) => setOrganization(e.target.value)}
-                  placeholder="Optional"
+                 
                   autoComplete="organization"
                   className={`${inputCls} mt-1`}
                 />
@@ -1133,7 +1130,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
                 <input
                   value={role}
                   onChange={(e) => setRole(e.target.value)}
-                  placeholder="Optional"
+                 
                   autoComplete="organization-title"
                   className={`${inputCls} mt-1`}
                 />
@@ -1166,7 +1163,7 @@ export function ContactsWorkspace({ store, onSendEmail }: ContactsWorkspaceProps
               <textarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Optional"
+               
                 rows={3}
                 className={`${inputCls} mt-1`}
               />

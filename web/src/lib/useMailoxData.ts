@@ -50,6 +50,7 @@ function toDnsChecks(res: DnsRecordsResponse): DnsRecordCheck[] {
     host: r.name,
     value: r.priority != null ? `${r.priority} ${r.value}` : r.value,
     priority: r.priority ?? undefined,
+    required: r.required,
     status: r.status === "ok" ? "verified" : r.status === "missing" ? "missing" : "warning",
     detail:
       r.found && r.found.length > 0

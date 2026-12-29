@@ -24,8 +24,8 @@
   /* color-mix(in srgb, --line, --sub 26%): aligned input border */
   --border-strong: #c0c6d1;
   --text-primary: #141d30; /* aligned --fg */
-  --text-secondary: #5f6c81; /* aligned --sub */
-  --text-muted: #56657c; /* aligned --muted */
+  --text-secondary: #47566d; /* aligned --sub */
+  --text-muted: #46566e; /* aligned --muted */
   /* --accent is mostly a background with white text (primary buttons,
      badges, toggles), so it takes the aligned primary-button blue;
      blue *text* goes through --accent-text. */
@@ -48,8 +48,8 @@
   /* color-mix(in srgb, --line, --sub 26%) in dark */
   --border-strong: #525d6e;
   --text-primary: #f1f5ff; /* aligned dark --fg */
-  --text-secondary: #bfcbdd; /* aligned dark --sub */
-  --text-muted: #a5b3c9; /* aligned dark --muted */
+  --text-secondary: #ccd8ea; /* aligned dark --sub */
+  --text-muted: #b4c2d8; /* aligned dark --muted */
   /* Primary buttons stay #2867ed in the aligned dark theme too. */
   --accent: #2867ed;
   --accent-hover: #1655d5;
@@ -70,6 +70,7 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     font-size: 14px;
+    font-weight: 500;
     line-height: 1.45;
     font-family: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
     letter-spacing: -0.012em;
@@ -99,18 +100,19 @@
   /* Aligned heading scale; utility classes still win where set. */
   h1 {
     font-size: 1.75rem;
-    font-weight: 660;
+    font-weight: 720;
     letter-spacing: -0.045em;
     line-height: 1.3;
   }
   h2 {
     font-size: 1.06rem;
-    font-weight: 600;
+    font-weight: 680;
     letter-spacing: -0.025em;
   }
   h3,
-  strong {
-    font-weight: 600;
+  strong,
+  b {
+    font-weight: 680;
   }
   input[type="checkbox"] {
     width: 17px;
@@ -229,7 +231,7 @@
     border-radius: 8px;
     padding: 8px 13px;
     font-size: 0.875rem;
-    font-weight: 520;
+    font-weight: 600;
     line-height: 1.35;
     white-space: nowrap;
     user-select: none;
@@ -290,7 +292,7 @@
     background: var(--bg-surface);
     padding: 8px 13px;
     font-size: 0.875rem;
-    font-weight: 420;
+    font-weight: 500;
     color: var(--text-primary);
     outline: none;
   }
@@ -316,7 +318,7 @@
     display: block;
     margin-bottom: 7px; /* aligned label gap */
     font-size: 0.875rem;
-    font-weight: 550;
+    font-weight: 620;
     color: var(--text-primary);
   }
 
@@ -341,7 +343,7 @@
     background: var(--bg-surface);
     padding: 0.5rem 0.625rem;
     font-size: 0.75rem;
-    font-weight: 400;
+    font-weight: 500;
     line-height: 1.4;
     color: var(--text-secondary);
     box-shadow: var(--shadow-pop);
@@ -508,13 +510,19 @@
   scrollbar-gutter: stable;
 }
 
-/* Aligned Lucide outline weight */
-svg.lucide { stroke-width: 1.8; }
+/* Bolder, clearly readable type + icons (owner order) */
+.font-normal { font-weight: 500; }
+.font-medium { font-weight: 580; }
+.font-semibold { font-weight: 660; }
+.font-bold { font-weight: 740; }
+
+/* Lucide outline weight */
+svg.lucide { stroke-width: 2.2; }
 
 /* Aligned admin primitives */
-.mx-badge { display:inline-flex; align-items:center; gap:.375rem; border-radius:6px; padding:3px 8px; font-size:.75rem; font-weight:540; line-height:1.35; white-space:nowrap; }
+.mx-badge { display:inline-flex; align-items:center; gap:.375rem; border-radius:6px; padding:3px 8px; font-size:.75rem; font-weight:620; line-height:1.35; white-space:nowrap; }
 .mx-table { width:100%; border-collapse:collapse; font-size:.875rem; }
-.mx-table th { font-size:.8125rem; font-weight:520; color:var(--text-secondary); background:var(--bg-canvas); text-align:left; white-space:nowrap; }
+.mx-table th { font-size:.8125rem; font-weight:640; color:var(--text-secondary); background:var(--bg-canvas); text-align:left; white-space:nowrap; }
 .mx-table td, .mx-table th { padding:12px; border-bottom:1px solid var(--border-hairline); vertical-align:middle; }
 .mx-table tbody tr:last-child td { border-bottom:none; }
 .mx-table tbody tr { transition:background-color .15s ease; }

@@ -5,7 +5,7 @@ import { CheckCircle2, Copy, Check, Mail, RefreshCw, Search, ShieldAlert, Trash2
 import { mailoxApi } from "../../lib/api";
 import { formatBytes, formatShortTime } from "../../lib/format";
 import type { MailoxStore } from "../../lib/useMailoxData";
-import { useConfirm } from "../shared";
+import { SectionSkeleton, useConfirm } from "../shared";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -112,7 +112,7 @@ export function QuarantineView({ store }: { store: MailoxStore }) {
   };
 
   return (
-    <div className="mx-auto flex w-full min-w-0 max-w-[1320px] flex-col gap-3 lg:h-full lg:flex-row">
+    <div className="flex w-full min-w-0 flex-col gap-3 sm:gap-4 lg:h-full lg:flex-row">
       <aside className="mx-card flex w-full shrink-0 flex-col overflow-hidden lg:w-[360px]">
         <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] px-3.5 py-2.5">
           <span className="flex items-center text-xs font-semibold text-[var(--text-primary)]">
@@ -143,9 +143,20 @@ export function QuarantineView({ store }: { store: MailoxStore }) {
         </div>
 
         <div className="max-h-80 divide-y divide-[var(--border-hairline)] overflow-y-auto lg:max-h-none lg:flex-1">
-          {filtered.length === 0 ? (
-            <div className="py-6 text-center text-xs text-[var(--text-muted)]">
-              {store.quarantine.length === 0 ? "Quarantine is empty." : "No held messages match your search."}
+          {store.loading && store.quarantine.length === 0 ? (
+            <div className="p-3"><SectionSkeleton rows={4} label="Loading quarantine" /></div>
+          ) : filtered.length === 0 ? (
+            <div className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
+              {store.quarantine.length === 0 ? (
+                "Quarantine is empty."
+              ) : (
+                <>
+                  <span className="block">No held messages match.</span>
+                  <button type="button" onClick={() => setSearch("")} className="mx-btn mx-btn-outline mt-3">
+                    Clear search
+                  </button>
+                </>
+              )}
             </div>
           ) : (
             filtered.map((item) => {
@@ -172,7 +183,9 @@ export function QuarantineView({ store }: { store: MailoxStore }) {
       </aside>
 
       <section className="flex min-w-0 flex-1 flex-col mx-card p-3.5 sm:p-4 lg:overflow-y-auto">
-        {!selected ? (
+        {store.loading && store.quarantine.length === 0 ? (
+          <SectionSkeleton rows={5} label="Loading message" />
+        ) : !selected ? (
           <div className="flex flex-1 flex-col items-center justify-center text-[var(--text-muted)]">
             <ShieldAlert className="mb-2 h-7 w-7" />
             <span className="text-sm">{store.quarantine.length === 0 ? "Quarantine is empty" : "Select a message"}</span>
@@ -208,14 +221,14 @@ export function QuarantineView({ store }: { store: MailoxStore }) {
 
             <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="flex items-center font-semibold text-[var(--text-primary)]">Spam Score<InfoTip label="About spam score" text="Higher means more likely spam. Triggered rules below show what raised the score. Release delivers the message; Delete removes it permanently." /></span>
+                <span className="flex items-center font-semibold text-[var(--text-primary)]">Spam score<InfoTip label="About spam score" text="Higher means more likely spam. Triggered rules below show what raised the score. Release delivers the message; Delete removes it permanently." /></span>
                 <span className="font-mono text-sm font-semibold text-rose-700 dark:text-rose-400">{selected.spam_score.toFixed(1)}</span>
               </div>
               <div role="progressbar" aria-label={`Spam score ${selected.spam_score.toFixed(1)} of 20`} aria-valuenow={Math.round(selected.spam_score)} aria-valuemin={0} aria-valuemax={20} className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                 <div className="h-full rounded-full bg-error-500" style={{ width: `${Math.min(100, Math.max(0, (selected.spam_score / 20) * 100))}%` }} />
               </div>
               <div className="mt-3">
-                <div className="mb-2 text-[11px] font-semibold tracking-wider text-[var(--text-secondary)] uppercase">Triggered Rules</div>
+                <div className="mb-2 text-[11px] font-semibold tracking-wider text-[var(--text-secondary)] uppercase">Triggered rules</div>
                 {selected.symbols.length === 0 ? (
                   <div className="text-xs text-[var(--text-muted)]">No rules reported.</div>
                 ) : (
@@ -230,7 +243,7 @@ export function QuarantineView({ store }: { store: MailoxStore }) {
 
             <div>
               <div className="mb-2 flex items-center justify-between">
-                <span className="text-[11px] font-semibold tracking-wider text-[var(--text-secondary)] uppercase">Raw Message</span>
+                <span className="text-[11px] font-semibold tracking-wider text-[var(--text-secondary)] uppercase">Raw message</span>
                 {selected.raw_message && (
                   <button type="button" onClick={() => { void navigator.clipboard?.writeText(selected.raw_message ?? "").then(() => { setCopiedRaw(true); window.setTimeout(() => setCopiedRaw(false), 1500); }).catch(() => store.notify("Copy failed", "error")); }} className="-my-2 inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--bg-hover)]">
                     {copiedRaw ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{copiedRaw ? "Copied" : "Copy raw"}
@@ -241,7 +254,7 @@ export function QuarantineView({ store }: { store: MailoxStore }) {
                 <pre tabIndex={0} aria-label="Raw message source" className="max-h-[480px] overflow-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 font-mono text-[11px] whitespace-pre-wrap break-all text-[var(--text-primary)]">{selected.raw_message}</pre>
               ) : (
                 <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 text-xs text-[var(--text-muted)]">
-                  No raw message from server.
+                  No raw message.
                 </div>
               )}
             </div>

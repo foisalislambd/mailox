@@ -5,7 +5,7 @@ import { Check, Copy, KeyRound, Pencil, Plus, ShieldCheck, Trash2,
 import { ensureCsrfToken, getStoredApiKey, mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { AdminRole, ApiKeyInfo } from "../../types/api";
-import { useConfirm } from "../shared";
+import { SectionSkeleton, useConfirm } from "../shared";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -118,6 +118,7 @@ export function AccessView({ store }: { store: MailoxStore }) {
   const [apiKeyReadOnly, setApiKeyReadOnly] = useState(false);
   const [newApiKey, setNewApiKey] = useState<string | null>(null);
   const [apiKeys, setApiKeys] = useState<ApiKeyInfo[]>([]);
+  const [apiKeysLoading, setApiKeysLoading] = useState(true);
   const [apiKeyExpiryDays, setApiKeyExpiryDays] = useState("");
 
   const loadApiKeys = async () => {
@@ -125,6 +126,8 @@ export function AccessView({ store }: { store: MailoxStore }) {
       setApiKeys(await mailoxApi.listApiKeys());
     } catch {
       // Non-super-admin: list stays empty.
+    } finally {
+      setApiKeysLoading(false);
     }
   };
 
@@ -302,7 +305,7 @@ export function AccessView({ store }: { store: MailoxStore }) {
   };
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3">
+    <div className="w-full min-w-0 space-y-3 sm:space-y-4">
       {/* Admins */}
       <section className={sectionCls}>
         <div className={sectionHeadCls}>
@@ -315,22 +318,22 @@ export function AccessView({ store }: { store: MailoxStore }) {
           <input required value={adminUsername} onChange={(e) => setAdminUsername(e.target.value)} placeholder="Username" aria-label="Username" className={`${inputCls} w-full sm:w-44`} />
           <input id="admin-password" required type="password" autoComplete="new-password" aria-label="Admin password" value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} placeholder={editingAdmin ? "New password (required to save)" : "Password"} className={`${inputCls} w-full font-sans sm:w-52`} />
           <select aria-label="Admin role" value={adminRole} onChange={(e) => setAdminRole(e.target.value as AdminRole)} className={`${inputCls} sm:w-auto`}>
-            <option value="domain_admin">domain_admin</option>
-            <option value="super_admin">super_admin</option>
+            <option value="domain_admin">Domain admin</option>
+            <option value="super_admin">Super admin</option>
           </select>
           <input value={adminDomains} onChange={(e) => setAdminDomains(e.target.value)} placeholder="Allowed domains (empty = all)" aria-label="Allowed domains (empty = all)" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[240px]`} />
           <label className="flex min-h-10 items-center gap-1.5 text-[var(--text-secondary)]">
             <input type="checkbox" checked={adminActive} onChange={(e) => setAdminActive(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Active
           </label>
           <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto">
-            <Plus className="h-3.5 w-3.5" /> {editingAdmin ? "Save Admin" : "Add Admin"}
+            <Plus className="h-3.5 w-3.5" /> {editingAdmin ? "Save admin" : "Add admin"}
           </button>
           {editingAdmin && (
             <button type="button" onClick={() => { setEditingAdmin(null); setAdminUsername(""); setAdminPassword(""); setAdminDomains(""); }} className="mx-btn mx-btn-ghost w-full sm:w-auto">Cancel edit</button>
           )}
         </form>
         <div className="overflow-x-auto">
-            <table className="mx-table w-full min-w-[680px] text-xs">
+            <table className="mx-table w-full text-xs">
           <thead>
             <tr className="bg-[var(--bg-canvas)]">
               <th>Username</th>
@@ -341,14 +344,16 @@ export function AccessView({ store }: { store: MailoxStore }) {
             </tr>
           </thead>
           <tbody>
-            {store.admins.length === 0 ? (
-              <tr><td colSpan={5} className="py-6 text-center text-xs text-[var(--text-muted)]">No admin users returned by the API.</td></tr>
+            {store.loading && store.admins.length === 0 ? (
+              <tr><td colSpan={5} className="px-4 py-4"><SectionSkeleton rows={3} label="Loading admins" /></td></tr>
+            ) : store.admins.length === 0 ? (
+              <tr><td colSpan={5} className="py-6 text-center text-xs text-[var(--text-muted)]">No admins yet.</td></tr>
             ) : (
               store.admins.map((a) => (
                 <tr key={a.username}>
                   <td className="font-mono font-semibold text-[var(--text-primary)]">{a.username}</td>
-                  <td className="font-mono text-[var(--accent-text)]">{a.role}</td>
-                  <td className="hidden font-mono break-all text-[var(--text-secondary)] md:table-cell">{a.allowed_domains.length ? a.allowed_domains.join(", ") : "All (*)"}</td>
+                  <td className="text-[var(--accent-text)]">{a.role === "super_admin" ? "Super admin" : "Domain admin"}</td>
+                  <td className="hidden font-mono break-all text-[var(--text-secondary)] md:table-cell">{a.allowed_domains.length ? a.allowed_domains.join(", ") : "All"}</td>
                   <td>
                     <span className={`mx-badge ${a.active ? "bg-success-500/10 text-emerald-700 dark:text-emerald-300" : "bg-[var(--bg-subtle)] text-[var(--text-muted)]"}`}>
                       {a.active ? "Active" : "Inactive"}
@@ -387,7 +392,7 @@ export function AccessView({ store }: { store: MailoxStore }) {
         <section className={sectionCls}>
           <div className={sectionHeadCls}>
             <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
-              <ShieldCheck className="h-4 w-4 text-success-500" /> Two-Factor (TOTP)
+              <ShieldCheck className="h-4 w-4 text-success-500" /> Two-factor (TOTP)
               <InfoTip label="About two-factor" text="Enroll a user, add the secret/otpauth URI to an authenticator app, then verify a code to activate it." />
             </h3>
           </div>
@@ -410,7 +415,7 @@ export function AccessView({ store }: { store: MailoxStore }) {
             <div className="flex flex-wrap items-center gap-2">
               <input value={totpCode} onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" aria-label="6-digit code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" className={`${inputCls} w-full sm:w-36`} />
               <button type="button" onClick={handleVerifyTotp} disabled={busy || !totpUsername.trim() || !totpCode.trim()} className="mx-btn mx-btn-outline flex-1 sm:flex-none">Verify code</button>
-              {totpVerified === true && <span className="font-medium text-emerald-700 dark:text-emerald-400">Verified ✓</span>}
+              {totpVerified === true && <span className="font-medium text-emerald-700 dark:text-emerald-400">Verified</span>}
               {totpVerified === false && <span className="font-medium text-rose-700 dark:text-rose-400">Not verified</span>}
             </div>
           </div>
@@ -419,7 +424,7 @@ export function AccessView({ store }: { store: MailoxStore }) {
         <section className={sectionCls}>
           <div className={sectionHeadCls}>
             <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
-              <KeyRound className="h-4 w-4 text-[var(--accent)]" /> Your Password
+              <KeyRound className="h-4 w-4 text-[var(--accent)]" /> Your password
               <InfoTip label="About your password" text="Changes the signed-in account’s password. New password: at least 10 characters." />
             </h3>
           </div>
@@ -435,7 +440,7 @@ export function AccessView({ store }: { store: MailoxStore }) {
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <section className={sectionCls}>
           <div className={sectionHeadCls}>
-            <h3 className="flex items-center text-sm font-semibold text-[var(--text-primary)]">OAuth Clients ({store.oauthClients.length})<InfoTip label="About OAuth clients" text="The client secret is shown once at creation — copy it then." /></h3>
+            <h3 className="flex items-center text-sm font-semibold text-[var(--text-primary)]">OAuth clients ({store.oauthClients.length})<InfoTip label="About OAuth clients" text="The client secret is shown once at creation — copy it then." /></h3>
           </div>
           <form onSubmit={handleCreateOAuth} className="space-y-2 border-b border-[var(--border-hairline)] p-3.5 text-xs">
             <input required value={oauthName} onChange={(e) => setOauthName(e.target.value)} placeholder="Client name" aria-label="Client name" className={`${inputCls} w-full font-sans`} />
@@ -452,7 +457,9 @@ export function AccessView({ store }: { store: MailoxStore }) {
             )}
           </form>
           <div className="divide-y divide-[var(--border-hairline)] text-xs">
-            {store.oauthClients.length === 0 ? (
+            {store.loading && store.oauthClients.length === 0 ? (
+              <div className="p-3.5"><SectionSkeleton rows={2} label="Loading OAuth clients" /></div>
+            ) : store.oauthClients.length === 0 ? (
               <div className="py-6 text-center text-xs text-[var(--text-muted)]">No OAuth clients yet.</div>
             ) : (
               store.oauthClients.map((c) => (
@@ -494,7 +501,7 @@ export function AccessView({ store }: { store: MailoxStore }) {
         <section className={sectionCls}>
           <div className={sectionHeadCls}>
             <h3 className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-              <KeyRound className="h-4 w-4 text-[var(--accent)]" /> App Passwords ({store.appPasswords.length})
+              <KeyRound className="h-4 w-4 text-[var(--accent)]" /> App passwords ({store.appPasswords.length})
               <InfoTip label="About app passwords" text="Per-mailbox passwords for IMAP, SMTP and DAV clients. Shown once at creation." />
             </h3>
           </div>
@@ -514,7 +521,9 @@ export function AccessView({ store }: { store: MailoxStore }) {
             )}
           </form>
           <div className="divide-y divide-[var(--border-hairline)] text-xs">
-            {store.appPasswords.length === 0 ? (
+            {store.loading && store.appPasswords.length === 0 ? (
+              <div className="p-3.5"><SectionSkeleton rows={2} label="Loading app passwords" /></div>
+            ) : store.appPasswords.length === 0 ? (
               <div className="py-6 text-center text-xs text-[var(--text-muted)]">No app passwords yet.</div>
             ) : (
               store.appPasswords.map((ap) => (
@@ -556,8 +565,8 @@ export function AccessView({ store }: { store: MailoxStore }) {
       <section className={sectionCls}>
         <div className={sectionHeadCls}>
           <h3 className="flex items-center text-sm font-semibold text-[var(--text-primary)]">
-            API Keys
-            <InfoTip label="About API keys" text="Each key is shown once at creation — copy it then and treat it like a password." />
+            API keys
+            <InfoTip label="About API keys" text="Each key is shown once at creation — copy it then and treat it like a password. Keys are listed for super admins." />
           </h3>
         </div>
         <form onSubmit={handleCreateApiKey} className="flex flex-col gap-2 p-3.5 text-xs sm:flex-row sm:flex-wrap sm:items-center">
@@ -567,15 +576,17 @@ export function AccessView({ store }: { store: MailoxStore }) {
             <input type="checkbox" checked={apiKeyReadOnly} onChange={(e) => setApiKeyReadOnly(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" /> Read-only
           </label>
           <input type="number" min={1} max={3650} value={apiKeyExpiryDays} onChange={(e) => setApiKeyExpiryDays(e.target.value)} placeholder="Expires in days (optional)" aria-label="Expires in days (optional)" inputMode="numeric" className={`${inputCls} w-full sm:w-[170px]`} />
-          <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto"><Plus className="h-3.5 w-3.5" /> Create Key</button>
+          <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto"><Plus className="h-3.5 w-3.5" /> Create key</button>
         </form>
         {newApiKey && (
           <div className="mx-3.5 mb-3.5 rounded-lg border border-success-500/30 bg-success-500/10 p-2.5 font-mono text-[11px] break-all text-emerald-800 dark:text-emerald-200">
             <span className="flex items-start justify-between gap-2"><span className="min-w-0">API key (copy now, shown once): <span className="font-semibold">{newApiKey}</span></span><CopyBtn value={newApiKey} label="Copy API key" notify={store.notify} /></span>
           </div>
         )}
-        {apiKeys.length === 0 && !newApiKey && (
-          <p className="px-3.5 pb-3.5 text-xs text-[var(--text-muted)]">No API keys listed. Keys appear here for super admins.</p>
+        {apiKeysLoading && apiKeys.length === 0 ? (
+          <div className="px-3.5 pb-3.5"><SectionSkeleton rows={2} label="Loading API keys" /></div>
+        ) : apiKeys.length === 0 && !newApiKey && (
+          <p className="px-3.5 pb-3.5 text-xs text-[var(--text-muted)]">No API keys yet.</p>
         )}
         {apiKeys.length > 0 && (
           <div className="divide-y divide-[var(--border-hairline)] border-t border-[var(--border-hairline)] text-xs">

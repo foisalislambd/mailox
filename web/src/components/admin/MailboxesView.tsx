@@ -15,7 +15,7 @@ import {
 } from "../../lib/adminEasy";
 import { ClientSetupPanel, EmptyState, FieldError, PasswordField, ShareSummary } from "./AdminEasy";
 import { MailboxFeatures } from "./MailboxFeatures";
-import { useConfirm } from "../shared";
+import { SectionSkeleton, useConfirm } from "../shared";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -283,7 +283,6 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
         <EmptyState
           icon={<Mail className="h-7 w-7" />}
           title="No mailboxes yet"
-          hint="Add a domain first, then create mailboxes on it."
           actionLabel="Add a domain"
           onAction={() => window.location.assign("/admin/domains")}
         />
@@ -291,7 +290,6 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
         <EmptyState
           icon={<Mail className="h-7 w-7" />}
           title="No mailboxes yet"
-          hint="Create your first mailbox — a strong password is generated for you."
           actionLabel="Add mailbox"
           onAction={openAdd}
         />
@@ -299,7 +297,6 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
     ) : (
       <EmptyState
         title="No mailboxes match"
-        hint="Try a different search or filter."
         actionLabel="Clear search & filters"
         onAction={() => { setSearch(""); setDomainFilter("all"); setStatusFilter("all"); }}
       />
@@ -323,7 +320,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
   );
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3 sm:space-y-4">
+    <div className="w-full min-w-0 space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <div className="relative min-w-0 flex-1 sm:flex-none">
@@ -357,7 +354,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
           title={store.domains.length === 0 ? "Create a domain first" : undefined}
           className="mx-btn mx-btn-primary w-full sm:w-auto"
         >
-          <Plus className="h-3.5 w-3.5" /> Add Mailbox
+          <Plus className="h-3.5 w-3.5" /> Add mailbox
         </button>
       </div>
 
@@ -384,8 +381,14 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
         )}
       </div>
 
-      {/* Mobile: stacked cards, no horizontal scroll */}
-      <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] md:hidden">
+      {store.loading && store.mailboxes.length === 0 ? (
+        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+          <SectionSkeleton rows={5} label="Loading mailboxes" />
+        </div>
+      ) : (
+      <>
+      {/* Stacked cards below lg, no horizontal scroll */}
+      <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] lg:hidden">
         {filtered.length === 0 ? emptyState : (
           <ul className="divide-y divide-[var(--border-hairline)]">
             {filtered.map((mb) => {
@@ -432,7 +435,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
         )}
       </div>
 
-      <div className="hidden overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] md:block">
+      <div className="hidden overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] lg:block">
         <div className="overflow-x-auto">
             <table className="w-full min-w-[680px] text-left text-xs">
           <thead>
@@ -506,6 +509,9 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
             </div>
       </div>
 
+      </>
+      )}
+
       {inspected && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/30 backdrop-blur-[1px] sm:items-stretch sm:justify-end" role="dialog" aria-modal="true" aria-label={`Mailbox ${inspected.username}`} onClick={() => setInspectedName(null)}>
           <div onClick={(e) => e.stopPropagation()} className="mx-pop flex max-h-[92dvh] w-full flex-col rounded-t-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-sm sm:h-dvh sm:max-h-none sm:max-w-md sm:rounded-none sm:border-y-0 sm:border-r-0">
@@ -542,7 +548,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
 
               <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
                 <div className="mb-2 flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-                  <KeyRound className="h-3.5 w-3.5 text-[var(--accent)]" /> App Passwords
+                  <KeyRound className="h-3.5 w-3.5 text-[var(--accent)]" /> App passwords
                   <InfoTip label="About app passwords" text="For mail clients (IMAP/SMTP/DAV). The secret is shown once — copy it when created." />
                 </div>
                 <div className="flex gap-2">
@@ -579,7 +585,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
               </div>
 
               <div>
-                <div className="mb-2 font-semibold text-[var(--text-primary)]">Linked Aliases</div>
+                <div className="mb-2 font-semibold text-[var(--text-primary)]">Linked aliases</div>
                 <div className="space-y-1.5">
                   {store.aliases.filter((a) => a.goto.includes(inspected.username)).length === 0 ? (
                     <div className="text-[11px] text-[var(--text-muted)]">No linked aliases.</div>
@@ -605,7 +611,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/35 backdrop-blur-[1px] sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label="New mailbox" onClick={() => setAddOpen(false)}>
           <form onSubmit={handleCreate} onClick={(e) => e.stopPropagation()} className="mx-pop max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-sm sm:max-h-[90vh] sm:rounded-xl sm:pb-4">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">{createdShare ? "Mailbox created" : "New Mailbox"}</h2>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">{createdShare ? "Mailbox created" : "New mailbox"}</h2>
               <button type="button" onClick={() => setAddOpen(false)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]" aria-label="Close"><X className="h-4 w-4" /></button>
             </div>
             {createdShare ? (
@@ -620,7 +626,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
             <>
             <div className="space-y-3 text-xs">
               <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
-                <div><label className="mx-label" htmlFor="mb-local">Email name (before @)</label><input id="mb-local" required autoFocus placeholder="sales" autoComplete="off" autoCapitalize="none" spellCheck={false} value={localPart} onChange={(e) => setLocalPart(e.target.value)} onBlur={() => setLocalTouched(true)} aria-invalid={localTouched && !!localPartError(localPart)} aria-describedby="mb-local-error" className="mx-input font-mono" />{localTouched && <FieldError id="mb-local-error" message={localPartError(localPart)} />}</div>
+                <div><label className="mx-label" htmlFor="mb-local">Email name</label><input id="mb-local" required autoFocus placeholder="sales" autoComplete="off" autoCapitalize="none" spellCheck={false} value={localPart} onChange={(e) => setLocalPart(e.target.value)} onBlur={() => setLocalTouched(true)} aria-invalid={localTouched && !!localPartError(localPart)} aria-describedby="mb-local-error" className="mx-input font-mono" />{localTouched && <FieldError id="mb-local-error" message={localPartError(localPart)} />}</div>
                 <label className="block"><span className="mx-label">Domain</span><select value={domain} onChange={(e) => setDomain(e.target.value)} className="mx-input font-mono">
                   {store.domains.map((d) => <option key={d.domain} value={d.domain}>@{d.domain}</option>)}
                 </select></label>
@@ -628,7 +634,7 @@ export function MailboxesView({ store }: { store: MailoxStore }) {
               {localPart.trim() && domain && !localPartError(localPart) && (
                 <p aria-live="polite" className="font-mono text-[11px] text-[var(--text-muted)]">Address: <span className="font-semibold text-[var(--text-primary)]">{localPart.trim().toLowerCase()}@{domain}</span></p>
               )}
-              <label className="block"><span className="mx-label">Display name</span><input placeholder="Display name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="mx-input" /></label>
+              <label className="block"><span className="mx-label">Display name</span><input value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="mx-input" /></label>
               <PasswordField id="mb-password" label="Initial password" value={password} onChange={setPassword} autoGenerate onCopyFail={copyFail} />
               <label className="block"><span className="mx-label">Quota (GB)</span>
                 <input type="number" min={1} max={1000} value={quotaGb} onChange={(e) => setQuotaGb(Math.max(0, Number(e.target.value) || 0))} className="mx-input font-mono" />

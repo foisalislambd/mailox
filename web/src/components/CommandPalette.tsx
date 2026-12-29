@@ -190,21 +190,21 @@ export function CommandPalette({
       ? [
           { id: "create-mailbox", group: "Create", label: "Create mailbox", keywords: "new add user account email address", icon: PlusCircle, action: () => openCreate("mailbox") },
           { id: "create-domain", group: "Create", label: "Create domain", keywords: "new add domain setup wizard", icon: Plus, action: () => openCreate("domain") },
-          { id: "setup-wizard", group: "Create", label: "Setup wizard — set up mail", keywords: "setup wizard onboarding get started dns records mx spf dkim dmarc", icon: Wand2, action: () => openCreate("setup") },
+          { id: "setup-wizard", group: "Create", label: "Set up mail", keywords: "setup wizard onboarding get started dns records mx spf dkim dmarc", icon: Wand2, action: () => openCreate("setup") },
           { id: "dns-setup", group: "Create", label: "Check DNS setup", keywords: "dns setup wizard records mx spf dkim dmarc ptr verify", icon: Network, action: () => onNavigate("/admin/dns") },
           { id: "admin-overview", group: "Admin", label: "Dashboard", keywords: "dashboard home stats", icon: Activity, action: () => onNavigate("/admin/overview") },
-          { id: "admin-queue", group: "Admin", label: "Queue", hint: `${store.mailq.length} queued`, keywords: "mailq deferred pending delivery", icon: Inbox, action: () => onNavigate("/admin/queue") },
+          { id: "admin-queue", group: "Admin", label: "Mail queue", hint: `${store.mailq.length} queued`, keywords: "mailq deferred pending delivery", icon: Inbox, action: () => onNavigate("/admin/queue") },
           { id: "admin-quarantine", group: "Admin", label: "Quarantine", hint: `${store.quarantine.length} held`, keywords: "spam virus held release", icon: ShieldAlert, action: () => onNavigate("/admin/quarantine") },
           { id: "admin-logs", group: "Admin", label: "Logs", keywords: "audit history events", icon: FileText, action: () => onNavigate("/admin/logs") },
           { id: "admin-domains", group: "Admin", label: "Domains", hint: `${store.domains.length} domains`, keywords: "dkim domain add", icon: Globe, action: () => onNavigate("/admin/domains") },
-          { id: "admin-dns", group: "Admin", label: "DNS Records", keywords: "spf dkim dmarc mx txt ptr records", icon: Network, action: () => onNavigate("/admin/dns") },
+          { id: "admin-dns", group: "Admin", label: "DNS records", keywords: "spf dkim dmarc mx txt ptr records", icon: Network, action: () => onNavigate("/admin/dns") },
           { id: "admin-mailboxes", group: "Admin", label: "Mailboxes", hint: `${store.mailboxes.length} accounts`, keywords: "users accounts password quota", icon: Users, action: () => onNavigate("/admin/mailboxes") },
           { id: "admin-aliases", group: "Admin", label: "Aliases", hint: `${store.aliases.length} rules`, keywords: "forward redirect catch-all", icon: Route, action: () => onNavigate("/admin/aliases") },
           { id: "admin-routing", group: "Admin", label: "Routing", keywords: "relay transport forwarding rules", icon: Sliders, action: () => onNavigate("/admin/routing") },
           { id: "admin-antispam", group: "Admin", label: "Spam filter", keywords: "rspamd spam filter greylist", icon: ShieldCheck, action: () => onNavigate("/admin/antispam") },
           { id: "admin-tls", group: "Admin", label: "TLS", keywords: "certificate ssl https letsencrypt cert", icon: Lock, action: () => onNavigate("/admin/tls") },
-          { id: "admin-access", group: "Admin", label: "Access", keywords: "api key password login security 2fa", icon: KeyRound, action: () => onNavigate("/admin/access") },
-          { id: "admin-system", group: "Admin", label: "System", keywords: "server health storage backup version", icon: Server, action: () => onNavigate("/admin/system") },
+          { id: "admin-access", group: "Admin", label: "Settings", keywords: "access api key password login security 2fa", icon: KeyRound, action: () => onNavigate("/admin/access") },
+          { id: "admin-system", group: "Admin", label: "Backups & system", keywords: "system server health storage backup version", icon: Server, action: () => onNavigate("/admin/system") },
         ]
       : [];
 
@@ -397,7 +397,7 @@ export function CommandPalette({
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={isAdmin ? "Search pages, actions, or “login as …”" : "Search pages and actions…"}
+            placeholder={isAdmin ? "Search, or type “login as …”" : "Search…"}
             role="combobox"
             aria-expanded="true"
             aria-controls={`${listId}-listbox`}
@@ -438,9 +438,6 @@ export function CommandPalette({
               <SearchX className="mx-auto mb-2 h-5 w-5 opacity-50" aria-hidden="true" />
               <p>
                 No results for “{query.trim()}”.
-              </p>
-              <p className="mt-1 text-xs">
-                Try “domains”, “queue” or “dns”.
               </p>
               <button
                 type="button"
@@ -510,7 +507,7 @@ export function CommandPalette({
           )}
           {totalMatches > items.length && (
             <p className="px-2.5 py-2 text-center text-[11px] text-[var(--text-muted)]">
-              Showing {items.length} of {totalMatches} — keep typing to narrow down.
+              Showing {items.length} of {totalMatches}.
             </p>
           )}
         </div>
@@ -519,7 +516,6 @@ export function CommandPalette({
           <span>↑↓ Navigate</span>
           <span>Enter Open</span>
           <span>Esc Close</span>
-          <span>? Shortcuts</span>
         </div>
       </div>
     </div>

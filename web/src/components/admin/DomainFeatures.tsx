@@ -5,7 +5,7 @@ import { Globe, Pencil, Plus, Trash2, X,
 import { mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { Domain, DomainAlias } from "../../types/api";
-import { useConfirm } from "../shared";
+import { SectionSkeleton, useConfirm } from "../shared";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -111,7 +111,7 @@ export function DomainFeatures({ domain, store }: { domain: Domain; store: Mailo
         prev.map((d) => (d.domain === updated.domain ? updated : d))
       );
       setEditOpen(false);
-      store.notify(`Updated domain ${updated.domain} (0 limit = unlimited)`, "success");
+      store.notify(`Updated domain ${updated.domain}`, "success");
     } catch (err) {
       store.notify(`Failed to update domain: ${errMsg(err)}`, "error");
     } finally {
@@ -141,7 +141,7 @@ export function DomainFeatures({ domain, store }: { domain: Domain; store: Mailo
       setAliases((prev) => [...prev, created]);
       setNewAliasDomain("");
       store.notify(
-        `Domain alias ${created.alias_domain} → ${created.target_domain} created (routing re-synced; publish MX for ${created.alias_domain})`,
+        `Domain alias ${created.alias_domain} created — publish its MX record`,
         "success"
       );
     } catch (err) {
@@ -195,7 +195,7 @@ export function DomainFeatures({ domain, store }: { domain: Domain; store: Mailo
 
       <div className="mt-3.5 border-t border-[var(--border-hairline)] pt-3">
         <div className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
-          <Globe className="h-4 w-4 text-[var(--accent)]" /> Domain Aliases
+          <Globe className="h-4 w-4 text-[var(--accent)]" /> Domain aliases
           <InfoTip label="About domain aliases" text={`Every mailbox and alias of ${domain.domain} also receives mail at the alias domain (same local part). Publish MX for the alias domain pointing at this server.`} />
         </div>
         {aliasesError ? (
@@ -204,7 +204,7 @@ export function DomainFeatures({ domain, store }: { domain: Domain; store: Mailo
             <button type="button" onClick={() => void loadAliases()} className="inline-flex min-h-10 items-center font-semibold underline">Retry</button>
           </div>
         ) : aliasesLoading && aliases.length === 0 ? (
-          <span role="status" aria-label="Loading domain aliases" className="mx-skeleton block h-10 w-full" />
+          <SectionSkeleton rows={2} label="Loading domain aliases" />
         ) : aliases.length === 0 ? (
           <div className="text-xs text-[var(--text-muted)]">No domain aliases.</div>
         ) : (

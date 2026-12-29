@@ -4,6 +4,7 @@ import { mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { DnsRecordsResponse } from "../../types/api";
 import { CopyButton, EmptyState } from "./AdminEasy";
+import { SectionSkeleton } from "../shared";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -136,7 +137,7 @@ export default function DnsView({ store }: { store: MailoxStore }) {
   }, {});
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3 sm:space-y-4">
+    <div className="w-full min-w-0 space-y-3 sm:space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Globe className="h-4 w-4 text-[var(--accent)]" />
@@ -163,7 +164,7 @@ export default function DnsView({ store }: { store: MailoxStore }) {
               {data.public_ipv6 && (
                 <> · IPv6 <span className="font-mono font-semibold text-[var(--text-primary)]">{data.public_ipv6}</span></>
               )}
-              {" "}· {okCount}/{data.records.length} OK
+              {" "}· {okCount}/{data.records.length} records OK
             </span>
           )}
         </div>
@@ -178,12 +179,15 @@ export default function DnsView({ store }: { store: MailoxStore }) {
         </button>
       </div>
 
-      {store.domains.length === 0 && !domain ? (
+      {store.loading && store.domains.length === 0 && !domain ? (
+        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+          <SectionSkeleton rows={4} label="Loading DNS records" />
+        </div>
+      ) : store.domains.length === 0 && !domain ? (
         <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
           <EmptyState
             icon={<Globe className="h-7 w-7" />}
             title="No domains yet"
-            hint="Add a domain first — its DNS records will appear here."
             actionLabel="Add a domain"
             onAction={() => window.location.assign("/admin/domains")}
           />
@@ -196,14 +200,13 @@ export default function DnsView({ store }: { store: MailoxStore }) {
           </button>
         </div>
       ) : loading && !data ? (
-        <div role="status" aria-label={`Checking DNS records for ${domain}`} className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
-          {[0, 1, 2, 3].map((i) => <span key={i} className="mx-skeleton block h-10 w-full" />)}
+        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+          <SectionSkeleton rows={4} label={`Checking DNS records for ${domain}`} />
         </div>
       ) : data && data.records.length === 0 ? (
         <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
           <EmptyState
             title={`No DNS records for ${data.domain}`}
-            hint="The server returned an empty record list."
             actionLabel="Re-check"
             onAction={() => void fetchDns(domain)}
           />
@@ -237,12 +240,19 @@ export default function DnsView({ store }: { store: MailoxStore }) {
                 {st === "all" ? "All" : (STATUS_LABELS[st] ?? st)} <span className="tabular-nums text-[var(--text-muted)]">{st === "all" ? data.records.length : statusCounts[st]}</span>
               </button>
             ))}
-            {visibleRecords.length === 0 && (
-              <span className="text-xs text-[var(--text-muted)]">No records match.</span>
-            )}
           </div>
-          {/* Mobile: stacked record cards, no horizontal scroll */}
-          <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] md:hidden">
+          {visibleRecords.length === 0 ? (
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+              <EmptyState
+                title="No records match"
+                actionLabel="Clear search & filters"
+                onAction={() => { setSearch(""); setStatusFilter("all"); }}
+              />
+            </div>
+          ) : (
+          <>
+          {/* Stacked record cards below lg, no horizontal scroll */}
+          <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] lg:hidden">
             <ul className="divide-y divide-[var(--border-hairline)]">
               {visibleRecords.map((rec, i) => {
                 const id = `${rec.record_type}-${rec.name}-${i}`;
@@ -282,8 +292,8 @@ export default function DnsView({ store }: { store: MailoxStore }) {
               })}
             </ul>
           </div>
-          <div className="hidden overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] md:block">
-            <table className="w-full min-w-[900px] text-left text-xs">
+          <div className="hidden overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] lg:block">
+            <table className="w-full min-w-[720px] text-left text-xs">
               <thead>
                 <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[11px] font-semibold tracking-wide text-[var(--text-secondary)] uppercase">
                   <th className="px-4 py-2.5 sm:px-5">Type</th>
@@ -360,6 +370,8 @@ export default function DnsView({ store }: { store: MailoxStore }) {
               </div>
             );
           })()}
+          </>
+          )}
         </>
       ) : null}
     </div>

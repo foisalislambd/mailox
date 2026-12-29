@@ -202,7 +202,7 @@ export function ShareSummary({
         {text}
       </pre>
       <p className="mt-2 text-[11px] text-emerald-800/80 dark:text-emerald-200/80">
-        The password is shown only here — copy it before closing.
+        Copy the password before closing.
       </p>
     </div>
   );
