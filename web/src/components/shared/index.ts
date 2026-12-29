@@ -26,4 +26,4 @@ export {
   type ImpersonatedBy,
 } from "./impersonation";
 export { ShortcutsHelp, SHORTCUTS } from "./ShortcutsHelp";
-export { PageSkeleton, SectionSkeleton } from "./Skeleton";
+export { DetailSkeleton, ListSkeleton, PageSkeleton, SectionSkeleton, Skeleton } from "./Skeleton";

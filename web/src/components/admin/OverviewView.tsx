@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import {
-  AlertCircle,
   ArrowRight,
   Ban,
   CheckCircle2,
@@ -126,23 +125,17 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
   const deferredCount = store.mailq.filter((q) => q.queue_state === "deferred").length;
   const initialLoading = store.loading && !store.liveConnected;
 
-  // DNS pending count only when real DNS checks have been loaded.
+  // DNS pending counts REQUIRED records only — optional records
+  // (AAAA, autoconfig SRV/CNAME, MTA-STS…) must not make a working
+  // setup look unfinished.
   const dnsLoaded = Object.keys(store.dnsChecks).length > 0;
   const missingDnsCount = useMemo(() => {
     let missing = 0;
     for (const checks of Object.values(store.dnsChecks)) {
-      missing += checks.filter((c) => c.status !== "verified").length;
+      missing += checks.filter((c) => c.required && c.status !== "verified").length;
     }
     return missing;
   }, [store.dnsChecks]);
-  const firstPendingDomain = useMemo(
-    () =>
-      store.domains.find((d) =>
-        (store.dnsChecks[d.domain] ?? []).some((c) => c.status !== "verified"),
-      )?.domain,
-    [store.domains, store.dnsChecks],
-  );
-
   const unhealthyCount = store.services.filter((s) => s.status !== "healthy").length;
   const allHealthy = store.services.length > 0 && unhealthyCount === 0;
 
@@ -254,11 +247,8 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
   const setupDone = setupSteps.filter((s) => s.done).length;
   const setupComplete = setupDone === setupSteps.length;
 
-  const attentionBtn =
-    "flex min-h-[52px] flex-1 items-center justify-between gap-2 rounded-[13px] border px-4 py-3 text-left transition hover:border-[var(--border-strong)] sm:min-w-[240px]";
-
   return (
-    <div className="mx-auto max-w-[1320px] space-y-3 sm:space-y-4">
+    <div className="w-full space-y-3 sm:space-y-4">
       {/* Head: health pill / DNS attention alert + quick actions */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
         {store.loading && !store.liveConnected ? (
@@ -377,7 +367,7 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
               key={item.label}
               type="button"
               onClick={() => onNavigate(item.path)}
-              aria-label={`${item.label}: ${item.value}. Open ${item.label}`}
+              aria-label={initialLoading ? `${item.label}: loading` : `${item.label}: ${item.value}. Open ${item.label}`}
               className={`${cardCls} group relative min-w-0 overflow-hidden p-4 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-canvas)] sm:p-[18px]`}
             >
               <span className="flex items-center gap-2.5 text-[13px] font-medium text-[var(--text-secondary)]">
@@ -394,9 +384,11 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
                   {item.value.toLocaleString()}
                 </span>
               )}
-              <span className="mt-1.5 block truncate text-xs text-[var(--text-muted)]">
-                {initialLoading ? "Loading…" : item.hint}
-              </span>
+              {initialLoading ? (
+                <span className="mx-skeleton mt-2 block h-3 w-16" aria-hidden="true" />
+              ) : (
+                <span className="mt-1.5 block truncate text-xs text-[var(--text-muted)]">{item.hint}</span>
+              )}
               {showSpark && <Sparkline values={item.sparkValues} label={item.sparkLabel} />}
             </button>
           );
@@ -412,7 +404,7 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
               key={item.label}
               type="button"
               onClick={() => onNavigate(item.path)}
-              aria-label={`${item.label}: ${item.value}. Open ${item.label}`}
+              aria-label={initialLoading ? `${item.label}: loading` : `${item.label}: ${item.value}. Open ${item.label}`}
               className={`${cardCls} group flex min-w-0 items-center gap-2.5 px-4 py-3 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-canvas)]`}
             >
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)]">
@@ -422,42 +414,24 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
                 <span className="block truncate text-[13px] font-medium text-[var(--text-secondary)]">
                   {item.label}
                 </span>
-                <span className="block truncate text-xs text-[var(--text-muted)]">
-                  {initialLoading ? "Loading…" : item.hint}
+                {initialLoading ? (
+                  <span className="mx-skeleton mt-1 block h-3 w-14" aria-hidden="true" />
+                ) : (
+                  <span className="block truncate text-xs text-[var(--text-muted)]">{item.hint}</span>
+                )}
+              </span>
+              {initialLoading ? (
+                <span className="mx-skeleton ml-auto block h-5 w-8" aria-hidden="true" />
+              ) : (
+                <span className="ml-auto text-lg font-semibold tracking-tight text-[var(--text-primary)] tabular-nums">
+                  {item.value.toLocaleString()}
                 </span>
-              </span>
-              <span className="ml-auto text-lg font-semibold tracking-tight text-[var(--text-primary)] tabular-nums">
-                {initialLoading ? "–" : item.value.toLocaleString()}
-              </span>
+              )}
               <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
             </button>
           );
         })}
       </section>
-
-      {/* DNS pending after setup is done (during setup the checklist
-          above covers it; queue/quarantine live in the stat cards). */}
-      {setupComplete && dnsLoaded && missingDnsCount > 0 && (
-        <button
-          type="button"
-          onClick={() =>
-            onNavigate(
-              firstPendingDomain
-                ? `/admin/dns/${encodeURIComponent(firstPendingDomain)}`
-                : "/admin/dns",
-            )
-          }
-          className={`${attentionBtn} w-full border-amber-300/80 bg-amber-50/80 hover:bg-amber-100/70 dark:border-amber-500/30 dark:bg-amber-500/10 dark:hover:bg-amber-500/15`}
-        >
-          <span className="flex min-w-0 items-center gap-2.5">
-            <AlertCircle className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
-            <span className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
-              {missingDnsCount} DNS {missingDnsCount === 1 ? "record" : "records"} pending
-            </span>
-          </span>
-          <ArrowRight className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
-        </button>
-      )}
 
       {/* Activity chart (real audit entries) + storage donut (real mailbox quota) */}
       <div className="grid gap-2.5 sm:gap-3 lg:grid-cols-[minmax(0,2.1fr)_minmax(265px,1fr)]">
@@ -470,9 +444,11 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
                 text="Audit-log entries per day for the last 14 days, from the latest 50 entries loaded. Mail traffic totals are not reported by the server yet."
               />
             </h3>
-            <span className="text-xs font-medium text-[var(--text-muted)]">
-              {initialLoading ? "Loading…" : `${activityTotal} in 14 days`}
-            </span>
+            {initialLoading ? (
+              <span className="mx-skeleton block h-3.5 w-20" aria-hidden="true" />
+            ) : (
+              <span className="text-xs font-medium text-[var(--text-muted)]">{activityTotal} in 14 days</span>
+            )}
           </div>
           {initialLoading ? (
             <div className="mt-4 flex h-44 items-end gap-1.5" role="status" aria-label="Loading activity chart">
@@ -516,10 +492,6 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
                   <span>Today</span>
                 </div>
               </div>
-              <p className="mt-3 flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
-                <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
-                Admin actions per day · latest 50 audit entries
-              </p>
             </>
           )}
         </section>
@@ -542,7 +514,14 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
           ) : store.mailboxes.length === 0 ? (
             <div className="px-2 py-6 text-center text-[13px] text-[var(--text-muted)]">
               <Mail className="mx-auto mb-2 h-5 w-5 opacity-50" />
-              No mailboxes yet — storage appears once one is created.
+              No mailboxes yet.
+              <button
+                type="button"
+                onClick={() => onNavigate("/admin/mailboxes")}
+                className="mx-btn mx-btn-outline mx-auto mt-3 flex"
+              >
+                <Plus className="h-4 w-4" /> Add mailbox
+              </button>
             </div>
           ) : (
             <>
@@ -595,255 +574,244 @@ export function OverviewView({ store, onNavigate }: OverviewViewProps) {
         </section>
       </div>
 
-      {/* Two columns: domain DNS status + recent activity (no last-login
-          field exists on mailboxes, so audit activity takes that slot) */}
-      <div className="grid items-start gap-2.5 sm:gap-3 lg:grid-cols-2">
-        {store.domains.length > 0 ? (
-          <section aria-label="DNS status" className={`${cardCls} min-w-0 overflow-hidden`}>
-            <div className={panelHeadCls}>
-              <h3 className={panelTitleCls}>
-                <Network className="h-4 w-4 text-[var(--accent)]" /> Domain DNS status
-                <InfoTip
-                  label="About DNS status"
-                  text="Records found in public DNS vs. what this server expects. Fix opens the records to publish."
-                />
-              </h3>
-              <span className="shrink-0 text-xs font-medium text-[var(--text-muted)]">
-                {!dnsLoaded
-                  ? "Not checked yet"
-                  : missingDnsCount === 0
-                    ? "All records OK"
-                    : `${missingDnsCount} pending`}
-              </span>
-            </div>
-            <ul className="divide-y divide-[var(--border-hairline)]">
-              {store.domains.map((d) => {
-                const checks = store.dnsChecks[d.domain];
-                const ok = checks?.filter((c) => c.status === "verified").length ?? 0;
-                const total = checks?.length ?? 0;
-                const pending = total - ok;
-                return (
-                  <li key={d.domain}>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate(`/admin/dns/${encodeURIComponent(d.domain)}`)}
-                      aria-label={`${d.domain} DNS: ${!checks ? "not checked" : pending === 0 ? "all records OK" : `${pending} pending`}. ${checks && pending > 0 ? "Fix" : "View"}`}
-                      className="flex min-h-[52px] w-full flex-wrap items-center gap-2.5 px-4 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)]/40 sm:px-5"
-                    >
-                      <Globe className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
-                      <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium text-[var(--text-primary)]">
-                        {d.domain}
-                      </span>
-                      <span className="text-xs text-[var(--text-secondary)]">
-                        {!checks
-                          ? "Not checked"
-                          : pending === 0
-                            ? `${ok}/${total} records OK`
-                            : `${ok}/${total} OK · ${pending} pending`}
-                      </span>
-                      <span
-                        className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-semibold ${
-                          !checks
-                            ? "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
-                            : pending === 0
-                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
-                              : "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
-                        }`}
-                      >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            !checks ? "bg-[var(--text-muted)]" : pending === 0 ? "bg-emerald-500" : "bg-amber-500"
-                          }`}
-                        />
-                        {!checks ? "Unchecked" : pending === 0 ? "Passed" : "Fix"}
-                      </span>
-                      <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
+      {/* Service health — above DNS status and recent activity */}
+    {/* Service health — exactly what the health endpoint reports */}
+    <section className={`${cardCls} min-w-0 overflow-hidden`}>
+      <div className={panelHeadCls}>
+        <h3 className={panelTitleCls}>
+          Service health
+          <InfoTip label="About service health" text="Live status reported by the server health check." />
+        </h3>
+      </div>
+      {store.services.length === 0 ? (
+        initialLoading || store.loading ? (
+          <div className="space-y-2.5 px-4 py-4 sm:px-5" role="status" aria-label="Loading service health">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="flex items-center justify-between gap-3">
+                <span className="mx-skeleton h-4 w-40 max-w-[60%]" />
+                <span className="mx-skeleton h-5 w-20 rounded-full" />
+              </div>
+            ))}
+          </div>
         ) : (
-          <section aria-label="DNS status" className={`${cardCls} min-w-0 p-4 sm:p-5`}>
-            <h3 className={panelTitleCls}>
-              <Network className="h-4 w-4 text-[var(--accent)]" /> Domain DNS status
-            </h3>
-            <p className="mt-3 text-[13px] text-[var(--text-muted)]">
-              {initialLoading
-                ? "Loading domains…"
-                : "No domains yet. Add a domain and its DNS records will be checked here."}
-            </p>
-            {!initialLoading && (
-              <button
-                type="button"
-                onClick={() => onNavigate("/admin/domains")}
-                className="mx-btn mx-btn-outline mt-3"
-              >
-                <Plus className="h-4 w-4" /> Add domain
-              </button>
-            )}
-          </section>
-        )}
+          <div className="px-4 py-6 text-center text-[13px] text-[var(--text-muted)]">
+            No service health reported.
+          </div>
+        )
+      ) : (
+        <ul className="divide-y divide-[var(--border-hairline)]">
+          {store.services.map((svc) => (
+            <li
+              key={svc.name}
+              className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 transition-colors hover:bg-[var(--bg-hover)]/40 sm:px-5"
+            >
+              <span className="flex min-w-0 items-start gap-2.5 sm:items-center">
+                <span
+                  className={`mt-1.5 h-2 w-2 shrink-0 rounded-full sm:mt-0 ${
+                    svc.status === "healthy"
+                      ? "bg-emerald-500"
+                      : svc.status === "degraded"
+                        ? "bg-amber-500"
+                        : "bg-rose-500"
+                  }`}
+                />
+                <span className="min-w-0">
+                  <span className="block truncate text-[13px] font-semibold text-[var(--text-primary)] sm:inline">
+                    {svc.name}
+                  </span>
+                  {svc.detail && (
+                    <span className="block text-xs break-words text-[var(--text-secondary)] sm:ml-2 sm:inline">
+                      {svc.detail}
+                    </span>
+                  )}
+                </span>
+              </span>
+              <span className="flex shrink-0 items-center gap-3 pl-[18px] sm:pl-0">
+                {svc.checked_at && (
+                  <span className="font-mono text-[11px] whitespace-nowrap text-[var(--text-muted)]" title={svc.checked_at}>
+                    {fmtTime(svc.checked_at)}
+                  </span>
+                )}
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold capitalize ${
+                    svc.status === "healthy"
+                      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
+                      : svc.status === "degraded"
+                        ? "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+                        : "bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300"
+                  }`}
+                >
+                  {svc.status === "healthy" && <CheckCircle2 className="h-3 w-3" />}
+                  {svc.status}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
 
-        {/* Recent activity — real audit log entries only */}
-        <section aria-label="Recent activity" className={`${cardCls} min-w-0 overflow-hidden`}>
+      <div className="grid gap-2.5 sm:gap-3 lg:grid-cols-2">
+      {store.domains.length > 0 ? (
+        <section aria-label="DNS status" className={`${cardCls} min-w-0 overflow-hidden`}>
           <div className={panelHeadCls}>
             <h3 className={panelTitleCls}>
-              Recent activity
-              <InfoTip label="About recent activity" text="Latest admin actions from the audit log." />
+              <Network className="h-4 w-4 text-[var(--accent)]" /> Domain DNS status
+              <InfoTip
+                label="About DNS status"
+                text="Records found in public DNS vs. what this server expects. Fix opens the records to publish."
+              />
             </h3>
+            <span className="shrink-0 text-xs font-medium text-[var(--text-muted)]">
+              {!dnsLoaded
+                ? "Not checked yet"
+                : missingDnsCount === 0
+                  ? "All records OK"
+                  : `${missingDnsCount} pending`}
+            </span>
+          </div>
+          <ul className="divide-y divide-[var(--border-hairline)]">
+            {store.domains.map((d) => {
+              const checks = store.dnsChecks[d.domain];
+              const required = checks?.filter((c) => c.required) ?? [];
+              const ok = required.filter((c) => c.status === "verified").length;
+              const total = required.length;
+              const pending = total - ok;
+              const optionalPending =
+                checks?.filter((c) => !c.required && c.status !== "verified").length ?? 0;
+              return (
+                <li key={d.domain}>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(`/admin/dns/${encodeURIComponent(d.domain)}`)}
+                    aria-label={`${d.domain} DNS: ${!checks ? "not checked" : pending === 0 ? "all records OK" : `${pending} pending`}. ${checks && pending > 0 ? "Fix" : "View"}`}
+                    className="flex min-h-[52px] w-full flex-wrap items-center gap-2.5 px-4 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)]/40 sm:px-5"
+                  >
+                    <Globe className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                    <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium text-[var(--text-primary)]">
+                      {d.domain}
+                    </span>
+                    <span className="text-xs text-[var(--text-secondary)]">
+                      {!checks
+                        ? "Not checked"
+                        : pending === 0
+                          ? `${ok}/${total} required OK${optionalPending > 0 ? ` · ${optionalPending} optional` : ""}`
+                          : `${ok}/${total} required OK · ${pending} pending`}
+                    </span>
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-semibold ${
+                        !checks
+                          ? "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                          : pending === 0
+                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
+                            : "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          !checks ? "bg-[var(--text-muted)]" : pending === 0 ? "bg-emerald-500" : "bg-amber-500"
+                        }`}
+                      />
+                      {!checks ? "Unchecked" : pending === 0 ? "Passed" : "Fix"}
+                    </span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : (
+        <section aria-label="DNS status" className={`${cardCls} min-w-0 p-4 sm:p-5`}>
+          <h3 className={panelTitleCls}>
+            <Network className="h-4 w-4 text-[var(--accent)]" /> Domain DNS status
+          </h3>
+            {initialLoading ? (
+            <div className="mt-3 space-y-2" role="status" aria-label="Loading domains">
+              <span className="mx-skeleton block h-4 w-full" />
+              <span className="mx-skeleton block h-4 w-2/3" />
+            </div>
+          ) : (
+            <p className="mt-3 text-[13px] text-[var(--text-muted)]">No domains yet.</p>
+          )}
+          {!initialLoading && (
             <button
               type="button"
-              onClick={() => onNavigate("/admin/logs")}
-              className="-mr-2 flex min-h-10 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-semibold text-[var(--accent-text)] hover:bg-[var(--bg-hover)]"
+              onClick={() => onNavigate("/admin/domains")}
+              className="mx-btn mx-btn-outline mt-3"
             >
-              View logs
-              <ArrowRight className="h-3.5 w-3.5" />
+              <Plus className="h-4 w-4" /> Add domain
             </button>
-          </div>
-          {store.auditLogs.length === 0 ? (
-            store.loading ? (
-              <div className="space-y-2.5 px-4 py-4 sm:px-5" role="status" aria-label="Loading activity">
-                {[0, 1, 2, 3].map((i) => (
-                  <span key={i} className="mx-skeleton block h-4 w-full" />
-                ))}
-              </div>
-            ) : (
-              <div className="px-4 py-6 text-center text-[13px] text-[var(--text-muted)]">
-                <Mail className="mx-auto mb-2 h-5 w-5 opacity-50" />
-                No activity yet.
-              </div>
-            )
-          ) : (
-            <ul className="divide-y divide-[var(--border-hairline)]">
-              {store.auditLogs.slice(0, 8).map((entry) => (
-                <li key={entry.id} className="flex min-h-[52px] items-center gap-2.5 px-4 py-2.5 sm:px-5">
-                  <span
-                    aria-hidden="true"
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${avatarColorClass(entry.actor)}`}
-                  >
-                    {getInitials(entry.actor)}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px] font-medium text-[var(--text-primary)]">
-                      {entry.action}
-                      {entry.target ? (
-                        <span className="font-mono text-xs font-normal text-[var(--text-secondary)]">
-                          {" "}
-                          → {entry.target}
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className="block truncate text-xs text-[var(--text-muted)]">
-                      <span className="font-mono">{entry.actor}</span>
-                      {entry.details ? ` · ${entry.details}` : ""}
-                    </span>
-                  </span>
-                  <span
-                    className="shrink-0 font-mono text-[11px] whitespace-nowrap text-[var(--text-muted)]"
-                    title={entry.created_at}
-                  >
-                    {fmtTime(entry.created_at)}
-                  </span>
-                </li>
-              ))}
-            </ul>
           )}
         </section>
-      </div>
+      )}
 
-      {/* Service health — exactly what the health endpoint reports */}
-      <section className={`${cardCls} overflow-hidden`}>
+      {/* Recent activity — real audit log entries only */}
+      <section aria-label="Recent activity" className={`${cardCls} min-w-0 overflow-hidden`}>
         <div className={panelHeadCls}>
           <h3 className={panelTitleCls}>
-            Service health
-            <InfoTip label="About service health" text="Live status reported by the server health check." />
+            Recent activity
+            <InfoTip label="About recent activity" text="Latest admin actions from the audit log." />
           </h3>
-          <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                store.liveConnected
-                  ? "bg-emerald-500"
-                  : store.loading
-                    ? "animate-pulse bg-amber-500"
-                    : "bg-rose-500"
-              }`}
-            />
-            {store.liveConnected
-              ? "API connected"
-              : store.loading
-                ? "Connecting…"
-                : "API not connected"}
-          </span>
+          <button
+            type="button"
+            onClick={() => onNavigate("/admin/logs")}
+            className="-mr-2 flex min-h-10 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-semibold text-[var(--accent-text)] hover:bg-[var(--bg-hover)]"
+          >
+            View logs
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
         </div>
-        {store.services.length === 0 ? (
-          initialLoading || store.loading ? (
-            <div className="space-y-2.5 px-4 py-4 sm:px-5" role="status" aria-label="Loading service health">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="flex items-center justify-between gap-3">
-                  <span className="mx-skeleton h-4 w-40 max-w-[60%]" />
-                  <span className="mx-skeleton h-5 w-20 rounded-full" />
-                </div>
+        {store.auditLogs.length === 0 ? (
+          store.loading ? (
+            <div className="space-y-2.5 px-4 py-4 sm:px-5" role="status" aria-label="Loading activity">
+              {[0, 1, 2, 3].map((i) => (
+                <span key={i} className="mx-skeleton block h-4 w-full" />
               ))}
             </div>
           ) : (
             <div className="px-4 py-6 text-center text-[13px] text-[var(--text-muted)]">
-              No service health reported.
+              <Mail className="mx-auto mb-2 h-5 w-5 opacity-50" />
+              No activity yet.
             </div>
           )
         ) : (
           <ul className="divide-y divide-[var(--border-hairline)]">
-            {store.services.map((svc) => (
-              <li
-                key={svc.name}
-                className="flex flex-col gap-1 px-4 py-2.5 transition-colors hover:bg-[var(--bg-hover)]/40 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2 sm:px-5"
-              >
-                <span className="flex min-w-0 items-start gap-2.5 sm:items-center">
-                  <span
-                    className={`mt-1.5 h-2 w-2 shrink-0 rounded-full sm:mt-0 ${
-                      svc.status === "healthy"
-                        ? "bg-emerald-500"
-                        : svc.status === "degraded"
-                          ? "bg-amber-500"
-                          : "bg-rose-500"
-                    }`}
-                  />
-                  <span className="min-w-0">
-                    <span className="block truncate text-[13px] font-semibold text-[var(--text-primary)] sm:inline">
-                      {svc.name}
-                    </span>
-                    {svc.detail && (
-                      <span className="block text-xs break-words text-[var(--text-secondary)] sm:ml-2 sm:inline">
-                        {svc.detail}
+            {store.auditLogs.slice(0, 8).map((entry) => (
+              <li key={entry.id} className="flex min-h-[52px] items-center gap-2.5 px-4 py-2.5 sm:px-5">
+                <span
+                  aria-hidden="true"
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${avatarColorClass(entry.actor)}`}
+                >
+                  {getInitials(entry.actor)}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-medium text-[var(--text-primary)]">
+                    {entry.action}
+                    {entry.target ? (
+                      <span className="font-mono text-xs font-normal text-[var(--text-secondary)]">
+                        {" "}
+                        → {entry.target}
                       </span>
-                    )}
+                    ) : null}
+                  </span>
+                  <span className="block truncate text-xs text-[var(--text-muted)]">
+                    <span className="font-mono">{entry.actor}</span>
+                    {entry.details ? ` · ${entry.details}` : ""}
                   </span>
                 </span>
-                <span className="flex shrink-0 items-center gap-3 pl-[18px] sm:pl-0">
-                  {svc.checked_at && (
-                    <span className="font-mono text-[11px] whitespace-nowrap text-[var(--text-muted)]" title={svc.checked_at}>
-                      {fmtTime(svc.checked_at)}
-                    </span>
-                  )}
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold capitalize ${
-                      svc.status === "healthy"
-                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
-                        : svc.status === "degraded"
-                          ? "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
-                          : "bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300"
-                    }`}
-                  >
-                    {svc.status === "healthy" && <CheckCircle2 className="h-3 w-3" />}
-                    {svc.status}
-                  </span>
+                <span
+                  className="shrink-0 font-mono text-[11px] whitespace-nowrap text-[var(--text-muted)]"
+                  title={entry.created_at}
+                >
+                  {fmtTime(entry.created_at)}
                 </span>
               </li>
             ))}
           </ul>
         )}
       </section>
+      </div>
 
       <SetupWizard
         store={store}

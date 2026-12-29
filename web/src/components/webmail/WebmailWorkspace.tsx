@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { avatarColorClass, formatBytes, getInitials } from "../../lib/format";
-import { useConfirm } from "../shared";
+import { ListSkeleton, Skeleton, useConfirm } from "../shared";
 import {
   attachmentDownloadUrl,
   davListCollections,
@@ -1029,12 +1029,34 @@ export function WebmailWorkspace({
 
   if (loading) {
     return (
-      <div
-        role="status"
-        className="flex h-full items-center justify-center gap-2 text-sm text-[var(--text-secondary)]"
-      >
-        <Loader2 aria-hidden className="h-4 w-4 animate-spin motion-reduce:animate-none" />{" "}
-        Loading webmail…
+      <div role="status" aria-busy="true" aria-label="Loading webmail" className="flex h-full w-full overflow-hidden bg-[var(--bg-canvas)]">
+        <span className="sr-only">Loading webmail…</span>
+        <div aria-hidden="true" className="hidden w-52 shrink-0 flex-col gap-1.5 border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5 lg:flex">
+          <Skeleton className="mb-2 h-10 w-full" />
+          {Array.from({ length: 6 }, (_, i) => (
+            <Skeleton key={i} className="h-9 w-full" />
+          ))}
+        </div>
+        <div className="flex w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-hairline)] md:w-[19rem]">
+          <div aria-hidden="true" className="space-y-2 border-b border-[var(--border-hairline)] p-2.5">
+            <Skeleton className="h-10 w-full" />
+            <div className="flex gap-1">
+              <Skeleton className="h-8 w-16" />
+              <Skeleton className="h-8 w-20" />
+              <Skeleton className="h-8 w-24" />
+            </div>
+          </div>
+          <ListSkeleton rows={8} label="Loading messages" />
+        </div>
+        <div aria-hidden="true" className="hidden min-w-0 flex-1 p-5 md:block">
+          <Skeleton className="h-5 w-2/5" />
+          <Skeleton className="mt-4 h-3.5 w-3/5" />
+          <div className="mt-6 space-y-2">
+            <Skeleton className="h-3.5 w-full" />
+            <Skeleton className="h-3.5 w-11/12" />
+            <Skeleton className="h-3.5 w-4/5" />
+          </div>
+        </div>
       </div>
     );
   }
@@ -1167,7 +1189,7 @@ export function WebmailWorkspace({
         className={`${mobileReading ? "hidden md:flex" : "flex"} w-full min-w-0 shrink-0 flex-col border-r border-[var(--border-hairline)] md:w-[19rem]`}
         aria-label="Messages"
       >
-        <div className="space-y-2 border-b border-[var(--border-hairline)] p-2.5">
+        <div className="space-y-1.5 border-b border-[var(--border-hairline)] px-2.5 py-2">
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
@@ -1182,7 +1204,7 @@ export function WebmailWorkspace({
                     setSearch("");
                   }
                 }}
-                placeholder="Search — try from: or subject:"
+                placeholder="Search mail"
                 aria-label="Search mail"
                 autoCapitalize="none"
                 autoCorrect="off"
@@ -1295,21 +1317,6 @@ export function WebmailWorkspace({
                 )}
               </button>
             ))}
-            {(["from:", "subject:"] as const).map((op) => (
-              <button
-                key={op}
-                type="button"
-                title={`Filter by ${op.slice(0, -1)} — then type a name or word`}
-                onClick={() => {
-                  if (!search.toLowerCase().includes(op))
-                    setSearch((prev) => `${prev ? `${prev} ` : ""}${op}`);
-                  searchInputRef.current?.focus();
-                }}
-                className="flex min-h-10 shrink-0 items-center rounded-lg border border-[var(--border-hairline)] px-3 font-mono text-xs font-medium whitespace-nowrap text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none sm:min-h-9"
-              >
-                {op}
-              </button>
-            ))}
             <span role="status" className="sr-only">
               {visibleEmails.length} message{visibleEmails.length === 1 ? "" : "s"}
               {activeMailbox ? ` in ${activeMailbox.name}` : ""}
@@ -1333,9 +1340,7 @@ export function WebmailWorkspace({
           </div>
         )}
         {loadingMail && emails.length === 0 ? (
-          <p className="flex items-center gap-2 p-4 text-sm text-[var(--text-secondary)]">
-            <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> Loading messages…
-          </p>
+          <ListSkeleton rows={8} label="Loading messages" />
         ) : visibleEmails.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-1.5 p-6 text-center">
             <Mail aria-hidden className="h-6 w-6 text-[var(--text-muted)]" />
@@ -1345,7 +1350,7 @@ export function WebmailWorkspace({
                 : filterPill !== "all"
                   ? "No messages match this filter."
                   : activeMailbox?.role === "inbox"
-                    ? "Inbox zero. Nothing waiting."
+                    ? "No messages in Inbox."
                     : activeMailbox
                       ? `${activeMailbox.name} is empty.`
                       : "Nothing here."}
@@ -1537,7 +1542,7 @@ export function WebmailWorkspace({
             </p>
           </div>
         ) : (
-          <article className="mx-auto w-full max-w-3xl p-4 sm:p-5">
+          <article className="w-full p-4 sm:p-5">
             <button
               onClick={() => setMobileReading(false)}
               className="-ml-2 mb-2 flex min-h-10 items-center gap-1 rounded-lg px-2 text-sm font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none md:hidden"
@@ -1699,14 +1704,14 @@ export function WebmailWorkspace({
             )}
             {selected.htmlBody && (showHtml || !selected.textBody) ? (
               <iframe
-                title={`Message body: ${selected.subject || "(no subject)"}`}
+                title={`Message body: ${selected.subject || "No subject"}`}
                 sandbox=""
                 srcDoc={selected.htmlBody}
                 className="h-[60vh] w-full rounded-lg border border-[var(--border-hairline)] bg-white"
               />
             ) : (
               <pre className="font-sans text-sm leading-relaxed break-words whitespace-pre-wrap text-[var(--text-primary)]">
-                {selected.textBody || selected.preview || "(empty message)"}
+                {selected.textBody || selected.preview || "No message body."}
               </pre>
             )}
           </article>

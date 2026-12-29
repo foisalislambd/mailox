@@ -41,7 +41,7 @@ interface AdminLayoutProps {
   onToggleDark: () => void;
 }
 
-/** Section titles: header heading here, document.title in App. */
+/** Section titles for document.title in App (not shown in header). */
 export const SECTION_TITLES: Record<AdminSection, string> = {
   overview: "Dashboard",
   queue: "Mail queue",
@@ -59,8 +59,8 @@ export const SECTION_TITLES: Record<AdminSection, string> = {
 };
 
 /**
- * Admin chrome: header (section title, search, API status dot, theme,
- * shortcuts) + content. Navigation, account and sign-out live in the
+ * Admin chrome: header (search, theme, shortcuts) + content.
+ * Navigation, account and sign-out live in the
  * unified AppRail sidebar — no second nav, breadcrumb or sign-out here.
  */
 export function AdminLayout({
@@ -84,28 +84,10 @@ export function AdminLayout({
 
   const isMac =
     typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
-  const statusText = store.liveConnected
-    ? "API connected"
-    : store.loading
-      ? "Connecting…"
-      : "API not connected";
-  const statusDot = (
-    <span
-      aria-hidden="true"
-      className={`h-2 w-2 shrink-0 rounded-full ${
-        store.liveConnected
-          ? "bg-emerald-500"
-          : store.loading
-            ? "animate-pulse bg-amber-500"
-            : "bg-rose-500"
-      }`}
-    />
-  );
-
   return (
     <div className="flex h-full w-full overflow-hidden bg-[var(--bg-canvas)]">
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="mx-no-print flex h-14 shrink-0 items-center gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 sm:px-5 md:h-[66px] lg:px-6">
+        <header className="mx-no-print flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 sm:px-5 md:h-[52px] lg:px-6">
           <div className="flex min-w-0 items-center gap-1.5">
             {/* Mobile: open the AppRail drawer. Desktop: hide/show sidebar. */}
             <button
@@ -129,15 +111,6 @@ export function AdminLayout({
               <PanelLeft className="h-[18px] w-[18px]" aria-hidden="true" />
             </button>
             )}
-            <h1 className="truncate text-sm font-semibold text-[var(--text-primary)]">
-              {SECTION_TITLES[section]}
-            </h1>
-            <span className="ml-1 flex shrink-0 items-center" title={statusText}>
-              {statusDot}
-              <span className="sr-only" role="status">
-                {statusText}
-              </span>
-            </span>
           </div>
 
           <button
@@ -145,7 +118,7 @@ export function AdminLayout({
             onClick={onOpenPalette}
             aria-label="Search pages and actions"
             aria-keyshortcuts="Control+K Meta+K"
-            className="ml-2 hidden h-10 min-w-0 flex-1 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] pr-2 pl-3 text-sm text-[var(--text-muted)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface)] lg:flex lg:max-w-md"
+            className="ml-2 hidden h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] pr-2 pl-3 text-sm text-[var(--text-muted)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface)] lg:flex lg:max-w-md"
           >
             <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span aria-hidden="true" className="min-w-0 flex-1 truncate text-left">
@@ -207,7 +180,7 @@ export function AdminLayout({
           {store.loadError && (
             <div
               role="alert"
-              className="mx-fade mx-auto mb-4 flex max-w-[1320px] flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-[13px] font-medium text-rose-700 dark:text-rose-300"
+              className="mx-fade mb-4 flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-[13px] font-medium text-rose-700 dark:text-rose-300"
             >
               <span className="min-w-0 break-words">{store.loadError}</span>
               <button
@@ -222,7 +195,7 @@ export function AdminLayout({
             </div>
           )}
           {store.loading && !store.loadError && (
-            <div className="mx-auto mb-4 max-w-[1320px]">
+            <div className="mb-4 w-full">
               <SectionSkeleton rows={2} label="Loading admin data" />
             </div>
           )}

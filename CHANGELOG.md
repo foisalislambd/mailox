@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.28 — full-width pages, header cleanup, DNS pending fix
+
+- Page name removed from the admin header (sidebar already shows it);
+  search, status dot and theme controls stay.
+- All admin pages use the full content width (1320px centered column
+  removed) with the existing padding — no wasted side margins on
+  wide screens, mobile unchanged.
+- Dashboard DNS pending/setup now counts required records only;
+  optional records (AAAA, autoconfig, MTA-STS…) no longer make a
+  working setup look unfinished. Domain row shows required OK count
+  plus optional count.
+
 ## 0.2.27 — mailbox create 502 fix (idempotent INBOX provisioning)
 
 - Creating a mailbox failed live with 502: dovecrate auto-creates

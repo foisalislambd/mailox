@@ -5,7 +5,7 @@ import { Plus, RefreshCw, ShieldCheck, Trash2,
 import { ensureCsrfToken, getStoredApiKey, mailoxApi } from "../../lib/api";
 import { formatShortTime } from "../../lib/format";
 import type { MailoxStore } from "../../lib/useMailoxData";
-import { useConfirm } from "../shared";
+import { SectionSkeleton, useConfirm } from "../shared";
 
 interface SpamPolicy {
   id: string;
@@ -173,7 +173,7 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
   const inputCls = "mx-input min-h-10 font-mono text-xs";
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3">
+    <div className="w-full min-w-0 space-y-3 sm:space-y-4">
       {/* Spam policies (whitelist / blacklist) */}
       <section className="mx-card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-3.5 py-3">
@@ -181,7 +181,7 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
             <ShieldCheck className="h-4 w-4 text-success-500" />
             <div>
               <h2 className="flex items-center text-sm font-semibold text-[var(--text-primary)]">
-                Sender Policies ({policies.length})
+                Sender policies ({policies.length})
                 <InfoTip label="About sender policies" text="Whitelist/blacklist a sender address or domain for a domain or mailbox scope. Score thresholds (greylist/header/quarantine/reject) are set on the server and aren’t editable here yet." />
               </h2>
             </div>
@@ -193,12 +193,12 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
         <form onSubmit={handleCreatePolicy} className="flex flex-col gap-2 border-b border-[var(--border-hairline)] p-3.5 text-xs sm:flex-row sm:flex-wrap sm:items-center">
           <input required value={policyScope} onChange={(e) => setPolicyScope(e.target.value)} placeholder="Scope (domain or mailbox)" aria-label="Scope (domain or mailbox)" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[200px]`} />
           <select aria-label="Policy kind" value={policyKind} onChange={(e) => setPolicyKind(e.target.value as "whitelist" | "blacklist")} className={`${inputCls} sm:w-auto`}>
-            <option value="whitelist">whitelist</option>
-            <option value="blacklist">blacklist</option>
+            <option value="whitelist">Whitelist</option>
+            <option value="blacklist">Blacklist</option>
           </select>
           <input required value={policyValue} onChange={(e) => setPolicyValue(e.target.value)} placeholder="Sender address or domain" aria-label="Sender address or domain" className={`${inputCls} w-full min-w-0 flex-1 sm:w-auto sm:min-w-[220px]`} />
           <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto">
-            <Plus className="h-3.5 w-3.5" /> Add Policy
+            <Plus className="h-3.5 w-3.5" /> Add policy
           </button>
         </form>
         {policiesError ? (
@@ -208,7 +208,7 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="mx-table w-full min-w-[680px] text-xs">
+            <table className="mx-table w-full text-xs">
             <thead>
               <tr className="bg-[var(--bg-canvas)]">
                 <th>Scope</th>
@@ -220,7 +220,7 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
             </thead>
             <tbody>
               {policiesLoading && policies.length === 0 ? (
-                <tr><td colSpan={5} className="px-4 py-4"><span role="status" aria-label="Loading sender policies" className="mx-skeleton block h-10 w-full" /></td></tr>
+                <tr><td colSpan={5} className="px-4 py-4"><SectionSkeleton rows={3} label="Loading sender policies" /></td></tr>
               ) : policies.length === 0 ? (
                 <tr><td colSpan={5} className="py-6 text-center text-xs text-[var(--text-muted)]">No sender policies yet.</td></tr>
               ) : (
@@ -228,7 +228,7 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
                   <tr key={p.id}>
                     <td className="font-mono break-all text-[var(--text-secondary)]">{p.scope}</td>
                     <td>
-                      <span className={`mx-badge ${p.kind === "whitelist" ? "bg-success-500/10 text-emerald-700 dark:text-emerald-300" : "bg-error-500/10 text-rose-700 dark:text-rose-300"}`}>{p.kind}</span>
+                      <span className={`mx-badge capitalize ${p.kind === "whitelist" ? "bg-success-500/10 text-emerald-700 dark:text-emerald-300" : "bg-error-500/10 text-rose-700 dark:text-rose-300"}`}>{p.kind}</span>
                     </td>
                     <td className="font-mono font-semibold break-all text-[var(--text-primary)]">{p.value}</td>
                     <td className="text-[var(--text-secondary)]">{p.active ? "Active" : "Inactive"}</td>
@@ -250,7 +250,7 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
       <section className="mx-card overflow-hidden">
         <div className="border-b border-[var(--border-hairline)] px-3.5 py-3">
           <h2 className="flex items-center text-sm font-semibold text-[var(--text-primary)]">
-            IP Bans ({store.bans.length})
+            IP bans ({store.bans.length})
             <InfoTip label="About IP bans" text="Active IP blocks reported by the server, including Fail2Ban bans. Add a manual ban with the form below." />
           </h2>
         </div>
@@ -267,7 +267,7 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
           </button>
         </form>
         <div className="overflow-x-auto">
-            <table className="mx-table w-full min-w-[680px] text-xs">
+            <table className="mx-table w-full text-xs">
           <thead>
             <tr className="bg-[var(--bg-canvas)]">
               <th>IP</th>
@@ -279,7 +279,9 @@ export function AntiSpamView({ store }: { store: MailoxStore }) {
             </tr>
           </thead>
           <tbody>
-            {store.bans.length === 0 ? (
+            {store.loading && store.bans.length === 0 ? (
+              <tr><td colSpan={6} className="px-4 py-4"><SectionSkeleton rows={3} label="Loading IP bans" /></td></tr>
+            ) : store.bans.length === 0 ? (
               <tr><td colSpan={6} className="py-6 text-center text-xs text-[var(--text-muted)]">No active IP bans.</td></tr>
             ) : (
               store.bans.map((b) => (

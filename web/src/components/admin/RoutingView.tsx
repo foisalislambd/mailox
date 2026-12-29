@@ -5,7 +5,7 @@ import { Plus, Search, Trash2, X,
 import { mailoxApi } from "../../lib/api";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { BccType } from "../../types/api";
-import { useConfirm } from "../shared";
+import { SectionSkeleton, useConfirm } from "../shared";
 
 type RoutingTab = "transports" | "relays" | "fwdhosts" | "bcc" | "rewrites" | "ratelimits";
 
@@ -43,7 +43,16 @@ function ActiveBadge({ active }: { active: boolean }) {
   );
 }
 
-function EmptyRow({ colSpan, text }: { colSpan: number; text: string }) {
+function EmptyRow({ colSpan, text, loading = false }: { colSpan: number; text: string; loading?: boolean }) {
+  if (loading) {
+    return (
+      <tr>
+        <td colSpan={colSpan} className="px-4 py-4">
+          <SectionSkeleton rows={3} label="Loading routing entries" />
+        </td>
+      </tr>
+    );
+  }
   return (
     <tr>
       <td colSpan={colSpan} className="py-6 text-center text-xs text-[var(--text-muted)]">{text}</td>
@@ -109,7 +118,7 @@ export function RoutingView({ store }: { store: MailoxStore }) {
     confirm({ title: `Delete ${what}?`, confirmLabel: "Delete", danger: true });
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3">
+    <div className="w-full min-w-0 space-y-3 sm:space-y-4">
       <div className="flex items-center gap-1">
       <div className="flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 text-xs font-medium sm:flex-wrap">
         {(
@@ -119,7 +128,7 @@ export function RoutingView({ store }: { store: MailoxStore }) {
             { id: "fwdhosts", label: "Forwarding" },
             { id: "bcc", label: "BCC" },
             { id: "rewrites", label: "Rewrites" },
-            { id: "ratelimits", label: "Rate Limits" },
+            { id: "ratelimits", label: "Rate limits" },
           ] as { id: RoutingTab; label: string }[]
         ).map((t) => (
           <button key={t.id} type="button" aria-pressed={tab === t.id} onClick={() => setTab(t.id)} className={`min-h-10 shrink-0 rounded-md px-3 py-1.5 whitespace-nowrap transition-colors ${tab === t.id ? "bg-[var(--accent-soft)] font-semibold text-[var(--accent-text)]" : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"}`}>
@@ -133,7 +142,7 @@ export function RoutingView({ store }: { store: MailoxStore }) {
 
       <div className="relative max-w-sm">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search this tab…" aria-label="Search routing entries" className="min-h-10 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-2 pr-10 pl-8 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
+        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search…" aria-label="Search routing entries" className="min-h-10 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] py-2 pr-10 pl-8 text-xs text-[var(--text-primary)] outline-none transition focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/25" />
         {search && (
           <button type="button" onClick={() => setSearch("")} aria-label="Clear search" className="absolute top-1/2 right-0 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)]"><X className="h-3.5 w-3.5" /></button>
         )}
@@ -162,13 +171,13 @@ export function RoutingView({ store }: { store: MailoxStore }) {
             <input required value={dest} onChange={(e) => setDest(e.target.value)} placeholder="Destination domain" aria-label="Destination domain" className={inputCls} />
             <input required value={nexthop} onChange={(e) => setNexthop(e.target.value)} placeholder="Nexthop, e.g. smtp:[mx.example.com]:587" aria-label="Nexthop, e.g. smtp:[mx.example.com]:587" className={inputCls} />
             <input value={transportUser} onChange={(e) => setTransportUser(e.target.value)} placeholder="Auth user (optional)" aria-label="Auth user (optional)" className={inputCls} />
-            <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto"><Plus className="h-3.5 w-3.5" /> Add Route</button>
+            <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto"><Plus className="h-3.5 w-3.5" /> Add route</button>
           </form>
           <div className={tableWrapCls}>
             <div className="overflow-x-auto">
-            <table className="mx-table w-full min-w-[680px] text-xs">
+            <table className="mx-table w-full text-xs">
               <thead><tr className="bg-[var(--bg-canvas)]">
-                <th scope="col">Destination</th><th scope="col">Nexthop</th><th scope="col" className="hidden lg:table-cell">Auth User</th><th>Status</th><th className="text-right">Actions</th>
+                <th scope="col">Destination</th><th scope="col">Nexthop</th><th scope="col" className="hidden lg:table-cell">Auth user</th><th>Status</th><th className="text-right">Actions</th>
               </tr></thead>
               <tbody>
                 {store.transports.filter(matches).length === 0 ? <EmptyRow colSpan={5} text={search ? "No transport maps match your search." : "No transport maps yet."} /> : store.transports.filter(matches).map((tr) => (
@@ -216,18 +225,18 @@ export function RoutingView({ store }: { store: MailoxStore }) {
             <input type="number" min={1} max={65535} value={relayPort} onChange={(e) => setRelayPort(Math.max(0, Number(e.target.value) || 0))} placeholder="Port" aria-label="Port" className="mx-input min-h-10 font-mono text-xs sm:w-24" />
             <input value={relayUser} onChange={(e) => setRelayUser(e.target.value)} placeholder="Username (optional)" aria-label="Username (optional)" className={inputCls} />
             <input value={relayDomain} onChange={(e) => setRelayDomain(e.target.value)} placeholder="Sender domain (optional)" aria-label="Sender domain (optional)" className={inputCls} />
-            <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto"><Plus className="h-3.5 w-3.5" /> Add Relay</button>
+            <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto"><Plus className="h-3.5 w-3.5" /> Add relay</button>
           </form>
           <div className={tableWrapCls}>
             <div className="overflow-x-auto">
-            <table className="mx-table w-full min-w-[680px] text-xs">
+            <table className="mx-table w-full text-xs">
               <thead><tr className="bg-[var(--bg-canvas)]">
-                <th scope="col">Relay Host</th><th scope="col">Sender Domain</th><th scope="col" className="hidden lg:table-cell">Username</th><th>Status</th><th className="text-right">Actions</th>
+                <th scope="col">Relay host</th><th scope="col">Sender domain</th><th scope="col" className="hidden lg:table-cell">Username</th><th>Status</th><th className="text-right">Actions</th>
               </tr></thead>
               <tbody>
                 {store.relayhosts.filter(matches).length === 0 ? <EmptyRow colSpan={5} text={search ? "No relay hosts match your search." : "No relay hosts yet."} /> : store.relayhosts.filter(matches).map((rh) => (
                   <tr key={rh.id}>
-                    <td className="font-mono font-semibold">{rh.hostname}:{rh.port}</td>
+                    <td className="font-mono font-semibold break-all">{rh.hostname}:{rh.port}</td>
                     <td className="font-mono">{rh.sender_domain ?? "*"}</td>
                     <td className="hidden font-mono text-[var(--text-secondary)] lg:table-cell">{rh.username ?? "—"}</td>
                     <td><ActiveBadge active={rh.active} /></td>
@@ -271,18 +280,18 @@ export function RoutingView({ store }: { store: MailoxStore }) {
               <input type="checkbox" checked={fwdKeepSpam} onChange={(e) => setFwdKeepSpam(e.target.checked)} className="h-4 w-4 shrink-0 accent-[var(--accent)]" />
               Keep spam filter
             </label>
-            <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto"><Plus className="h-3.5 w-3.5" /> Add Host</button>
+            <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto"><Plus className="h-3.5 w-3.5" /> Add host</button>
           </form>
           <div className={tableWrapCls}>
             <div className="overflow-x-auto">
-            <table className="mx-table w-full min-w-[680px] text-xs">
+            <table className="mx-table w-full text-xs">
               <thead><tr className="bg-[var(--bg-canvas)]">
-                <th scope="col">Host</th><th scope="col" className="hidden md:table-cell">Description</th><th scope="col">Spam Filter</th><th>Status</th><th className="text-right">Actions</th>
+                <th scope="col">Host</th><th scope="col" className="hidden md:table-cell">Description</th><th scope="col">Spam filter</th><th>Status</th><th className="text-right">Actions</th>
               </tr></thead>
               <tbody>
                 {store.fwdhosts.filter(matches).length === 0 ? <EmptyRow colSpan={5} text={search ? "No forwarding hosts match your search." : "No forwarding hosts yet."} /> : store.fwdhosts.filter(matches).map((fh) => (
                   <tr key={fh.id}>
-                    <td className="font-mono font-semibold">{fh.host}</td>
+                    <td className="font-mono font-semibold break-all">{fh.host}</td>
                     <td className="hidden text-[var(--text-secondary)] md:table-cell">{fh.description || "—"}</td>
                     <td className="text-[var(--text-secondary)]">{fh.keep_spam_filter ? "Kept" : "Bypassed"}</td>
                     <td><ActiveBadge active={fh.active} /></td>
@@ -325,22 +334,22 @@ export function RoutingView({ store }: { store: MailoxStore }) {
             <input required value={bccDest} onChange={(e) => setBccDest(e.target.value)} placeholder="BCC copy to" aria-label="BCC copy to" className={inputCls} />
             <input required value={bccDomain} onChange={(e) => setBccDomain(e.target.value)} placeholder="Domain" aria-label="Domain" className={inputCls} />
             <select aria-label="BCC type" value={bccType} onChange={(e) => setBccType(e.target.value as BccType)} className="mx-input min-h-10 font-mono text-xs sm:w-auto">
-              <option value="sender">sender</option>
-              <option value="recipient">recipient</option>
+              <option value="sender">Sender</option>
+              <option value="recipient">Recipient</option>
             </select>
             <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto"><Plus className="h-3.5 w-3.5" /> Add BCC</button>
           </form>
           <div className={tableWrapCls}>
             <div className="overflow-x-auto">
-            <table className="mx-table w-full min-w-[680px] text-xs">
+            <table className="mx-table w-full text-xs">
               <thead><tr className="bg-[var(--bg-canvas)]">
                 <th scope="col">Local</th><th scope="col">BCC to</th><th scope="col">Type</th><th scope="col" className="hidden lg:table-cell">Domain</th><th>Status</th><th className="text-right">Actions</th>
               </tr></thead>
               <tbody>
                 {store.bccMaps.filter(matches).length === 0 ? <EmptyRow colSpan={6} text={search ? "No BCC maps match your search." : "No BCC maps yet."} /> : store.bccMaps.filter(matches).map((b) => (
                   <tr key={b.id}>
-                    <td className="font-mono font-semibold">{b.local_dest}</td>
-                    <td className="font-mono text-[var(--text-secondary)]">{b.bcc_dest}</td>
+                    <td className="font-mono font-semibold break-all">{b.local_dest}</td>
+                    <td className="font-mono break-all text-[var(--text-secondary)]">{b.bcc_dest}</td>
                     <td className="capitalize">{b.bcc_type}</td>
                     <td className="hidden font-mono text-[var(--text-muted)] lg:table-cell">{b.domain}</td>
                     <td><ActiveBadge active={b.active} /></td>
@@ -379,19 +388,19 @@ export function RoutingView({ store }: { store: MailoxStore }) {
           >
             <input required value={rcptSource} onChange={(e) => setRcptSource(e.target.value)} placeholder="Source pattern" aria-label="Source pattern" className={inputCls} />
             <input required value={rcptTarget} onChange={(e) => setRcptTarget(e.target.value)} placeholder="Target address" aria-label="Target address" className={inputCls} />
-            <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto"><Plus className="h-3.5 w-3.5" /> Add Rewrite</button>
+            <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto"><Plus className="h-3.5 w-3.5" /> Add rewrite</button>
           </form>
           <div className={tableWrapCls}>
             <div className="overflow-x-auto">
-            <table className="mx-table w-full min-w-[680px] text-xs">
+            <table className="mx-table w-full text-xs">
               <thead><tr className="bg-[var(--bg-canvas)]">
                 <th>Source</th><th>Target</th><th>Status</th><th className="text-right">Actions</th>
               </tr></thead>
               <tbody>
                 {store.recipientMaps.filter(matches).length === 0 ? <EmptyRow colSpan={4} text={search ? "No recipient maps match your search." : "No recipient maps yet."} /> : store.recipientMaps.filter(matches).map((r) => (
                   <tr key={r.id}>
-                    <td className="font-mono font-semibold">{r.source_pattern}</td>
-                    <td className="font-mono text-[var(--text-secondary)]">→ {r.target_address}</td>
+                    <td className="font-mono font-semibold break-all">{r.source_pattern}</td>
+                    <td className="font-mono break-all text-[var(--text-secondary)]">→ {r.target_address}</td>
                     <td><ActiveBadge active={r.active} /></td>
                     <td className="text-right">
                       <button type="button" title="Delete recipient map" aria-label={`Delete recipient map ${r.source_pattern}`} className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500" onClick={async () => { if (await confirmDelete(`recipient map ${r.source_pattern}`)) void run("Failed to delete recipient map", async () => { await mailoxApi.deleteRecipientMap(r.id); store.setRecipientMaps((prev) => prev.filter((x) => x.id !== r.id)); store.notify(`Deleted recipient map ${r.source_pattern}`, "info"); }); }}>
@@ -428,26 +437,26 @@ export function RoutingView({ store }: { store: MailoxStore }) {
             <input required value={rlObject} onChange={(e) => setRlObject(e.target.value)} placeholder="Mailbox or domain" aria-label="Mailbox or domain" className={inputCls} />
             <label className="flex items-center gap-1.5 text-[var(--text-secondary)]">
               <input type="number" min={1} value={rlMax} onChange={(e) => setRlMax(Math.max(0, Number(e.target.value) || 0))} className="mx-input min-h-10 font-mono text-xs sm:w-24" />
-              msgs
+              messages
             </label>
             <label className="flex items-center gap-1.5 text-[var(--text-secondary)]">
               per
               <input type="number" min={1} value={rlWindow} onChange={(e) => setRlWindow(Math.max(0, Number(e.target.value) || 0))} className="mx-input min-h-10 font-mono text-xs sm:w-24" />
               seconds
             </label>
-            <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto"><Plus className="h-3.5 w-3.5" /> Save Limit</button>
+            <button type="submit" disabled={busy} className="mx-btn mx-btn-primary w-full sm:w-auto"><Plus className="h-3.5 w-3.5" /> Save limit</button>
           </form>
           <div className={tableWrapCls}>
             <div className="overflow-x-auto">
-            <table className="mx-table w-full min-w-[680px] text-xs">
+            <table className="mx-table w-full text-xs">
               <thead><tr className="bg-[var(--bg-canvas)]">
-                <th>Object</th><th>Max</th><th>Window</th><th className="text-right">Actions</th>
+                <th>Object</th><th>Max messages</th><th>Window</th><th className="text-right">Actions</th>
               </tr></thead>
               <tbody>
                 {store.ratelimits.filter(matches).length === 0 ? <EmptyRow colSpan={4} text={search ? "No rate limits match your search." : "No rate limits yet."} /> : store.ratelimits.filter(matches).map((rl) => (
                   <tr key={rl.id}>
-                    <td className="font-mono font-semibold">{rl.object}</td>
-                    <td className="font-mono">{rl.max_messages} msgs</td>
+                    <td className="font-mono font-semibold break-all">{rl.object}</td>
+                    <td className="font-mono">{rl.max_messages}</td>
                     <td className="font-mono text-[var(--text-muted)]">{rl.timeframe_secs}s</td>
                     <td className="text-right">
                       <button type="button" title="Delete rate limit" aria-label={`Delete rate limit for ${rl.object}`} className="mx-icon-btn text-[var(--text-muted)] hover:bg-error-500/10 hover:text-error-500" onClick={async () => { if (await confirmDelete(`rate limit for ${rl.object}`)) void run("Failed to delete rate limit", async () => { await mailoxApi.deleteRatelimit(rl.object); store.setRatelimits((prev) => prev.filter((x) => x.object !== rl.object)); store.notify(`Deleted rate limit for ${rl.object}`, "info"); }); }}>

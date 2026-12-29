@@ -4,13 +4,13 @@ import { Keyboard, X } from "lucide-react";
 /** Keyboard shortcuts that actually work in the shell today. Keep honest:
  *  only list a shortcut once its handler exists. */
 export const SHORTCUTS: { keys: string[]; label: string }[] = [
-  { keys: ["Ctrl", "K"], label: "Command palette — search pages & actions (⌘K on Mac)" },
-  { keys: ["C"], label: "Compose a new email" },
-  { keys: ["?"], label: "This shortcuts help" },
-  { keys: ["↑", "↓"], label: "Move in the command palette" },
-  { keys: ["Enter"], label: "Open the highlighted command" },
-  { keys: ["Esc"], label: "Close dialog, palette or menu" },
-  { keys: ["Tab"], label: "Move between controls (Shift+Tab goes back)" },
+  { keys: ["Ctrl", "K"], label: "Command palette (⌘K on Mac)" },
+  { keys: ["C"], label: "Compose email" },
+  { keys: ["?"], label: "Keyboard shortcuts" },
+  { keys: ["↑", "↓"], label: "Move in command palette" },
+  { keys: ["Enter"], label: "Open highlighted command" },
+  { keys: ["Esc"], label: "Close dialog or menu" },
+  { keys: ["Tab"], label: "Move between controls" },
 ];
 
 export function ShortcutsHelp({
@@ -102,7 +102,7 @@ export function ShortcutsHelp({
           ))}
         </dl>
         <p className="mt-3 text-xs text-[var(--text-muted)]">
-          Single-key shortcuts (C, ?) pause while you type in a field.
+          Single-key shortcuts pause while typing.
         </p>
       </div>
     </div>

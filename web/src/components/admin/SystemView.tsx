@@ -6,7 +6,7 @@ import { mailoxApi } from "../../lib/api";
 import { formatBytes } from "../../lib/format";
 import type { MailoxStore } from "../../lib/useMailoxData";
 import type { BackupListItem, OperatorSettings, PrometheusSummary, UpdateStatus } from "../../types/api";
-import { useConfirm } from "../shared";
+import { SectionSkeleton, useConfirm } from "../shared";
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -41,6 +41,7 @@ export function SystemView({ store }: { store: MailoxStore }) {
   const [version, setVersion] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
   const [copiedClient, setCopiedClient] = useState(false);
+  const [platformLoaded, setPlatformLoaded] = useState(false);
   const [settingsDirty, setSettingsDirty] = useState(false);
 
   const loadPlatform = async () => {
@@ -68,6 +69,8 @@ export function SystemView({ store }: { store: MailoxStore }) {
       setSettingsDirty(false);
     } catch {
       // Non-super-admin or API unreachable: platform sections stay hidden.
+    } finally {
+      setPlatformLoaded(true);
     }
   };
 
@@ -161,7 +164,7 @@ export function SystemView({ store }: { store: MailoxStore }) {
   };
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1320px] space-y-3">
+    <div className="w-full min-w-0 space-y-3 sm:space-y-4">
       <section className="mx-card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-3.5 py-3">
           <div className="flex items-center gap-2">
@@ -173,17 +176,20 @@ export function SystemView({ store }: { store: MailoxStore }) {
               <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
               Re-check
             </button>
-            <button type="button" onClick={() => void handleCreateBackup()} disabled={busy} className="mx-btn mx-btn-outline flex-1 sm:flex-none">
-              <Download className="h-3.5 w-3.5" />
-              Create backup
-            </button>
           </div>
         </div>
 
         {store.services.length === 0 ? (
-          <div className="py-6 text-center text-xs text-[var(--text-muted)]">
-            {store.loading ? "Loading health data…" : "No health data yet. Try Re-check."}
-          </div>
+          store.loading ? (
+            <div className="p-4"><SectionSkeleton rows={3} label="Loading service health" /></div>
+          ) : (
+            <div className="px-4 py-6 text-center text-xs text-[var(--text-muted)]">
+              <span className="block">No health data yet.</span>
+              <button type="button" onClick={() => void handleRefresh()} disabled={busy} className="mx-btn mx-btn-outline mt-3">
+                <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} /> Re-check
+              </button>
+            </div>
+          )
         ) : (
           <div className="divide-y divide-[var(--border-hairline)] text-xs">
             {store.services.map((svc) => (
@@ -215,12 +221,16 @@ export function SystemView({ store }: { store: MailoxStore }) {
           <h3 className="flex items-center text-sm font-semibold text-[var(--text-primary)]">Metrics<InfoTip label="About metrics" text="Counters loaded on demand from the server metrics endpoint." /></h3>
           <button type="button" onClick={() => void handleMetrics()} disabled={busy} className="mx-btn mx-btn-outline flex-1 sm:flex-none">
             <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
-            {busy ? "Loading…" : metrics ? "Reload metrics" : "Load metrics"}
+            {metrics ? "Reload metrics" : "Load metrics"}
           </button>
         </div>
         {metricsError && <p className="mt-3 text-xs text-rose-700 dark:text-rose-400">Could not load metrics: {metricsError}</p>}
-        {!metrics && !metricsError && (
-          <p className="mt-3 text-xs text-[var(--text-muted)]">Not loaded yet.</p>
+        {busy && !metrics && !metricsError && (
+          <div className="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4" role="status" aria-label="Loading metrics">
+            {[0, 1, 2, 3].map((i) => (
+              <span key={i} className="mx-skeleton block h-[68px] w-full" />
+            ))}
+          </div>
         )}
         {metrics && (
           <div className="mt-3 grid grid-cols-2 gap-2.5 text-xs lg:grid-cols-4">
@@ -243,7 +253,7 @@ export function SystemView({ store }: { store: MailoxStore }) {
         <div className="mb-3 flex items-center gap-2">
           <Database className="h-4 w-4 text-[var(--accent)]" />
           <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-            Client Settings
+            Client settings
             <InfoTip label="About client settings" text={`Hosts use this panel’s hostname (${host}). If your mail hostname differs, use the one from the DNS page.`} />
           </h3>
           <button type="button" onClick={() => { void navigator.clipboard?.writeText(`IMAP: ${host}:993 (SSL/TLS)\nPOP3: ${host}:995 (SSL/TLS)\nSMTP: ${host}:587 (STARTTLS)\nManageSieve: ${host}:4190 (STARTTLS)`).then(() => { setCopiedClient(true); window.setTimeout(() => setCopiedClient(false), 1500); }).catch(() => store.notify("Copy failed", "error")); }} className="-my-2 ml-auto inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-[11px] font-medium text-[var(--accent-text)] hover:bg-[var(--bg-hover)]">
@@ -266,9 +276,15 @@ export function SystemView({ store }: { store: MailoxStore }) {
         </div>
       </section>
 
+      {!settings && !platformLoaded && (
+        <section className="mx-card p-3.5 sm:p-4" aria-label="Loading settings">
+          <SectionSkeleton rows={3} label="Loading settings" />
+        </section>
+      )}
+
       {settings && (
         <section className="mx-card p-3.5 sm:p-4">
-          <h3 className="mb-3 flex items-center text-sm font-semibold text-[var(--text-primary)]">Settings<InfoTip label="About settings" text="MTA-STS mode: enforce, testing or none. Scheduled backups: true or false. Guard/backup schedule changes apply after restart." /></h3>
+          <h3 className="mb-3 flex items-center text-sm font-semibold text-[var(--text-primary)]">Settings<InfoTip label="About settings" text="Guard and backup schedule changes apply after restart. Unencrypted backups: set MAILOX_BACKUP_PASSPHRASE on the server." /></h3>
           <div className="grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-2 lg:grid-cols-3">
             {(
               [
@@ -316,7 +332,7 @@ export function SystemView({ store }: { store: MailoxStore }) {
             </button>
             {settingsDirty && <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">Unsaved changes</span>}
             <span className="text-[11px] text-[var(--text-muted)]">
-              Hostname {settings.hostname} · backups {settings.backup_encrypted ? "encrypted" : "not encrypted (set MAILOX_BACKUP_PASSPHRASE)"}
+              Hostname {settings.hostname} · Backups {settings.backup_encrypted ? "encrypted" : "not encrypted"}
             </span>
           </div>
         </section>
@@ -325,12 +341,19 @@ export function SystemView({ store }: { store: MailoxStore }) {
       <section className="mx-card p-3.5 sm:p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <h3 className="flex items-center text-sm font-semibold text-[var(--text-primary)]">
-            Backups{version ? ` · Mailox v${version}` : ""}
+            Backups
             <InfoTip label="About backups" text="Backups include state, certificates, mail, DAV data and config. Restoring keeps existing domains and mailboxes." />
           </h3>
-          <button type="button" onClick={() => void handleCheckUpdate()} disabled={busy} className="mx-btn mx-btn-outline w-full sm:w-auto">
-            Check updates
-          </button>
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            {version && <span className="text-xs text-[var(--text-muted)]">Mailox v{version}</span>}
+            <button type="button" onClick={() => void handleCheckUpdate()} disabled={busy} className="mx-btn mx-btn-outline flex-1 sm:flex-none">
+              Check updates
+            </button>
+            <button type="button" onClick={() => void handleCreateBackup()} disabled={busy} className="mx-btn mx-btn-primary flex-1 sm:flex-none">
+              <Download className="h-3.5 w-3.5" />
+              Create backup
+            </button>
+          </div>
         </div>
         {update && (
           <p aria-live="polite" className="mb-3 text-xs text-[var(--text-secondary)]">
@@ -339,7 +362,9 @@ export function SystemView({ store }: { store: MailoxStore }) {
               : `Up to date (latest v${update.latest_version ?? update.current_version}).`}
           </p>
         )}
-        {backups.length === 0 ? (
+        {!platformLoaded && backups.length === 0 ? (
+          <SectionSkeleton rows={2} label="Loading backups" />
+        ) : backups.length === 0 ? (
           <p className="text-xs text-[var(--text-muted)]">No backups yet.</p>
         ) : (
           <div className="divide-y divide-[var(--border-hairline)] text-xs">

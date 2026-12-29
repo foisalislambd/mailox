@@ -267,14 +267,11 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
       </a>
       {/* Aligned split-screen brand panel: solid blue in both themes,
           stacked on top on small screens like the design. */}
-      <div className="flex flex-col justify-center bg-[#195de7] px-[7%] py-8 text-white lg:p-[10%]">
-        <div className="flex items-center gap-2.5 text-[30px] font-[730] tracking-[-0.055em] lg:text-[2.6rem]">
-          <MailoxLogo size={48} decorative className="h-auto w-10 text-white lg:w-12" />
+      <div className="flex flex-col justify-center bg-[#195de7] px-[7%] py-5 text-white lg:p-[10%]">
+        <div className="flex items-center gap-2.5 text-[26px] font-[730] tracking-[-0.055em] lg:text-[2.6rem]">
+          <MailoxLogo size={48} decorative className="h-auto w-9 text-white lg:w-12" />
           mailox
         </div>
-        <p className="mt-3 text-xl font-[660] tracking-[-0.045em] lg:mt-4 lg:text-[1.75rem] lg:leading-[1.3]">
-          Self-hosted email, built with Rust.
-        </p>
       </div>
       <main id="login-main" tabIndex={-1} className="flex items-center justify-center px-6 py-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] outline-none">
       <div className="mx-pop w-full max-w-[390px]">
@@ -391,7 +388,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               Remember my email
             </label>
             <span className="text-xs text-[var(--text-muted)]">
-              Forgot password? Ask your admin to reset it.
+              Forgot password? Ask your admin.
             </span>
           </div>
 
@@ -531,7 +528,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               className="mx-input text-center font-mono text-lg tracking-[0.35em]"
             />
             <p id="login-totp-hint" className="mt-1.5 text-xs text-[var(--text-muted)]">
-              From your authenticator app. It refreshes every 30 seconds.
+              From your authenticator app.
             </p>
           </div>
 
@@ -565,7 +562,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
           </button>
 
           <p className="text-center text-xs text-[var(--text-muted)]">
-            Lost your authenticator? Ask your admin to reset 2FA for your account.
+            Lost your authenticator? Ask your admin to reset 2FA.
           </p>
         </form>
         )}

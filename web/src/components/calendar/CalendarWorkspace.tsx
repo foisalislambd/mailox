@@ -28,7 +28,7 @@ import {
   type WhoAmI,
 } from "../../lib/jmapDav";
 import type { MailoxStore } from "../../lib/useMailoxData";
-import { useConfirm } from "../shared";
+import { Skeleton, useConfirm } from "../shared";
 
 type ViewMode = "month" | "week" | "day";
 
@@ -558,12 +558,30 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
 
   if (loading) {
     return (
-      <div
-        role="status"
-        className="flex h-full items-center justify-center gap-2 text-sm text-[var(--text-secondary)]"
-      >
-        <Loader2 aria-hidden className="h-4 w-4 animate-spin motion-reduce:animate-none" />{" "}
-        Loading calendar…
+      <div role="status" aria-busy="true" aria-label="Loading calendar" className="flex h-full w-full overflow-hidden bg-[var(--bg-canvas)]">
+        <span className="sr-only">Loading calendar…</span>
+        <div aria-hidden="true" className="hidden w-52 shrink-0 flex-col gap-1.5 border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5 lg:flex">
+          <Skeleton className="mb-2 h-10 w-full" />
+          <Skeleton className="h-3 w-20" />
+          {Array.from({ length: 3 }, (_, i) => (
+            <Skeleton key={i} className="h-9 w-full" />
+          ))}
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div aria-hidden="true" className="flex items-center gap-2 border-b border-[var(--border-hairline)] px-3 py-2.5">
+            <Skeleton className="h-6 w-44 max-w-full" />
+            <Skeleton className="ml-auto h-9 w-16" />
+            <Skeleton className="h-9 w-40 max-w-full" />
+          </div>
+          <div aria-hidden="true" className="border-b border-[var(--border-hairline)] px-3 py-2">
+            <Skeleton className="h-10 w-full" />
+          </div>
+          <div aria-hidden="true" className="grid flex-1 grid-cols-7 gap-1 p-2 sm:p-3">
+            {Array.from({ length: 35 }, (_, i) => (
+              <Skeleton key={i} className="min-h-12 w-full sm:min-h-16" />
+            ))}
+          </div>
+        </div>
       </div>
     );
   }
@@ -609,7 +627,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
         );
       return (
         <div className="py-2">
-          <p className="text-sm text-[var(--text-muted)]">No events this day.</p>
+          <p className="text-sm text-[var(--text-muted)]">No events.</p>
           <button
             onClick={() => openNewEvent(day)}
             disabled={calendars.length === 0}
@@ -684,7 +702,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
               <span className="min-w-0 flex-1 truncate">{cal.displayName}</span>
             </label>
           ))}
-          {calendars.length === 0 && !error && (
+          {calendars.length === 0 && !error && !needsDefaultCalendar && (
             <p className="px-2 py-2 text-xs text-[var(--text-muted)]">No calendars yet.</p>
           )}
         </div>
@@ -696,7 +714,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
             className="mt-2 flex min-h-10 items-center justify-center gap-2 rounded-lg border border-[var(--border-hairline)] px-3 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
           >
             {creatingDefault && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />}
-            Create my calendar
+            Create calendar
           </button>
         )}
 
@@ -727,7 +745,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
       </aside>
 
       <section className="flex min-w-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-hairline)] px-3 py-2 sm:px-3.5">
+        <header className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-hairline)] px-3 py-1.5 sm:px-3.5">
           <h2 className="order-first w-full min-w-0 truncate text-[15px] font-semibold text-[var(--text-primary)] sm:order-none sm:w-auto sm:flex-1">
             {headerLabel}
           </h2>
@@ -771,13 +789,13 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
             title={calendars.length === 0 ? "Create a calendar first" : undefined}
             className="ml-auto flex min-h-10 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-[13px] font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50 lg:hidden"
           >
-            <Plus className="h-4 w-4" /> Event
+            <Plus className="h-4 w-4" /> New event
           </button>
         </header>
 
         <form
           onSubmit={(e) => void createQuick(e)}
-          className="border-b border-[var(--border-hairline)] px-3 py-2 sm:px-3.5"
+          className="border-b border-[var(--border-hairline)] px-3 py-1.5 sm:px-3.5"
         >
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
@@ -799,7 +817,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
                 placeholder={
                   calendars.length === 0
                     ? "Create a calendar first"
-                    : 'Quick add — "Dentist tomorrow 3pm"'
+                    : 'Quick add: Dentist tomorrow 3pm'
                 }
                 aria-label="Quick add event, for example Dentist tomorrow 3pm"
                 autoComplete="off"
@@ -830,10 +848,9 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
                   {" · "}
                   {timeLabel(quickParsed.start)}–{timeLabel(quickParsed.end)}
                   {quickParsed.location ? ` · ${quickParsed.location}` : ""}
-                  {" — Enter to add"}
                 </>
               ) : (
-                "Add a title, e.g. “Dentist tomorrow 3pm”."
+                "Add a title, e.g. Dentist tomorrow 3pm."
               )}
             </p>
           )}
@@ -856,7 +873,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
               {cal.displayName}
             </label>
           ))}
-          {calendars.length === 0 && !error && (
+          {calendars.length === 0 && !error && !needsDefaultCalendar && (
             <span className="px-1 text-xs whitespace-nowrap text-[var(--text-muted)]">No calendars yet.</span>
           )}
           {needsDefaultCalendar && !error && (
@@ -866,7 +883,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
               className="flex min-h-10 shrink-0 items-center gap-2 rounded-full bg-[var(--accent)] px-3 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-[var(--accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
             >
               {creatingDefault && <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />}
-              Create my calendar
+              Create calendar
             </button>
           )}
           <span className="ml-auto flex shrink-0 items-center gap-0.5 pl-2">
@@ -1050,16 +1067,8 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
             </div>
           </div>
         ) : (
-          <div className="mx-auto w-full max-w-2xl overflow-y-auto p-3 sm:p-4">
+          <div className="w-full overflow-y-auto p-3 sm:p-4">
             {dayEventList(cursor)}
-            <button
-              onClick={() => openNewEvent(cursor)}
-              disabled={calendars.length === 0}
-              title={calendars.length === 0 ? "Create a calendar first" : undefined}
-              className="mt-3 flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] px-3 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:outline-none disabled:opacity-50"
-            >
-              <Plus aria-hidden className="h-4 w-4" /> New event
-            </button>
           </div>
         )}
       </section>
@@ -1175,7 +1184,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
                 data-autofocus
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Event title"
+               
                 required
                 autoComplete="off"
                 enterKeyHint="next"
@@ -1277,7 +1286,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
               <input
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
-                placeholder="Optional"
+               
                 autoComplete="off"
                 className={`${inputCls} mt-1`}
               />
@@ -1287,7 +1296,7 @@ export function CalendarWorkspace({ store }: { store: MailoxStore }) {
               <textarea
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Optional"
+               
                 rows={3}
                 className={`${inputCls} mt-1`}
               />
